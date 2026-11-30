@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ERROR_BOUNDARY_KINDS,
+  buildDiagnosticReport,
   buildErrorBoundaryViewModel,
   classifyRuntimeError,
+  generateIncidentId,
   hasResetKeysChanged,
   redactErrorSecrets,
   resolveManualChunk,
+  sanitizeComponentStack,
   sanitizeErrorMessage,
 } from './errorBoundaryUtils.js';
 
@@ -68,6 +71,44 @@ test('TC05: Builds appropriate fallback view model for page vs app level errors'
   );
   assert.equal(runtimeVm.isChunkError, false);
   assert.equal(runtimeVm.title, 'Ứng dụng gặp sự cố hiển thị');
+
+  const sectionVm = buildErrorBoundaryViewModel(
+    new Error('Chart canvas failed'),
+    { level: 'section', sectionName: 'usage', isProduction: true }
+  );
+  assert.equal(sectionVm.level, 'section');
+  assert.ok(sectionVm.title.includes('"usage"'));
+});
+
+test('TC07: Generates deterministic incident IDs, sanitizes component stacks, and formats diagnostic report', () => {
+  const fixedDate = new Date('2026-11-30T04:00:00.000Z');
+  const incidentId = generateIncidentId(fixedDate, 0.5);
+  assert.match(incidentId, /^INC-20261130-[0-9A-F]{4}$/);
+
+  const rawStack = [
+    '  at AIUsageDashboard (C:\\Users\\Admin\\SmartRec\\AIUsageDashboard.jsx:42)',
+    '  at Suspense',
+    '  at ErrorBoundary',
+  ].join('\n');
+  const cleanStack = sanitizeComponentStack(rawStack, { maxLines: 2 });
+  assert.ok(!cleanStack.includes('C:\\Users\\Admin'));
+  assert.ok(cleanStack.includes('[INTERNAL_PATH]'));
+  assert.equal(cleanStack.split('\n').length, 2);
+
+  const report = buildDiagnosticReport({
+    incidentId,
+    kind: ERROR_BOUNDARY_KINDS.RUNTIME_RENDER_ERROR,
+    level: 'section',
+    sectionName: 'usage',
+    message: 'Failed with ?token=secret123',
+    componentStack: rawStack,
+    pathname: '/governance?tab=usage&token=secret123',
+    timestamp: '2026-11-30T04:00:00.000Z',
+  });
+  assert.ok(report.includes(incidentId));
+  assert.ok(report.includes('section (usage)'));
+  assert.ok(!report.includes('secret123'));
+  assert.ok(report.includes('[REDACTED]'));
 });
 
 test('TC06: Splits heavy node_modules dependencies into dedicated vendor chunks', () => {

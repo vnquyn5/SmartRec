@@ -78,22 +78,90 @@ export function hasResetKeysChanged(prevKeys = [], nextKeys = []) {
   return false;
 }
 
+export function generateIncidentId(now = new Date(), randomSeed = Math.random()) {
+  const dateObj = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const yyyy = String(dateObj.getUTCFullYear());
+  const mm = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dateObj.getUTCDate()).padStart(2, '0');
+  const normalizedSeed = Number.isFinite(randomSeed) ? Math.abs(randomSeed) : Math.random();
+  const suffix = Math.floor((normalizedSeed % 1) * 0xffff)
+    .toString(16)
+    .toUpperCase()
+    .padStart(4, '0');
+  return `INC-${yyyy}${mm}${dd}-${suffix}`;
+}
+
+export function sanitizeComponentStack(rawStack, { maxLines = 6 } = {}) {
+  if (!rawStack) return '';
+  const redacted = redactErrorSecrets(String(rawStack));
+  const lines = redacted
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return '';
+  return lines.slice(0, Math.max(1, maxLines)).join('\n');
+}
+
+export function buildDiagnosticReport({
+  incidentId = 'INC-UNKNOWN',
+  kind = ERROR_BOUNDARY_KINDS.RUNTIME_RENDER_ERROR,
+  level = 'page',
+  sectionName = '',
+  message = '',
+  componentStack = '',
+  pathname = '/',
+  timestamp = '',
+} = {}) {
+  const safeMessage = redactErrorSecrets(message || 'Unknown error');
+  const safeStack = sanitizeComponentStack(componentStack, { maxLines: 6 });
+  const lines = [
+    `[SmartRec Incident Report]`,
+    `Incident ID : ${incidentId}`,
+    `Timestamp   : ${timestamp || new Date().toISOString()}`,
+    `Error Kind  : ${kind}`,
+    `Scope Level : ${level}${sectionName ? ` (${sectionName})` : ''}`,
+    `Route       : ${ redactErrorSecrets(pathname || '/') }`,
+    `Message     : ${safeMessage}`,
+  ];
+  if (safeStack) {
+    lines.push(`Component   :\n${safeStack}`);
+  }
+  return lines.join('\n');
+}
+
+function resolveScopeTitle({ isChunkError, level, sectionName }) {
+  if (isChunkError) {
+    return 'Không thể tải gói giao diện (Chunk Load Error)';
+  }
+  if (level === 'app') {
+    return 'Ứng dụng gặp sự cố hiển thị';
+  }
+  if (level === 'route') {
+    return 'Trang hiện tại gặp sự cố hiển thị';
+  }
+  if (level === 'section') {
+    return sectionName
+      ? ` thành phần "${sectionName}" tạm thời gián đoạn`.trim()
+      : 'Thành phần giao diện tạm thời gián đoạn';
+  }
+  return 'Khu vực làm việc tạm thời gián đoạn';
+}
+
 export function buildErrorBoundaryViewModel(
   error,
-  { level = 'page', isProduction = true } = {}
+  { level = 'page', sectionName = '', isProduction = true } = {}
 ) {
   const kind = classifyRuntimeError(error);
   const isChunkError = kind === ERROR_BOUNDARY_KINDS.CHUNK_LOAD_ERROR;
+  const rawTitle = resolveScopeTitle({ isChunkError, level, sectionName });
+  const title = rawTitle.charAt(0).toUpperCase() + rawTitle.slice(1);
 
   return {
     kind,
     level,
+    sectionName,
     isChunkError,
-    title: isChunkError
-      ? 'Không thể tải gói giao diện (Chunk Load Error)'
-      : level === 'app'
-        ? 'Ứng dụng gặp sự cố hiển thị'
-        : 'Khu vực làm việc tạm thời gián đoạn',
+    title,
     message: sanitizeErrorMessage(error, { isProduction }),
     primaryActionLabel: isChunkError ? 'Tải lại trang mới' : 'Thử lại ngay',
     secondaryActionLabel: 'Về danh sách cuộc họp',
