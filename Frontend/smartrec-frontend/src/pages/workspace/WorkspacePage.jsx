@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { cancelJob, deleteMeeting, getAllMeetings, getJob, pauseJob, resumeJob, retryJob } from "../../services/meetingService";
 import { PauseIcon, PlayIcon, RefreshIcon } from "../../components/common/icons.jsx";
 import WorkspaceSearchBar from "../../components/workspace/WorkspaceSearchBar";
-import ExportModal from "../../components/exporter/ExportModal";
 import "./WorkspacePage.css";
+
+const ExportModal = lazy(() => import("../../components/exporter/ExportModal"));
 
 const POLL_INTERVAL_MS = 2500;
 const MAX_PARALLEL_JOB_POLLS = 5;
@@ -333,11 +334,15 @@ export default function WorkspacePage() {
         )}
       </div>
 
-      <ExportModal
-        isOpen={Boolean(exportTargetMeeting)}
-        onClose={() => setExportTargetMeeting(null)}
-        meeting={exportTargetMeeting}
-      />
+      {exportTargetMeeting && (
+        <Suspense fallback={null}>
+          <ExportModal
+            isOpen={Boolean(exportTargetMeeting)}
+            onClose={() => setExportTargetMeeting(null)}
+            meeting={exportTargetMeeting}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

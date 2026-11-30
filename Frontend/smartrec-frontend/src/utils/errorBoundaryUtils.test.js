@@ -88,6 +88,14 @@ test('TC06: Splits heavy node_modules dependencies into dedicated vendor chunks'
     'vendor-network'
   );
   assert.equal(
+    resolveManualChunk('/app/node_modules/antd/es/button/index.js'),
+    'vendor-ui'
+  );
+  assert.equal(
+    resolveManualChunk('/app/node_modules/@ant-design/icons/es/index.js'),
+    'vendor-ui'
+  );
+  assert.equal(
     resolveManualChunk('/app/src/pages/meeting/MeetingDetailPage.jsx'),
     undefined
   );

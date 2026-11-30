@@ -143,6 +143,14 @@ export function resolveManualChunk(id) {
     return 'vendor-network';
   }
 
+  if (
+    normalized.includes('/node_modules/antd/') ||
+    normalized.includes('/node_modules/@ant-design/') ||
+    normalized.includes('/node_modules/rc-')
+  ) {
+    return 'vendor-ui';
+  }
+
   return undefined;
 }
 

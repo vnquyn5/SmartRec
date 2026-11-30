@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Pagination from "../../components/common/Pagination.jsx";
 import {
@@ -15,10 +15,11 @@ import {
   ShareIcon,
   TrashIcon,
 } from "../../components/common/icons.jsx";
-import DeleteMeetingModal from "../../components/meeting/DeleteMeetingModal.jsx";
-import ShareMeetingModal from "../../components/meeting/ShareMeetingModal.jsx";
 import MeetingStatusBadge from "../../components/meeting/MeetingStatusBadge.jsx";
 import { MEETING_STATUS, MEETING_STATUS_CONFIG } from "../../types/meeting.js";
+
+const DeleteMeetingModal = lazy(() => import("../../components/meeting/DeleteMeetingModal.jsx"));
+const ShareMeetingModal = lazy(() => import("../../components/meeting/ShareMeetingModal.jsx"));
 import {
   deleteMeeting,
   downloadMeeting,
@@ -1163,24 +1164,32 @@ export default function FileManagerPage() {
           </div>
         </section>
       </div>
-      <DeleteMeetingModal
-        open={Boolean(selectedMeeting)}
-        title={selectedMeeting?.fileName || selectedMeeting?.title}
-        message="File sẽ được chuyển vào Thùng rác và tự động xoá vĩnh viễn sau 30 ngày."
-        description="Bạn có thể khôi phục file trong trang Thùng rác trước khi hết hạn."
-        loading={isDeleting}
-        onClose={() => setSelectedMeeting(null)}
-        onConfirm={handleDelete}
-      />
-      <DeleteMeetingModal
-        open={bulkDeleteOpen}
-        title={`${selectedCount} file đã chọn`}
-        message={`${selectedCount} file đã chọn sẽ được chuyển vào Thùng rác và tự động xoá vĩnh viễn sau 30 ngày.`}
-        description="Bạn có thể khôi phục các file này trong trang Thùng rác trước khi hết hạn."
-        loading={isBulkDeleting}
-        onClose={() => setBulkDeleteOpen(false)}
-        onConfirm={handleBulkDelete}
-      />
+      {selectedMeeting && (
+        <Suspense fallback={null}>
+          <DeleteMeetingModal
+            open={Boolean(selectedMeeting)}
+            title={selectedMeeting?.fileName || selectedMeeting?.title}
+            message="File sẽ được chuyển vào Thùng rác và tự động xoá vĩnh viễn sau 30 ngày."
+            description="Bạn có thể khôi phục file trong trang Thùng rác trước khi hết hạn."
+            loading={isDeleting}
+            onClose={() => setSelectedMeeting(null)}
+            onConfirm={handleDelete}
+          />
+        </Suspense>
+      )}
+      {bulkDeleteOpen && (
+        <Suspense fallback={null}>
+          <DeleteMeetingModal
+            open={bulkDeleteOpen}
+            title={`${selectedCount} file đã chọn`}
+            message={`${selectedCount} file đã chọn sẽ được chuyển vào Thùng rác và tự động xoá vĩnh viễn sau 30 ngày.`}
+            description="Bạn có thể khôi phục các file này trong trang Thùng rác trước khi hết hạn."
+            loading={isBulkDeleting}
+            onClose={() => setBulkDeleteOpen(false)}
+            onConfirm={handleBulkDelete}
+          />
+        </Suspense>
+      )}
       {infoMeeting && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
@@ -1281,10 +1290,12 @@ export default function FileManagerPage() {
         </div>
       )}
       {shareMeeting && (
-        <ShareMeetingModal
-          meeting={shareMeeting}
-          onClose={() => setShareMeeting(null)}
-        />
+        <Suspense fallback={null}>
+          <ShareMeetingModal
+            meeting={shareMeeting}
+            onClose={() => setShareMeeting(null)}
+          />
+        </Suspense>
       )}
       {renameMeeting && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">

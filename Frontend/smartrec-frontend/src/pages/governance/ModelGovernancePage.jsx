@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import ActiveModelControlCard from '../../components/governance/ActiveModelControlCard';
-import ModelRegistryPanel from '../../components/governance/ModelRegistryPanel';
-import AIUsageDashboard from '../../components/governance/AIUsageDashboard';
-import LoRaPocGatePanel from '../../components/governance/LoRaPocGatePanel';
 import { useAuth } from '../../features/auth/AuthProvider';
+
+const ModelRegistryPanel = lazy(() => import('../../components/governance/ModelRegistryPanel'));
+const AIUsageDashboard = lazy(() => import('../../components/governance/AIUsageDashboard'));
+const LoRaPocGatePanel = lazy(() => import('../../components/governance/LoRaPocGatePanel'));
 import {
   evaluateLoRaPocGate,
   getLoRaPocGateStatus,
@@ -298,43 +299,53 @@ export default function ModelGovernancePage() {
         <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-10 text-center text-sm text-slate-400">
           Đang tải cấu hình Model Governance...
         </div>
-      ) : activeTab === 'models' ? (
-        <div className="flex flex-col gap-5">
-          <ActiveModelControlCard
-            models={models}
-            policy={policy || {}}
-            onSelectActiveModel={handleSelectActiveModel}
-            onToggleGeminiFallback={handleToggleGeminiFallback}
-          />
-          <ModelRegistryPanel
-            models={models}
-            policy={policy}
-            onSaveModel={handleSaveModel}
-            onToggleStatus={handleToggleStatus}
-            onSelectActiveModel={handleSelectActiveModel}
-            onDeleteModel={handleDeleteModel}
-            onSavePolicy={handleSavePolicy}
-            onResetDefaults={handleResetDefaults}
-          />
-        </div>
-      ) : activeTab === 'usage' ? (
-        <AIUsageDashboard
-          usageData={usageData}
-          policy={policy}
-          filters={usageFilters}
-          loading={loadingUsage}
-          onFiltersChange={setUsageFilters}
-        />
       ) : (
-        <LoRaPocGatePanel
-          evaluation={loraGateState.evaluation}
-          source={loraGateState.source}
-          loading={loadingLoraGate}
-          error={loraGateState.error}
-          user={user}
-          onRefresh={refreshLoraGate}
-          onSubmitProposal={handleSubmitLoraProposal}
-        />
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-8 text-center text-xs text-slate-400">
+              Đang tải phân hệ quản trị...
+            </div>
+          }
+        >
+          {activeTab === 'models' ? (
+            <div className="flex flex-col gap-5">
+              <ActiveModelControlCard
+                models={models}
+                policy={policy || {}}
+                onSelectActiveModel={handleSelectActiveModel}
+                onToggleGeminiFallback={handleToggleGeminiFallback}
+              />
+              <ModelRegistryPanel
+                models={models}
+                policy={policy}
+                onSaveModel={handleSaveModel}
+                onToggleStatus={handleToggleStatus}
+                onSelectActiveModel={handleSelectActiveModel}
+                onDeleteModel={handleDeleteModel}
+                onSavePolicy={handleSavePolicy}
+                onResetDefaults={handleResetDefaults}
+              />
+            </div>
+          ) : activeTab === 'usage' ? (
+            <AIUsageDashboard
+              usageData={usageData}
+              policy={policy}
+              filters={usageFilters}
+              loading={loadingUsage}
+              onFiltersChange={setUsageFilters}
+            />
+          ) : (
+            <LoRaPocGatePanel
+              evaluation={loraGateState.evaluation}
+              source={loraGateState.source}
+              loading={loadingLoraGate}
+              error={loraGateState.error}
+              user={user}
+              onRefresh={refreshLoraGate}
+              onSubmitProposal={handleSubmitLoraProposal}
+            />
+          )}
+        </Suspense>
       )}
     </div>
   );

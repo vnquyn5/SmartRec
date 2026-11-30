@@ -6,9 +6,9 @@ import ErrorBoundary from "../components/common/ErrorBoundary";
 import { RequireAuth } from "../features/auth/RequireAuth";
 
 import LoginPage from "../pages/auth/LoginPage";
-import RegisterPage from "../pages/auth/RegisterPage";
-import ForgotPasswordPage from "../pages/auth/ForgotPasswordPage";
 
+const RegisterPage = lazy(() => import("../pages/auth/RegisterPage"));
+const ForgotPasswordPage = lazy(() => import("../pages/auth/ForgotPasswordPage"));
 const UploadPage = lazy(() => import("../pages/upload/UploadPage"));
 const FileManagerPage = lazy(() => import("../pages/meeting/FileManagerPage"));
 const MeetingDetailPage = lazy(() => import("../pages/meeting/MeetingDetailPage"));
