@@ -8,6 +8,7 @@ import {
   redactSensitiveText,
   shouldSuppressDuplicateToast,
 } from "../utils/toastPolicy.js";
+import { buildRateLimitToastPayload } from "../utils/rateLimitPolicy.js";
 
 const recentToastTimestamps = new Map();
 let sequence = 0;
@@ -15,6 +16,24 @@ let sequence = 0;
 function nextToastId() {
   sequence += 1;
   return `toast-${Date.now()}-${sequence}`;
+}
+
+function normalizeRateLimitMeta(rateLimit) {
+  if (!rateLimit || typeof rateLimit !== "object") return null;
+  return {
+    statusCode: Number(rateLimit.statusCode) || 429,
+    retryAfterSeconds: Number(rateLimit.retryAfterSeconds) || 0,
+    retryUntil: Number(rateLimit.retryUntil) || 0,
+    scopeLabel: redactSensitiveText(rateLimit.scopeLabel || ""),
+    limit:
+      rateLimit.limit !== null && rateLimit.limit !== undefined
+        ? Number(rateLimit.limit)
+        : null,
+    remaining:
+      rateLimit.remaining !== null && rateLimit.remaining !== undefined
+        ? Number(rateLimit.remaining)
+        : null,
+  };
 }
 
 function normalizeToastInput(type, input, extra = {}) {
@@ -45,12 +64,13 @@ function normalizeToastInput(type, input, extra = {}) {
       typeof payload.dedupeWindowMs === "number"
         ? payload.dedupeWindowMs
         : DEFAULT_DEDUPE_WINDOW_MS,
+    rateLimit: normalizeRateLimitMeta(payload.rateLimit),
     action:
       payload.action && typeof payload.action.onClick === "function"
         ? {
-          label: String(payload.action.label || "Thực hiện"),
-          onClick: payload.action.onClick,
-        }
+            label: String(payload.action.label || "Thực hiện"),
+            onClick: payload.action.onClick,
+          }
         : null,
     createdAt: Date.now(),
   };
@@ -111,7 +131,10 @@ export const toast = {
     useToastStore.getState().pushToast(TOAST_TYPES.WARNING, input, extra),
   error: (input, extra) =>
     useToastStore.getState().pushToast(TOAST_TYPES.ERROR, input, extra),
+  rateLimit: (options = {}) => {
+    const payload = buildRateLimitToastPayload(options);
+    return useToastStore.getState().pushToast(payload.type, payload);
+  },
   dismiss: (id) => useToastStore.getState().dismissToast(id),
   clear: () => useToastStore.getState().clearToasts(),
 };
-

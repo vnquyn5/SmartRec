@@ -1,9 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 import { toast, useToastStore } from "../../store/toastStore.js";
 import { TOAST_TYPES } from "../../utils/toastPolicy.js";
+import { formatRetryCountdown } from "../../utils/rateLimitPolicy.js";
 import "./ToastContainer.css";
 
-function ToastIcon({ type }) {
+function ToastIcon({ type, isRateLimit }) {
+  if (isRateLimit) {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" />
+        <polyline points="12 6 12 12 16 14" />
+      </svg>
+    );
+  }
   if (type === TOAST_TYPES.SUCCESS) {
     return (
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -38,11 +47,34 @@ function ToastIcon({ type }) {
   );
 }
 
+function computeRemainingSeconds(rateLimit) {
+  if (!rateLimit?.retryUntil) return 0;
+  return Math.max(0, Math.ceil((rateLimit.retryUntil - Date.now()) / 1000));
+}
+
 function ToastItem({ item, onDismiss }) {
   const [paused, setPaused] = useState(false);
+  const [retryRemaining, setRetryRemaining] = useState(() =>
+    computeRemainingSeconds(item.rateLimit),
+  );
   const remainingRef = useRef(item.duration);
   const startedAtRef = useRef(Date.now());
   const timerRef = useRef(null);
+
+  useEffect(() => {
+    if (!item.rateLimit?.retryUntil) return undefined;
+    setRetryRemaining(computeRemainingSeconds(item.rateLimit));
+
+    const intervalId = window.setInterval(() => {
+      const next = computeRemainingSeconds(item.rateLimit);
+      setRetryRemaining(next);
+      if (next <= 0) {
+        window.clearInterval(intervalId);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, [item.rateLimit]);
 
   useEffect(() => {
     if (!item.duration || item.duration <= 0) return undefined;
@@ -60,24 +92,54 @@ function ToastItem({ item, onDismiss }) {
     };
   }, [item.id, item.duration, paused, onDismiss]);
 
-  const isAssertive = item.type === TOAST_TYPES.ERROR;
+  const isRateLimit = Boolean(item.rateLimit);
+  const isAssertive = item.type === TOAST_TYPES.ERROR || isRateLimit;
 
   return (
     <div
       role={isAssertive ? "alert" : "status"}
       aria-live={isAssertive ? "assertive" : "polite"}
-      data-testid={`toast-${item.type}`}
+      data-testid={isRateLimit ? "toast-rate-limit" : `toast-${item.type}`}
       className={`sr-toast-card sr-toast-card--${item.type}${paused ? " sr-toast-card--paused" : ""}`}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
       <span className={`sr-toast-icon sr-toast-icon--${item.type}`}>
-        <ToastIcon type={item.type} />
+        <ToastIcon type={item.type} isRateLimit={isRateLimit} />
       </span>
 
       <div className="sr-toast-body">
         {item.title && <p className="sr-toast-title">{item.title}</p>}
         {item.message && <p className="sr-toast-message">{item.message}</p>}
+
+        {isRateLimit && (
+          <>
+            <div className="sr-toast-ratelimit-meta">
+              <span className="sr-toast-ratelimit-badge">
+                HTTP {item.rateLimit.statusCode || 429}
+              </span>
+              {item.rateLimit.scopeLabel && (
+                <span className="sr-toast-ratelimit-scope">
+                  {item.rateLimit.scopeLabel}
+                </span>
+              )}
+              {item.rateLimit.limit !== null && (
+                <span className="sr-toast-ratelimit-scope">
+                  Hạn mức: {item.rateLimit.remaining ?? 0}/{item.rateLimit.limit}
+                </span>
+              )}
+            </div>
+            <div
+              className={`sr-toast-ratelimit-countdown${retryRemaining <= 0 ? " sr-toast-ratelimit-countdown--ready" : ""}`}
+              data-testid="rate-limit-countdown"
+            >
+              {retryRemaining > 0
+                ? `Vui lòng thử lại sau ${formatRetryCountdown(retryRemaining)}...`
+                : "Đã hết thời gian chờ — bạn có thể thao tác lại."}
+            </div>
+          </>
+        )}
+
         {item.action && (
           <button
             type="button"
@@ -118,6 +180,7 @@ export default function ToastContainer() {
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
+
     const handleSimulateToast = (event) => {
       const detail = event?.detail || {};
       const type = detail.type || TOAST_TYPES.INFO;
@@ -128,9 +191,23 @@ export default function ToastContainer() {
         dedupeKey: detail.dedupeKey,
       });
     };
+
+    const handleSimulateRateLimit = (event) => {
+      const detail = event?.detail || {};
+      toast.rateLimit({
+        retryAfterSeconds: detail.retryAfterSeconds ?? 30,
+        endpoint: detail.endpoint || "/api/v1/meetings",
+        limit: detail.limit ?? 60,
+        remaining: detail.remaining ?? 0,
+        serverMessage: detail.message || "",
+      });
+    };
+
     window.addEventListener("smartrec:simulate-toast", handleSimulateToast);
+    window.addEventListener("smartrec:simulate-rate-limit", handleSimulateRateLimit);
     return () => {
       window.removeEventListener("smartrec:simulate-toast", handleSimulateToast);
+      window.removeEventListener("smartrec:simulate-rate-limit", handleSimulateRateLimit);
     };
   }, []);
 
@@ -148,4 +225,3 @@ export default function ToastContainer() {
     </section>
   );
 }
-

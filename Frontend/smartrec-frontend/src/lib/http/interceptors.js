@@ -31,7 +31,7 @@ function shouldEmitGlobalErrorToast(appError, config) {
   if (isAuthEndpoint(config?.url)) return false;
   if (appError.kind === "network" || appError.kind === "timeout") return true;
   if (appError.kind === "http") {
-    return appError.status === 429 || appError.status >= 500;
+    return appError.status >= 500;
   }
   return false;
 }
@@ -83,6 +83,20 @@ api.interceptors.response.use(
     const config = error.config;
     const status = error.response?.status;
     const appError = toAppError(error);
+
+    if (status === 429 && !config?.silentErrorToast) {
+      const rateLimitInfo = {
+        status,
+        retryAfterSeconds: appError.retryAfterSeconds,
+        limit: appError.limit ?? null,
+        remaining: appError.remaining ?? null,
+        endpoint: appError.endpoint || config?.url || "",
+        serverMessage: error.response?.data?.message || "",
+      };
+      authEvents.emit("rate-limited", rateLimitInfo);
+      toast.rateLimit(rateLimitInfo);
+      return Promise.reject(appError);
+    }
 
     if (status === 403 && !config?.silentErrorToast) {
       authEvents.emit("forbidden", {
