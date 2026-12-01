@@ -17,6 +17,7 @@ const PROJECT_ROOT = path.resolve(__dirname, "..");
 
 const REQUIRED_HANDOVER_FILES = [
   ".env.example",
+  ".env.production",
   ".env.production.example",
   "nginx.production.conf",
   "Dockerfile.production",

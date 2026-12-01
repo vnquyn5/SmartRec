@@ -147,3 +147,20 @@ test("ENV-05 [Handover Package Contract]: Verifies all production config & hando
   assert.ok(handoverDoc.includes("Runbook"));
 });
 
+test("ENV-06 [Official .env.production]: Exists, points to official HTTPS API domain without localhost/placeholder/secrets", () => {
+  const prodEnvPath = path.join(PROJECT_ROOT, ".env.production");
+  assert.equal(fs.existsSync(prodEnvPath), true, "Missing .env.production deliverable");
+
+  const parsed = parseDotEnv(fs.readFileSync(prodEnvPath, "utf8"));
+  const report = validateProductionEnv(parsed);
+
+  assert.equal(report.valid, true, `Errors: ${report.errors.join("; ")}`);
+  assert.deepEqual(report.warnings, [], `Unexpected warnings: ${report.warnings.join("; ")}`);
+  assert.equal(parsed.VITE_APP_ENV, "production");
+  assert.ok(parsed.VITE_API_BASE_URL.startsWith("https://"));
+  assert.ok(!parsed.VITE_API_BASE_URL.includes("example.com"));
+  assert.ok(!parsed.VITE_API_BASE_URL.includes("localhost"));
+  assert.ok(parsed.VITE_WS_URL.startsWith("https://"));
+  assert.equal(parsed.VITE_ENABLE_DEBUG_EVENTS, "false");
+});
+
