@@ -31,11 +31,6 @@ function clampRetrySeconds(seconds) {
   );
 }
 
-/**
- * Extracts Retry-After delay in seconds from HTTP 429 headers or response body.
- * Supports RFC 7231 Retry-After (delta-seconds or HTTP-date), X-RateLimit-Reset,
- * RateLimit-Reset, X-Retry-After, and JSON body retryAfter fields.
- */
 export function parseRetryAfterSeconds(headers = {}, body = {}, nowMs = Date.now()) {
   const retryAfterHeader =
     readHeaderCaseInsensitive(headers, "retry-after") ??

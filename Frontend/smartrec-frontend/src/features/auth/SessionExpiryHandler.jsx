@@ -1,42 +1,26 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { authEvents } from "../../lib/auth/tokenStore.js";
 import { useAuth } from "./AuthProvider.jsx";
 import { toast } from "../../store/toastStore.js";
+import { isPublicAuthOrGuestPath } from "../../utils/toastPolicy.js";
 import {
-  isPublicAuthOrGuestPath,
-  sanitizeReturnUrl,
-} from "../../utils/toastPolicy.js";
+  DEFAULT_SESSION_EXPIRED_REASON,
+  consumeSessionExpiredNotice,
+  consumeSessionReturnUrl,
+  persistSessionExpiredNotice,
+  persistSessionReturnUrl,
+  splitReturnUrl,
+} from "../../utils/sessionExpiryPolicy.js";
 
-const SESSION_NOTICE_STORAGE_KEY = "smartrec_session_expired_notice";
 const REDIRECT_COUNTDOWN_SECONDS = 6;
-const DEFAULT_EXPIRED_REASON =
-  "Phiên đăng nhập của bạn đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại để tiếp tục công việc.";
 
-export function persistSessionExpiredNotice(message) {
-  if (typeof window === "undefined" || !window.sessionStorage) return;
-  try {
-    window.sessionStorage.setItem(
-      SESSION_NOTICE_STORAGE_KEY,
-      message || DEFAULT_EXPIRED_REASON,
-    );
-  } catch {
-    // Ignore storage quota or private mode issues
-  }
-}
-
-export function consumeSessionExpiredNotice() {
-  if (typeof window === "undefined" || !window.sessionStorage) return "";
-  try {
-    const value = window.sessionStorage.getItem(SESSION_NOTICE_STORAGE_KEY) || "";
-    if (value) {
-      window.sessionStorage.removeItem(SESSION_NOTICE_STORAGE_KEY);
-    }
-    return value;
-  } catch {
-    return "";
-  }
-}
+export {
+  persistSessionExpiredNotice,
+  consumeSessionExpiredNotice,
+  persistSessionReturnUrl,
+  consumeSessionReturnUrl,
+};
 
 export default function SessionExpiryHandler() {
   const location = useLocation();
@@ -44,22 +28,31 @@ export default function SessionExpiryHandler() {
   const { status, sessionExpiredReason, acknowledgeSessionExpiry } = useAuth();
   const [countdown, setCountdown] = useState(REDIRECT_COUNTDOWN_SECONDS);
   const [simulatedReason, setSimulatedReason] = useState("");
+  const redirectingRef = useRef(false);
 
   const isPublicPage = isPublicAuthOrGuestPath(location.pathname);
   const isModalVisible =
     !isPublicPage && (status === "session-expired" || Boolean(simulatedReason));
   const activeReason =
-    simulatedReason || sessionExpiredReason || DEFAULT_EXPIRED_REASON;
+    simulatedReason || sessionExpiredReason || DEFAULT_SESSION_EXPIRED_REASON;
 
   const proceedToLogin = useCallback(() => {
-    const returnUrl = sanitizeReturnUrl(location.pathname, location.search);
+    if (redirectingRef.current) return;
+    redirectingRef.current = true;
+
+    const safeReturnUrl = persistSessionReturnUrl(
+      location.pathname,
+      location.search,
+    );
+    const fromLocation = splitReturnUrl(safeReturnUrl);
+
     persistSessionExpiredNotice(activeReason);
     setSimulatedReason("");
     acknowledgeSessionExpiry();
     navigate("/login", {
       replace: true,
       state: {
-        from: { pathname: returnUrl },
+        from: fromLocation,
         sessionExpiredNotice: activeReason,
       },
     });
@@ -70,6 +63,12 @@ export default function SessionExpiryHandler() {
     acknowledgeSessionExpiry,
     navigate,
   ]);
+
+  useEffect(() => {
+    if (!isModalVisible) {
+      redirectingRef.current = false;
+    }
+  }, [isModalVisible]);
 
   useEffect(() => {
     return authEvents.on((eventName, payload) => {
@@ -94,10 +93,13 @@ export default function SessionExpiryHandler() {
         });
       }
 
-      if (eventName === "session-expired" && !isPublicAuthOrGuestPath(window.location?.pathname)) {
+      if (
+        eventName === "session-expired" &&
+        !isPublicAuthOrGuestPath(window.location?.pathname)
+      ) {
         toast.warning({
           title: "Phiên đăng nhập đã hết hạn",
-          message: payload?.reason || DEFAULT_EXPIRED_REASON,
+          message: payload?.reason || DEFAULT_SESSION_EXPIRED_REASON,
           dedupeKey: "auth:session-expired",
           duration: 6000,
         });
@@ -108,7 +110,7 @@ export default function SessionExpiryHandler() {
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
     const handleSimulateExpiry = (event) => {
-      const reason = event?.detail?.reason || DEFAULT_EXPIRED_REASON;
+      const reason = event?.detail?.reason || DEFAULT_SESSION_EXPIRED_REASON;
       setSimulatedReason(reason);
       toast.warning({
         title: "Phiên đăng nhập đã hết hạn",
@@ -153,6 +155,8 @@ export default function SessionExpiryHandler() {
 
   if (!isModalVisible) return null;
 
+  const displayReturnPath = `${location.pathname}${location.search || ""}`;
+
   return (
     <div
       className="sr-session-backdrop"
@@ -179,13 +183,14 @@ export default function SessionExpiryHandler() {
 
         <div className="sr-session-meta">
           Sau khi đăng nhập lại, hệ thống sẽ tự động đưa bạn quay về trang hiện tại (
-          <code>{location.pathname}</code>). Tự động chuyển trang sau{" "}
+          <code>{displayReturnPath}</code>). Tự động chuyển trang sau{" "}
           <strong>{countdown}s</strong>.
         </div>
 
         <div className="sr-session-actions">
           <button
             type="button"
+            autoFocus
             className="sr-session-btn-primary"
             onClick={proceedToLogin}
           >
@@ -196,4 +201,3 @@ export default function SessionExpiryHandler() {
     </div>
   );
 }
-
