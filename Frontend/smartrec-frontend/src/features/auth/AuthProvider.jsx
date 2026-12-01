@@ -16,6 +16,9 @@ const AuthContext = createContext(null);
 const channel =
   typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("auth") : null;
 const USER_KEY = "smartrec_user";
+const EXPIRY_WARNING_LEAD_MS = 60_000;
+const DEFAULT_EXPIRED_REASON =
+  "Phiên đăng nhập của bạn đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.";
 
 function readStoredUser() {
   try {
@@ -35,12 +38,34 @@ export function AuthProvider({ children }) {
   const [status, setStatus] = useState("bootstrapping");
   const [user, setUser] = useState(null);
   const [registeredUser, setRegisteredUser] = useState(null);
+  const [sessionExpiredReason, setSessionExpiredReason] = useState("");
 
-  const clearSession = useCallback(() => {
+  const clearCredentials = useCallback(() => {
     tokenStore.set(null);
     refreshTokenStore.set(null);
     localStorage.removeItem(USER_KEY);
     setUser(null);
+  }, []);
+
+  const clearSession = useCallback(() => {
+    clearCredentials();
+    setSessionExpiredReason("");
+    setStatus("unauthenticated");
+  }, [clearCredentials]);
+
+  const markSessionExpired = useCallback(
+    (reason = DEFAULT_EXPIRED_REASON) => {
+      clearCredentials();
+      setSessionExpiredReason(reason || DEFAULT_EXPIRED_REASON);
+      setStatus((current) =>
+        current === "unauthenticated" ? "unauthenticated" : "session-expired",
+      );
+    },
+    [clearCredentials],
+  );
+
+  const acknowledgeSessionExpiry = useCallback(() => {
+    setSessionExpiredReason("");
     setStatus("unauthenticated");
   }, []);
 
@@ -94,22 +119,44 @@ export function AuthProvider({ children }) {
     if (status !== "authenticated" || !tokenStore.get()) return undefined;
     const delay = getExpirationDelay();
     if (!delay) return undefined; // Request interceptor refreshes expired access tokens on demand.
+
+    let warningTimeoutId = null;
+    if (!refreshTokenStore.get() && delay > EXPIRY_WARNING_LEAD_MS) {
+      warningTimeoutId = window.setTimeout(() => {
+        if (!refreshTokenStore.get()) {
+          authEvents.emit("session-expiring-soon", {
+            message:
+              "Phiên làm việc của bạn sẽ hết hạn sau khoảng 1 phút. Vui lòng lưu công việc đang làm.",
+          });
+        }
+      }, delay - EXPIRY_WARNING_LEAD_MS);
+    }
+
     const timeoutId = window.setTimeout(() => {
-      if (!refreshTokenStore.get()) authEvents.emit("session-expired");
+      if (!refreshTokenStore.get()) {
+        authEvents.emit("session-expired", {
+          reason: DEFAULT_EXPIRED_REASON,
+        });
+      }
     }, delay);
-    return () => window.clearTimeout(timeoutId);
+
+    return () => {
+      if (warningTimeoutId) window.clearTimeout(warningTimeoutId);
+      window.clearTimeout(timeoutId);
+    };
   }, [status, user, tokenRevision]);
 
   // 2. Lắng nghe sự kiện hết phiên phát ra từ tầng HTTP.
   useEffect(
     () =>
-      authEvents.on((e) => {
-        if (e === "session-expired") {
-          clearSession();
-          channel?.postMessage({ type: "logout" });
+      authEvents.on((eventName, payload) => {
+        if (eventName === "session-expired") {
+          const reason = payload?.reason || DEFAULT_EXPIRED_REASON;
+          markSessionExpired(reason);
+          channel?.postMessage({ type: "session-expired", reason });
         }
       }),
-    [clearSession],
+    [markSessionExpired],
   );
 
   // 3. Đồng bộ đa tab.
@@ -117,10 +164,13 @@ export function AuthProvider({ children }) {
     if (!channel) return;
     const onMessage = (ev) => {
       if (ev.data?.type === "logout") clearSession();
+      if (ev.data?.type === "session-expired") {
+        markSessionExpired(ev.data?.reason || DEFAULT_EXPIRED_REASON);
+      }
     };
     channel.addEventListener("message", onMessage);
     return () => channel.removeEventListener("message", onMessage);
-  }, [clearSession]);
+  }, [clearSession, markSessionExpired]);
 
   const completeAuthentication = useCallback((response, fallbackUser) => {
     if (!response?.accessToken) throw new Error("Máy chủ không trả về access token hợp lệ.");
@@ -140,6 +190,7 @@ export function AuthProvider({ children }) {
     tokenStore.set(response.accessToken);
     refreshTokenStore.set(response.refreshToken ?? null);
     localStorage.setItem(USER_KEY, JSON.stringify(nextUser));
+    setSessionExpiredReason("");
     setUser(nextUser);
     setStatus("authenticated");
     channel?.postMessage({ type: "login" });
@@ -202,6 +253,8 @@ export function AuthProvider({ children }) {
       status,
       user,
       registeredUser,
+      sessionExpiredReason,
+      acknowledgeSessionExpiry,
       login,
       googleLogin,
       register,
@@ -209,7 +262,18 @@ export function AuthProvider({ children }) {
       updateUser,
       hasRole: (role) => !!user?.roles?.includes(role),
     }),
-    [status, user, registeredUser, login, googleLogin, register, logout, updateUser],
+    [
+      status,
+      user,
+      registeredUser,
+      sessionExpiredReason,
+      acknowledgeSessionExpiry,
+      login,
+      googleLogin,
+      register,
+      logout,
+      updateUser,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

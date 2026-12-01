@@ -7,7 +7,7 @@ const normalizePageResponse = (response) => {
   const totalElements = Number(response?.totalElements ?? content.length);
   const totalPages = Number(
     response?.totalPages ??
-      (totalElements ? Math.ceil(totalElements / pageSize) : 0),
+    (totalElements ? Math.ceil(totalElements / pageSize) : 0),
   );
 
   return {
@@ -95,8 +95,8 @@ export async function startMeetingProcessing(id) {
   return httpClient.post(`/meetings/${id}/process`);
 }
 
-export async function getJob(id) {
-  return httpClient.get(`/jobs/${id}`);
+export async function getJob(id, options = {}) {
+  return httpClient.get(`/jobs/${id}`, options);
 }
 
 export async function pauseJob(id) {

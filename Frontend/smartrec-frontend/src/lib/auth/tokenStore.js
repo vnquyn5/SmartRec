@@ -46,12 +46,6 @@ export const tokenStore = {
     const expiration = this.getExpiration();
     return !expiration || expiration * 1000 <= Date.now();
   },
-  subscribe(fn) {
-    listeners.add(fn);
-    return () => {
-      listeners.delete(fn);
-    };
-  },
 };
 
 export const refreshTokenStore = {
@@ -68,8 +62,8 @@ export const refreshTokenStore = {
 const authListeners = new Set();
 
 export const authEvents = {
-  emit(e) {
-    authListeners.forEach((fn) => fn(e));
+  emit(eventName, payload) {
+    authListeners.forEach((fn) => fn(eventName, payload));
   },
   on(fn) {
     authListeners.add(fn);

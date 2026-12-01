@@ -27,6 +27,10 @@ export function RequireAuth({ roles }) {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
+  if (status === "session-expired") {
+    return <Outlet />;
+  }
+
   if (roles && !roles.some(hasRole)) {
     return <Navigate to="/403" replace />;
   }
