@@ -1,12 +1,12 @@
 import axios from "axios";
+import { envConfig } from "../../config/env.js";
 
-// Lấy từ file env hoặc dùng default
-export const API_BASE =
-  import.meta.env?.VITE_API_BASE_URL || "http://localhost:8082/api/v1";
+// Lấy từ cấu hình môi trường tập trung (src/config/env.js)
+export const API_BASE = envConfig.apiBaseUrl;
 
 export const api = axios.create({
   baseURL: API_BASE,
-  timeout: 50000,
+  timeout: envConfig.apiTimeoutMs,
   withCredentials: true,
   headers: { Accept: "application/json" },
 });

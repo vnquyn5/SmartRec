@@ -7,6 +7,7 @@ import { useAuth } from "../../features/auth/AuthProvider.jsx";
 import { toast } from "../../store/toastStore.js";
 import { sanitizeReturnUrl } from "../../utils/toastPolicy.js";
 import { consumeSessionReturnUrl } from "../../utils/sessionExpiryPolicy.js";
+import { envConfig } from "../../config/env.js";
 import { validateEmailOrPhone, validatePassword } from "../../utils/validators";
 
 const initialValues = {
@@ -56,7 +57,7 @@ const LoginForm = () => {
   const googleBusy = useRef(false);
   const googleReady = useRef(false);
   const googleButtonRef = useRef(null);
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  const googleClientId = envConfig.googleClientId;
 
   const handleGoogleCredential = useCallback(
     async (credentialResponse) => {

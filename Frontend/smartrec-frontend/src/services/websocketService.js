@@ -1,5 +1,6 @@
 import SockJS from "sockjs-client";
 import Stomp from "stompjs/lib/stomp.js";
+import { envConfig } from "../config/env.js";
 
 // Polyfill global for legacy stompjs in modern bundlers if needed
 if (typeof window !== "undefined" && typeof window.global === "undefined") {
@@ -7,18 +8,10 @@ if (typeof window !== "undefined" && typeof window.global === "undefined") {
 }
 
 /**
- * Lấy WebSocket / SockJS Endpoint từ biến môi trường hoặc fallback tương ứng
+ * Lấy WebSocket / SockJS Endpoint từ cấu hình môi trường tập trung
  */
 export function getWebSocketEndpoint() {
-  const envWsUrl = import.meta.env.VITE_WS_URL;
-  if (envWsUrl && typeof envWsUrl === "string" && envWsUrl.trim()) {
-    return envWsUrl.trim();
-  }
-
-  const apiBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:8082/api/v1";
-  // Loại bỏ hậu tố /api/v1 nếu có để trỏ tới ws-stomp endpoint của Spring Boot
-  const hostRoot = apiBase.replace(/\/api\/v1\/?$/, "");
-  return `${hostRoot}/ws-stomp`;
+  return envConfig.wsUrl;
 }
 
 /**
