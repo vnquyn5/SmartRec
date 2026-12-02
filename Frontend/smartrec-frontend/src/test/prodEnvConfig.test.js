@@ -1,10 +1,3 @@
-/**
- * Automation Test Suite — Task 6.11:
- * [FE WORKSPACE & BA] Production Environment Config & Handover Package Prep
- *
- * Run standalone (lightweight, no browser needed):
- *   node --test src/test/prodEnvConfig.test.js
- */
 
 import test from "node:test";
 import assert from "node:assert/strict";
