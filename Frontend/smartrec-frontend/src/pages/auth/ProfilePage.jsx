@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import BrandLink from "../../components/layout/BrandLink.jsx";
+import ThemeToggle from "../../components/common/ThemeToggle.jsx";
 import { getPageHeader } from "../../components/layout/pageHeaderConfig.js";
 import api from "../../api/axiosClient";
 import { useAuth } from "../../features/auth/AuthProvider.jsx";
@@ -623,6 +624,7 @@ const ProfilePage = () => {
             <p title={pageHeader.subtitle}>{pageHeader.subtitle}</p>
           </div>
           <div className="topbar-right">
+            <ThemeToggle />
             <button className="profile-home-btn" onClick={() => navigate("/history")}>
               {icons.home}
               <span>Danh sách cuộc họp</span>

@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { usePageHeader } from "./PageHeaderContext.jsx";
 import { getPageHeader } from "./pageHeaderConfig.js";
+import ThemeToggle from "../common/ThemeToggle.jsx";
 
 const TopBar = ({ hideSearch = false }) => {
   const navigate = useNavigate();
@@ -59,6 +60,7 @@ const TopBar = ({ hideSearch = false }) => {
       </div>
 
       <div className="topbar-right">
+        <ThemeToggle />
         <div
           className="topbar-avatar"
           onClick={() => navigate("/profile")}

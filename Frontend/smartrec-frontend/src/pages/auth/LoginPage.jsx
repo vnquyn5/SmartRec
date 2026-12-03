@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import LoginForm from "../../components/auth/LoginForm";
 import LoginVisual from "../../components/auth/LoginVisual";
 import AuthBrand from "../../components/auth/AuthBrand";
+import ThemeToggle from "../../components/common/ThemeToggle.jsx";
 import { consumeSessionExpiredNotice } from "../../features/auth/SessionExpiryHandler.jsx";
 
 const LoginPage = () => {
@@ -18,10 +19,7 @@ const LoginPage = () => {
         <div className="login-content">
           <div className="login-header-row">
             <AuthBrand />
-            <div className="theme-dots" aria-hidden="true">
-              <span />
-              <span />
-            </div>
+            <ThemeToggle />
           </div>
 
           <div className="login-copy">
