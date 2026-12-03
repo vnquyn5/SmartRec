@@ -258,7 +258,7 @@ export function evaluateLoRaPocGate(rawReport) {
   const checks = [
     {
       id: 'dataset_retention',
-      label: 'Labeled Ground Truth & Retention Policy (BR02)',
+      label: 'Labeled Ground Truth & Retention Policy',
       state: datasetGatePass ? 'PASS' : 'BLOCKED',
       detail: datasetGatePass
         ? `Dataset "${dataset.name || 'Đã xác minh'}" (${dataset.sampleCount} mẫu) · Retention policy đã duyệt.`
@@ -266,7 +266,7 @@ export function evaluateLoRaPocGate(rawReport) {
     },
     {
       id: 'prompt_context_baseline',
-      label: 'Kết quả tối ưu Context / Prompt Baseline (BR01)',
+      label: 'Kết quả tối ưu Context / Prompt Baseline',
       state: hasOptimizedEval ? 'PASS' : 'BLOCKED',
       detail: hasOptimizedEval
         ? `Đã đo phiên bản prompt ${contextPromptOptimizedEval.promptVersion || 'hiện tại'}.`
@@ -274,7 +274,7 @@ export function evaluateLoRaPocGate(rawReport) {
     },
     {
       id: 'task_pr_threshold',
-      label: 'Đánh giá ngưỡng Task Precision / Recall (BR01)',
+      label: 'Đánh giá ngưỡng Task Precision / Recall',
       state: !hasOptimizedEval ? 'BLOCKED' : prBelowTarget ? 'TRIGGERED' : 'PASS',
       detail: !hasOptimizedEval
         ? 'Chưa có số liệu để đối chiếu với ngưỡng mục tiêu.'
@@ -284,7 +284,7 @@ export function evaluateLoRaPocGate(rawReport) {
     },
     {
       id: 'poc_approval',
-      label: 'Phê duyệt chính sách & Giới hạn PoC-only (TR02)',
+      label: 'Phê duyệt chính sách & Giới hạn PoC-only',
       state: !isPocScopeOnly
         ? 'BLOCKED'
         : status === LORA_GATE_STATUS.APPROVED_POC_READY

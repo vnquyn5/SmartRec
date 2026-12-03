@@ -45,7 +45,6 @@ export default function ModelGovernancePage() {
 
   const [models, setModels] = useState(() => getGovernanceSnapshotSync().models);
   const [policy, setPolicy] = useState(() => getGovernanceSnapshotSync().policy);
-  const [dataSource, setDataSource] = useState('local');
   const [loadingRegistry, setLoadingRegistry] = useState(false);
   const [pageNotice, setPageNotice] = useState({ type: '', message: '' });
 
@@ -94,7 +93,6 @@ export default function ModelGovernancePage() {
       if (cancelled) return;
       setModels(regRes.models);
       setPolicy(polRes.policy);
-      setDataSource(regRes.source === 'api' || polRes.source === 'api' ? 'api' : 'local');
       setLoadingRegistry(false);
     })();
     return () => {
@@ -201,10 +199,8 @@ export default function ModelGovernancePage() {
     setPolicy(defaults.policy);
   }, []);
 
-  const fallbackOn = Boolean(policy?.geminiFallbackEnabled ?? policy?.autoFallback ?? true);
-
   return (
-    <div className="w-full flex flex-col gap-5 pb-8 text-slate-100">
+    <div className="governance-liquid-shell w-full flex flex-col gap-5 pb-8 text-slate-100">
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#18233c]">
         <div>
@@ -212,31 +208,7 @@ export default function ModelGovernancePage() {
             <h1 className="text-xl font-bold text-white tracking-tight">
               Quản trị Model AI &amp; Thống kê Sử dụng
             </h1>
-            <span
-              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${dataSource === 'api'
-                  ? 'bg-emerald-950/40 text-emerald-300 border-emerald-500/40'
-                  : 'bg-sky-950/40 text-[#38bdf8] border-[#38bdf8]/30'
-                }`}
-            >
-              {dataSource === 'api' ? 'Backend API Connected' : 'Local Registry & Telemetry'}
-            </span>
-            {policy && (
-              <span
-                className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${fallbackOn
-                    ? 'bg-amber-950/40 text-amber-300 border-amber-500/40'
-                    : 'bg-slate-900 text-slate-400 border-slate-700'
-                  }`}
-              >
-                Gemini Fallback: {fallbackOn ? 'ON' : 'OFF'}
-              </span>
-            )}
           </div>
-          <p className="text-xs text-slate-400 mt-1.5">
-            Chọn Active Model cho từng stage, bật/tắt Gemini Fallback (
-            <code className="text-[#38bdf8]">local</code> /{' '}
-            <code className="text-[#38bdf8]">external_api</code>), hạn mức chi phí và giám sát bảng{' '}
-            <code className="text-[#38bdf8]">ai_usage</code>.
-          </p>
         </div>
 
         {/* Tab Switcher */}

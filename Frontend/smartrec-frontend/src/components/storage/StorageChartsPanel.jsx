@@ -1,22 +1,50 @@
 import React, { useMemo, useState } from 'react';
 import ChartJsCanvas from '../governance/ChartJsCanvas';
 import { formatBytes } from '../../services/storageAdminService';
+import { useTheme } from '../../context/ThemeContext.jsx';
 
 const STATUS_COLORS = {
-  UPLOADED: '#18c99a',
+  UPLOADED: '#10b981',
   TRASHED: '#f59e0b',
-  UPLOADING: '#38bdf8',
-  INTEGRITY_FAILED: '#fb7185',
+  UPLOADING: '#0ea5e9',
+  INTEGRITY_FAILED: '#f43f5e',
 };
 
 const MIME_COLORS = {
-  Audio: '#38bdf8',
+  Audio: '#0ea5e9',
   Video: '#2563eb',
   Other: '#94a3b8',
 };
 
 export default function StorageChartsPanel({ overview }) {
   const [breakdownMode, setBreakdownMode] = useState('status');
+  const { isLight } = useTheme();
+
+  const chartTooltip = useMemo(
+    () =>
+      isLight
+        ? {
+            backgroundColor: 'rgba(255, 255, 255, 0.96)',
+            borderColor: '#cbd5e1',
+            borderWidth: 1,
+            titleColor: '#0f172a',
+            bodyColor: '#334155',
+            padding: 10,
+            cornerRadius: 10,
+          }
+        : {
+            backgroundColor: '#090f1d',
+            borderColor: '#263a66',
+            borderWidth: 1,
+            titleColor: '#f8fafc',
+            bodyColor: '#cbd5e1',
+            padding: 10,
+            cornerRadius: 10,
+          },
+    [isLight]
+  );
+
+  const sliceBorderColor = isLight ? '#ffffff' : '#0c1324';
 
   const doughnutData = useMemo(() => {
     if (!overview) return { labels: [], datasets: [] };
@@ -28,8 +56,9 @@ export default function StorageChartsPanel({ overview }) {
           {
             data: rows.map((r) => Math.max(0, Number(r.sizeBytes || 0))),
             backgroundColor: rows.map((r) => MIME_COLORS[r.category] || '#64748b'),
-            borderColor: '#0c1324',
-            borderWidth: 2,
+            borderColor: sliceBorderColor,
+            borderWidth: 2.5,
+            hoverOffset: 4,
           },
         ],
       };
@@ -42,35 +71,45 @@ export default function StorageChartsPanel({ overview }) {
         {
           data: rows.map((r) => Math.max(0, Number(r.sizeBytes || 0))),
           backgroundColor: rows.map((r) => STATUS_COLORS[r.status] || '#64748b'),
-          borderColor: '#0c1324',
-          borderWidth: 2,
+          borderColor: sliceBorderColor,
+          borderWidth: 2.5,
+          hoverOffset: 4,
         },
       ],
     };
-  }, [overview, breakdownMode]);
+  }, [overview, breakdownMode, sliceBorderColor]);
 
   const doughnutOptions = useMemo(
     () => ({
       responsive: true,
       maintainAspectRatio: false,
-      cutout: '64%',
+      cutout: '66%',
       plugins: {
         legend: {
           position: 'bottom',
           labels: {
-            color: '#cbd5e1',
-            font: { size: 11 },
+            color: isLight ? '#334155' : '#cbd5e1',
+            usePointStyle: true,
+            pointStyle: 'circle',
+            boxWidth: 8,
+            boxHeight: 8,
+            font: {
+              size: 11,
+              weight: '600',
+              family: '"Inter", "Be Vietnam Pro", "Segoe UI", sans-serif',
+            },
             padding: 14,
           },
         },
         tooltip: {
+          ...chartTooltip,
           callbacks: {
-            label: (ctx) => `${ctx.label}: ${formatBytes(ctx.parsed)}`,
+            label: (ctx) => ` ${ctx.label}: ${formatBytes(ctx.parsed)}`,
           },
         },
       },
     }),
-    []
+    [isLight, chartTooltip]
   );
 
   const trendData = useMemo(() => {
@@ -81,23 +120,26 @@ export default function StorageChartsPanel({ overview }) {
         {
           label: 'Dung lượng upload (MB)',
           data: trend.map((d) => Number(((d.sizeBytes || 0) / (1024 * 1024)).toFixed(2))),
-          backgroundColor: 'rgba(56, 189, 248, 0.72)',
-          borderColor: '#38bdf8',
+          backgroundColor: isLight ? 'rgba(37, 99, 235, 0.78)' : 'rgba(56, 189, 248, 0.72)',
+          borderColor: isLight ? '#2563eb' : '#38bdf8',
           borderWidth: 1,
           borderRadius: 6,
         },
       ],
     };
-  }, [overview]);
+  }, [overview, isLight]);
 
   const trendOptions = useMemo(() => {
     const trend = overview?.recentDailyTrend || [];
+    const gridColor = isLight ? 'rgba(148, 163, 184, 0.22)' : 'rgba(148, 163, 184, 0.1)';
+    const tickColor = isLight ? '#64748b' : '#94a3b8';
     return {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
         legend: { display: false },
         tooltip: {
+          ...chartTooltip,
           callbacks: {
             afterLabel: (ctx) => {
               const item = trend[ctx.dataIndex];
@@ -108,21 +150,24 @@ export default function StorageChartsPanel({ overview }) {
       },
       scales: {
         x: {
-          grid: { color: 'rgba(148, 163, 184, 0.08)' },
-          ticks: { color: '#94a3b8', font: { size: 11 } },
+          grid: { color: isLight ? 'rgba(148, 163, 184, 0.14)' : 'rgba(148, 163, 184, 0.08)' },
+          ticks: {
+            color: tickColor,
+            font: { size: 11, family: '"Inter", "Be Vietnam Pro", sans-serif' },
+          },
         },
         y: {
           beginAtZero: true,
-          grid: { color: 'rgba(148, 163, 184, 0.1)' },
+          grid: { color: gridColor },
           ticks: {
-            color: '#94a3b8',
-            font: { size: 11 },
+            color: tickColor,
+            font: { size: 11, family: '"Inter", "Be Vietnam Pro", sans-serif' },
             callback: (val) => `${val} MB`,
           },
         },
       },
     };
-  }, [overview]);
+  }, [overview, isLight, chartTooltip]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

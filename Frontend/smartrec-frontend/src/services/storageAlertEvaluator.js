@@ -433,7 +433,6 @@ export function evaluateStorageHealthAlerts({
     orphanObjectCount,
     orphanTotalSizeBytes,
     orphanRatioPct,
-    topOrphanKeys,
   } = orphanMetrics;
 
   const isOrphanCritical =
@@ -448,8 +447,6 @@ export function evaluateStorageHealthAlerts({
       orphanRatioPct >= thresholds.orphanWarningRatioPct);
 
   if (isOrphanCritical || isOrphanWarning) {
-    const sampleKeysText =
-      topOrphanKeys.length > 0 ? ` (ví dụ: ${topOrphanKeys.join(', ')})` : '';
     alerts.push({
       id: isOrphanCritical ? 'orphan-critical-alert' : 'orphan-warning-alert',
       category: STORAGE_ALERT_CATEGORY.ORPHAN,
@@ -459,9 +456,9 @@ export function evaluateStorageHealthAlerts({
       title: isOrphanCritical
         ? `Phát hiện lượng lớn Orphan Objects trên MinIO (${orphanObjectCount} objects · ${orphanRatioPct}%)`
         : `Phát hiện Orphan Objects chưa đối soát (${orphanObjectCount} objects · ${orphanRatioPct}%)`,
-      detail: `Tồn tại ${orphanObjectCount} object trên MinIO không có bản ghi PostgreSQL tương ứng, chiếm ${orphanRatioPct}% tổng dung lượng bucket${sampleKeysText}.`,
+      detail: `Tồn tại ${orphanObjectCount} object trên MinIO không có bản ghi PostgreSQL tương ứng, chiếm ${orphanRatioPct}% tổng dung lượng bucket.`,
       recommendedAction:
-        'Đối soát danh sách MinIO Orphan Objects và chỉ xóa khi đã xác nhận không thuộc phiên upload đang hoạt động.',
+        'Đối soát tại bảng Orphan Objects bên dưới trước khi dọn dẹp.',
       destructivePurgeBlocked: true,
     });
   }

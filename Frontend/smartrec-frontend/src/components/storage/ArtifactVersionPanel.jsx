@@ -61,7 +61,6 @@ export default function ArtifactVersionPanel({
   snapshot,
   source = 'unverified',
   loading = false,
-  error = null,
   onRefresh,
 }) {
   const [typeFilter, setTypeFilter] = useState('ALL');
@@ -128,19 +127,7 @@ export default function ArtifactVersionPanel({
                 ? `Đã xác nhận (${snapshot?.policyVersion || 'Active'})`
                 : 'Chưa xác minh (UNVERIFIED)'}
             </span>
-            <span className="text-[10px] font-mono text-slate-400">
-              Bucket: {snapshot?.bucketName || 'smartrec-media'} · Retention mặc định:{' '}
-              {snapshot?.defaultRetentionDays ?? 30} ngày
-            </span>
           </div>
-          <p className="text-[11px] text-slate-400">
-            {policyApproved && source === 'api'
-              ? 'Mọi artifact tuân thủ SemVer bất biến, đối soát SHA-256 và khóa bảo vệ trước mốc retainUntil / purgeAt.'
-              : 'Chưa có dữ liệu phiên bản hoặc retention policy đã duyệt từ Backend — hệ thống khóa mọi thao tác xóa vĩnh viễn và không tạo dữ liệu giả (BR03).'}
-          </p>
-          {error && (
-            <span className="text-[11px] font-mono text-slate-400">Chi tiết: {error}</span>
-          )}
         </div>
 
         <button

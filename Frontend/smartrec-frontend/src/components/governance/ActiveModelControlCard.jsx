@@ -63,9 +63,6 @@ export default function ActiveModelControlCard({
               <span className="w-1.5 h-4 bg-[#38bdf8] rounded-full inline-block" />
               Chọn Active Model cho Pipeline AI
             </h3>
-            <p className="text-xs text-slate-400 mt-1 pl-3.5">
-              Chọn model mặc định đang chạy cho từng khâu xử lý (LLM Tóm tắt, STT, Diarization, OCR).
-            </p>
           </div>
           {activeLlm && (
             <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-950/50 text-[#38bdf8] border border-[#38bdf8]/40">
@@ -88,11 +85,10 @@ export default function ActiveModelControlCard({
             return (
               <div
                 key={stage}
-                className={`rounded-xl p-3.5 border transition ${
-                  isLlm
+                className={`rounded-xl p-3.5 border transition ${isLlm
                     ? 'bg-[#0f1a33] border-[#2563eb]/60'
                     : 'bg-[#090f1d] border-[#1a2642]'
-                }`}
+                  }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <label
@@ -103,11 +99,10 @@ export default function ActiveModelControlCard({
                   </label>
                   {currentModel && (
                     <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                        currentModel.runtime === 'local'
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${currentModel.runtime === 'local'
                           ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
                           : 'border-amber-500/40 bg-amber-950/40 text-amber-300'
-                      }`}
+                        }`}
                     >
                       {currentModel.runtime === 'local' ? 'Local' : 'Cloud API'}
                     </span>
@@ -147,25 +142,20 @@ export default function ActiveModelControlCard({
 
       {/* Right 5 cols: Gemini Fallback Toggle & Routing Flow */}
       <div
-        className={`xl:col-span-5 rounded-2xl border p-5 shadow-lg flex flex-col justify-between gap-4 transition ${
-          fallbackEnabled
+        className={`xl:col-span-5 rounded-2xl border p-5 shadow-lg flex flex-col justify-between gap-4 transition ${fallbackEnabled
             ? 'border-amber-500/40 bg-gradient-to-br from-[#0e162b] to-[#13192b]'
             : 'border-[#1b2640] bg-[#0c1324]'
-        }`}
+          }`}
       >
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#18233c]">
+        <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#18233c]">
           <div>
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <span
-                className={`w-2 h-2 rounded-full ${
-                  fallbackEnabled ? 'bg-amber-400 animate-pulse' : 'bg-slate-500'
-                }`}
+                className={`w-2 h-2 rounded-full ${fallbackEnabled ? 'bg-amber-400 animate-pulse' : 'bg-slate-500'
+                  }`}
               />
               Gemini Cloud Fallback
             </h3>
-            <p className="text-xs text-slate-400 mt-1">
-              Tự động chuyển sang Gemini API khi Local LLM quá tải VRAM, lỗi hoặc timeout.
-            </p>
           </div>
 
           {/* Toggle Switch */}
@@ -176,16 +166,14 @@ export default function ActiveModelControlCard({
             aria-label="Bật hoặc tắt Gemini Fallback"
             data-testid="gemini-fallback-switch"
             onClick={() => onToggleGeminiFallback?.(!fallbackEnabled, fallbackModel)}
-            className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-[#38bdf8] ${
-              fallbackEnabled
+            className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-[#38bdf8] ${fallbackEnabled
                 ? 'bg-amber-500/80 border-amber-400'
                 : 'bg-[#152037] border-[#26365a]'
-            }`}
+              }`}
           >
             <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                fallbackEnabled ? 'translate-x-8' : 'translate-x-1'
-              }`}
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${fallbackEnabled ? 'translate-x-8' : 'translate-x-1'
+                }`}
             />
           </button>
         </div>
@@ -197,11 +185,10 @@ export default function ActiveModelControlCard({
                 Model Gemini dự phòng
               </label>
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                  fallbackEnabled
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${fallbackEnabled
                     ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
                     : 'border-slate-700 bg-slate-900 text-slate-400'
-                }`}
+                  }`}
               >
                 {fallbackEnabled ? 'Đang bật' : 'Đang tắt'}
               </span>

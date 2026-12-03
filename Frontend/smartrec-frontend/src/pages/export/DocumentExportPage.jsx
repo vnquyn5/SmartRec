@@ -25,7 +25,6 @@ export default function DocumentExportPage() {
   const [speakers, setSpeakers] = useState([]);
   const [loadingMeetings, setLoadingMeetings] = useState(true);
   const [loadingSpeakers, setLoadingSpeakers] = useState(false);
-  const [dataMode, setDataMode] = useState('api');
 
   const loadMeetings = useCallback(async () => {
     setLoadingMeetings(true);
@@ -34,7 +33,6 @@ export default function DocumentExportPage() {
       const list = Array.isArray(response?.content) ? response.content : [];
       if (list.length > 0) {
         setMeetings(list);
-        setDataMode('api');
         setSelectedMeetingId((prev) => {
           if (prev && list.some((m) => m.id === prev)) return prev;
           if (queryMeetingId && list.some((m) => m.id === queryMeetingId)) return queryMeetingId;
@@ -45,12 +43,10 @@ export default function DocumentExportPage() {
         });
       } else {
         setMeetings([DEMO_FALLBACK_MEETING]);
-        setDataMode('demo');
         setSelectedMeetingId(DEMO_FALLBACK_MEETING.id);
       }
     } catch {
       setMeetings([DEMO_FALLBACK_MEETING]);
-      setDataMode('demo');
       setSelectedMeetingId(DEMO_FALLBACK_MEETING.id);
     } finally {
       setLoadingMeetings(false);
@@ -111,13 +107,7 @@ export default function DocumentExportPage() {
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
               Live Preview Document Exporter
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#13203d] text-[#38bdf8] border border-[#243b6b]">
-              {dataMode === 'api' ? 'Workspace Live Data' : 'Demo Preview Mode'}
-            </span>
           </div>
-          <p className="text-xs text-slate-400 mt-1.5">
-            Chọn cuộc họp, tùy chỉnh bố cục biên bản và xem trước trực tiếp trước khi xuất PDF, Word, Markdown hoặc JSON.
-          </p>
         </div>
 
         {/* Meeting Selector */}

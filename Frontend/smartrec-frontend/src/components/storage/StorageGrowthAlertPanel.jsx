@@ -18,13 +18,6 @@ const SEVERITY_BADGE_STYLES = {
     'bg-slate-800 text-slate-300 border-slate-600/60',
 };
 
-const SEVERITY_LABELS = {
-  [STORAGE_ALERT_SEVERITY.HEALTHY]: 'Ổn định (HEALTHY)',
-  [STORAGE_ALERT_SEVERITY.WARNING]: 'Cảnh báo (WARNING)',
-  [STORAGE_ALERT_SEVERITY.CRITICAL]: 'Nghiêm trọng (CRITICAL)',
-  [STORAGE_ALERT_SEVERITY.UNVERIFIED]: 'Chưa xác minh (UNVERIFIED)',
-};
-
 const CATEGORY_LABELS = {
   [STORAGE_ALERT_CATEGORY.CONNECTIVITY]: 'Kết nối Bucket',
   [STORAGE_ALERT_CATEGORY.CAPACITY]: 'Dung lượng',
@@ -38,7 +31,6 @@ const GB_BYTES = 1024 * 1024 * 1024;
 export default function StorageGrowthAlertPanel({
   overview,
   orphans = [],
-  loading = false,
   dataSource = 'api',
   user = null,
 }) {
@@ -68,9 +60,7 @@ export default function StorageGrowthAlertPanel({
     [overview, orphans, user, quotaGbInput, orphanWarnPctInput, growthWarnPctInput]
   );
 
-  const { status, capacity, orphanMetrics, growth, alerts, isAdmin } = report;
-  const badgeStyle =
-    SEVERITY_BADGE_STYLES[status] || SEVERITY_BADGE_STYLES[STORAGE_ALERT_SEVERITY.UNVERIFIED];
+  const { capacity, orphanMetrics, growth, alerts, isAdmin } = report;
 
   const capacityBarColor =
     capacity.capacityUsagePct === null
@@ -91,19 +81,7 @@ export default function StorageGrowthAlertPanel({
             <h2 className="text-sm sm:text-base font-semibold text-white">
               Giám sát &amp; Cảnh báo Dung lượng, Orphan và Tốc độ tăng trưởng
             </h2>
-            <span
-              data-testid="storage-alert-status-badge"
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeStyle}`}
-            >
-              {loading && !overview ? 'Đang đối soát...' : SEVERITY_LABELS[status]}
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#090f1d] text-slate-400 border border-[#1b2742]">
-              {alerts.length} cảnh báo · Auto-Purge: OFF (BR02)
-            </span>
           </div>
-          <p className="text-xs text-slate-400 mt-1 pl-3.5">
-            Theo dõi hạn mức sử dụng kho, tỷ trọng orphan object trên MinIO và tốc độ tăng trưởng 7 ngày so với kỳ baseline liền trước.
-          </p>
         </div>
 
         <button
@@ -120,11 +98,11 @@ export default function StorageGrowthAlertPanel({
         <div className="rounded-xl border border-[#1b2742] bg-[#090f1d] p-3.5 flex flex-col gap-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-slate-200">
-              Cấu hình Ngưỡng Cảnh báo Giám sát (In-Memory Policy Preview)
+              Cấu hình Ngưỡng Cảnh báo Giám sát
             </span>
             {!isAdmin && (
               <span className="text-[11px] text-amber-300">
-                Chế độ chỉ đọc (Read-only): Cần quyền ADMIN để chỉnh ngưỡng cảnh báo (TR02).
+                Chế độ chỉ đọc: Cần quyền ADMIN để chỉnh ngưỡng cảnh báo.
               </span>
             )}
           </div>
@@ -231,13 +209,12 @@ export default function StorageGrowthAlertPanel({
               2. Tỷ trọng Orphan &amp; Rác
             </span>
             <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                !orphanMetrics.verified
+              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${!orphanMetrics.verified
                   ? 'border-slate-700 text-slate-400'
                   : orphanMetrics.orphanObjectCount > 0
                     ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
                     : 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
-              }`}
+                }`}
             >
               {orphanMetrics.verified
                 ? `${orphanMetrics.orphanObjectCount} orphan objects`
@@ -247,11 +224,10 @@ export default function StorageGrowthAlertPanel({
 
           <div className="flex items-baseline justify-between gap-2">
             <span
-              className={`text-xl font-bold font-mono ${
-                orphanMetrics.verified && orphanMetrics.orphanRatioPct >= report.thresholds.orphanWarningRatioPct
+              className={`text-xl font-bold font-mono ${orphanMetrics.verified && orphanMetrics.orphanRatioPct >= report.thresholds.orphanWarningRatioPct
                   ? 'text-rose-300'
                   : 'text-slate-100'
-              }`}
+                }`}
             >
               {orphanMetrics.verified ? `${orphanMetrics.orphanRatioPct}% bucket` : '—'}
             </span>
@@ -278,11 +254,10 @@ export default function StorageGrowthAlertPanel({
             </span>
             {growth.verified && growth.baselineComparable ? (
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${
-                  growth.weekOverWeekGrowthPct >= report.thresholds.growthWarningWoWPct
+                className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${growth.weekOverWeekGrowthPct >= report.thresholds.growthWarningWoWPct
                     ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
                     : 'border-emerald-500/35 bg-emerald-950/30 text-emerald-300'
-                }`}
+                  }`}
               >
                 {growth.weekOverWeekGrowthPct >= 0
                   ? `+${growth.weekOverWeekGrowthPct}%`

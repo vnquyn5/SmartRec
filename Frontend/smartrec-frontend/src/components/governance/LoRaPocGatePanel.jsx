@@ -115,9 +115,7 @@ function GateCheckRow({ check }) {
 
 export default function LoRaPocGatePanel({
   evaluation,
-  source = 'unverified',
   loading = false,
-  error = null,
   user = null,
   onRefresh,
   onSubmitProposal,
@@ -180,13 +178,7 @@ export default function LoRaPocGatePanel({
               >
                 {meta.label}
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-[#24365c] bg-[#090f1d] text-slate-400">
-                Source: {source === 'api' ? 'Backend API' : 'Unverified (No API Data)'}
-              </span>
             </div>
-            <p className="text-xs text-slate-400 mt-1.5 pl-3.5">
-              Chỉ xem xét đề xuất LoRA/PEFT PoC nhỏ khi Task Precision/Recall vẫn chưa đạt sau tối ưu context/prompt (BR01). Không mở training production.
-            </p>
           </div>
 
           <button
@@ -197,15 +189,6 @@ export default function LoRaPocGatePanel({
           >
             {loading ? 'Đang kiểm tra...' : 'Kiểm tra lại điều kiện'}
           </button>
-        </div>
-
-        <div className={`rounded-xl border px-4 py-3 text-xs leading-relaxed ${meta.bannerClass}`}>
-          <div>{meta.summary}</div>
-          {error && (
-            <div className="mt-1.5 text-[11px] opacity-90 font-mono">
-              Chi tiết kết nối: {error}
-            </div>
-          )}
         </div>
 
         {/* Metrics Grid */}
@@ -242,7 +225,7 @@ export default function LoRaPocGatePanel({
         <div className="xl:col-span-7 rounded-2xl border border-[#1b2640] bg-[#0c1324] p-5 shadow-lg flex flex-col gap-3">
           <h3 className="text-sm font-bold text-white flex items-center gap-2 pb-2 border-b border-[#18233c]">
             <span className="w-1.5 h-4 bg-[#38bdf8] rounded-full inline-block" />
-            4 Cổng điều kiện bắt buộc (BR01 – BR03, TR02)
+            4 Cổng điều kiện bắt buộc
           </h3>
           <div className="flex flex-col gap-2.5">
             {checks.map((check) => (
@@ -263,15 +246,6 @@ export default function LoRaPocGatePanel({
                 Scope: {POC_TRAINING_SCOPE}
               </span>
             </div>
-
-            {!isAdmin && (
-              <div
-                role="alert"
-                className="rounded-xl border border-amber-500/35 bg-amber-950/25 px-3.5 py-2.5 text-[11px] text-amber-200"
-              >
-                Chế độ chỉ đọc (Read-only): Chỉ tài khoản quyền <strong>ADMIN</strong> mới được gửi đề xuất thử nghiệm LoRA/PEFT PoC (TR02).
-              </div>
-            )}
 
             {submitFeedback.message && (
               <div

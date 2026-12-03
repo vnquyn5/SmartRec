@@ -57,9 +57,6 @@ export default function StorageCleanupPanel({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-white">Storage Cleanup Engine</h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Kích hoạt dọn dẹp rác lưu trữ an toàn — không chạm tới file <code className="text-[#38bdf8]">UPLOADED</code> đang hoạt động.
-          </p>
         </div>
 
         <button

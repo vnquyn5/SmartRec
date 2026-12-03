@@ -51,7 +51,7 @@
     flex: 1 1 0%;
     overflow: auto;
     overscroll-behavior: contain;
-    scrollbar-color: rgba(255, 255, 255, 0.18) #101624;
+    scrollbar-color: rgba(255, 255, 255, 0.18) var(--sr-panel);
   }
 
   .history-table-scroll table {
@@ -63,7 +63,7 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    background: #101624;
+    background: var(--sr-panel);
   }
 
   .history-pagination {

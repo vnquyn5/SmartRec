@@ -139,9 +139,6 @@ export default function ModelRegistryPanel({
               <span className="w-1.5 h-4 bg-[#38bdf8] rounded-full inline-block" />
               Chính sách Routing, Fallback & Hạn mức Chi phí
             </h3>
-            <p className="text-xs text-slate-400 mt-1 pl-3.5">
-              Điều phối ưu tiên Local GPU/CPU hoặc Cloud API và cảnh báo khi chi phí vượt ngưỡng.
-            </p>
           </div>
           <button
             type="submit"
@@ -240,9 +237,6 @@ export default function ModelRegistryPanel({
                 {localCount} Local · {models.length - localCount} Cloud
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-1">
-              Quản lý phiên bản, thiết bị thực thi và trạng thái hoạt động của từng AI model trong hệ thống.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

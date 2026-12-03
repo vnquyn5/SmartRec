@@ -12,7 +12,22 @@ export default {
         dark: "#1e293b"
       },
       fontFamily: {
-        sans: ['Inter', 'sans-serif'],
+        sans: [
+          '"Inter"',
+          '"Be Vietnam Pro"',
+          '"Segoe UI"',
+          'system-ui',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          'sans-serif',
+        ],
+        mono: [
+          '"JetBrains Mono"',
+          'ui-monospace',
+          'SFMono-Regular',
+          'Consolas',
+          'monospace',
+        ],
       }
     },
   },

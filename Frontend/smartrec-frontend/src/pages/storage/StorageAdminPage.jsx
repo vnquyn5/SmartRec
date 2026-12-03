@@ -173,8 +173,6 @@ export default function StorageAdminPage() {
     await refreshAll();
   };
 
-  const minioHealthy = overview?.minioConnected && overview?.bucketHealthy;
-
   return (
     <div className="min-h-full w-full bg-[#070b19] text-slate-100 pb-6 flex flex-col gap-5">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#162038] pb-4">
@@ -183,25 +181,7 @@ export default function StorageAdminPage() {
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
               SmartRec Storage Engine
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#13203d] text-[#38bdf8] border border-[#243b6b]">
-              Bucket: {overview?.bucketName || 'smartrec-media'}
-            </span>
-            <span
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                minioHealthy
-                  ? 'bg-emerald-950/50 text-emerald-300 border-emerald-500/40'
-                  : 'bg-amber-950/50 text-amber-300 border-amber-500/40'
-              }`}
-            >
-              MinIO: {minioHealthy ? 'Healthy' : 'Offline / Degraded'}
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#0d152a] text-slate-300 border border-[#1d2a49]">
-              {dataSource === 'api' ? 'Live API' : 'Local Mock Mode'}
-            </span>
           </div>
-          <p className="text-xs text-slate-400 mt-1.5">
-            Giám sát dung lượng PostgreSQL &amp; MinIO bucket, phát hiện orphan objects và vận hành tác vụ dọn rác lưu trữ.
-          </p>
         </div>
 
         <div className="flex items-center gap-2 self-start md:self-auto">

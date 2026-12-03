@@ -143,9 +143,6 @@ export default function LivePreviewExporter({
               {activeFormatMeta.label}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Xem trước trực tiếp thời gian thực — thay đổi tùy chọn bên trái sẽ cập nhật ngay trên bản xem trước.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
