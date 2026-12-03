@@ -5174,6 +5174,135 @@ button.bg-blue-600:active:not(:disabled) {
   border-bottom: 1px solid rgba(182, 218, 255, 0.8) !important;
 }
 
+/* 8. Profile / Settings Page — Readable Text Colors in Light Mode */
+:root[data-theme="light"] .profile-section-header h1,
+:root[data-theme="light"] .profile-edit-header h1,
+:root[data-theme="light"] .profile-avatar-name,
+:root[data-theme="light"] .profile-detail-value,
+:root[data-theme="light"] .profile-roles-table td,
+:root[data-theme="light"] .profile-tip-content strong,
+:root[data-theme="light"] .notice-text strong,
+:root[data-theme="light"] .password-success-modal h2 {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .profile-section-desc,
+:root[data-theme="light"] .profile-avatar-email,
+:root[data-theme="light"] .profile-detail-label,
+:root[data-theme="light"] .form-group label,
+:root[data-theme="light"] .roles-td-name span,
+:root[data-theme="light"] .profile-tip-content p,
+:root[data-theme="light"] .notice-text p,
+:root[data-theme="light"] .avatar-upload-hint,
+:root[data-theme="light"] .profile-roles-table th {
+  color: #475569 !important;
+}
+
+:root[data-theme="light"] .profile-tip-box,
+:root[data-theme="light"] .profile-notice-box {
+  color: #334155 !important;
+}
+
+:root[data-theme="light"] .profile-avatar-col {
+  border-right-color: rgba(182, 218, 255, 0.8) !important;
+}
+
+:root[data-theme="light"] .profile-avatar-ring {
+  border-color: #38bdf8 !important;
+  background: linear-gradient(145deg, #e0f2fe 0%, #ffffff 100%) !important;
+  color: #2563eb !important;
+}
+
+:root[data-theme="light"] .profile-avatar-placeholder {
+  background: linear-gradient(145deg, #dbeafe 0%, #f0f9ff 100%) !important;
+  color: #2563eb !important;
+}
+
+:root[data-theme="light"] .profile-role-badge {
+  color: #047857 !important;
+  background: #ecfdf5 !important;
+  border-color: #6ee7b7 !important;
+}
+
+:root[data-theme="light"] .profile-roles-table td {
+  border-top-color: rgba(203, 213, 225, 0.7) !important;
+}
+
+:root[data-theme="light"] .profile-input {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .profile-input:disabled,
+:root[data-theme="light"] .profile-input[readonly] {
+  color: #64748b !important;
+}
+
+:root[data-theme="light"] .input-icon,
+:root[data-theme="light"] .select-icon,
+:root[data-theme="light"] .password-visibility-button {
+  color: #64748b !important;
+}
+
+:root[data-theme="light"] .error-text {
+  color: #dc2626 !important;
+}
+
+:root[data-theme="light"] .password-success-modal {
+  background: #ffffff !important;
+  border-color: rgba(203, 213, 225, 0.8) !important;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.15) !important;
+}
+
+:root[data-theme="light"] .password-success-overlay {
+  background: rgba(15, 23, 42, 0.42) !important;
+}
+
+:root[data-theme="light"] .profile-toast {
+  color: #047857 !important;
+  background: #ecfdf5 !important;
+}
+
+/* 9. Rounded Liquid Glass Fields — Profile Detail Items & All Inputs (Light Mode) */
+:root[data-theme="light"] .profile-detail-item {
+  gap: 4px !important;
+  min-height: 54px;
+  padding: 9px 14px !important;
+  border-radius: 14px !important;
+  align-content: center;
+}
+
+:root[data-theme="light"] .profile-details-grid {
+  gap: 14px 22px !important;
+}
+
+:root[data-theme="light"] .profile-detail-value {
+  font-size: 12px !important;
+  font-weight: 600;
+  min-height: 16px;
+}
+
+:root[data-theme="light"] .profile-detail-value:empty::after {
+  content: "—";
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+:root[data-theme="light"] .profile-input,
+:root[data-theme="light"] .field-input,
+:root[data-theme="light"] .auth-input,
+:root[data-theme="light"] .workspace-search input,
+:root[data-theme="light"] .upload-folder-select-wrap,
+:root[data-theme="light"] .dashboard-content select,
+:root[data-theme="light"] .dashboard-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+:root[data-theme="light"] .dashboard-content textarea {
+  border-radius: 12px !important;
+}
+
+:root[data-theme="light"] .profile-input {
+  min-height: 38px;
+  padding-left: 14px !important;
+}
+
 /* ═══════════════════════════════════════════════════════════════
    Global Interactive Hover System (All Screens · Dark & Light)
    ═══════════════════════════════════════════════════════════════ */
