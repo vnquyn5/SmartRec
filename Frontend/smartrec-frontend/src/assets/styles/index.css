@@ -1592,11 +1592,10 @@ a {
 @media (min-width: 1280px) {
   .dashboard-shell.meeting-details-shell {
     grid-template-rows: minmax(0, 1fr);
-    height: 100vh;
-    height: 100dvh;
+    height: auto;
     min-height: 100vh;
     min-height: 100dvh;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .meeting-details-shell .dashboard-main,
@@ -1611,13 +1610,13 @@ a {
   .meeting-details-content {
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: visible;
     padding: 14px 20px 16px;
   }
 
   .meeting-details-page {
-    height: 100%;
-    overflow: hidden;
+    height: auto;
+    overflow: visible;
   }
 
   .meeting-detail-toolbar {

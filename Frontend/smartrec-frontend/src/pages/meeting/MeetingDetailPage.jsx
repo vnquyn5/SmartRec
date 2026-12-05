@@ -7,7 +7,7 @@ import ExportModal from "../../components/exporter/ExportModal";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { usePageHeader } from "../../components/layout/PageHeaderContext.jsx";
 import { api } from "../../lib/http/client";
-import { cancelJob, pauseJob, resumeJob, startMeetingProcessing } from "../../services/meetingService";
+import { cancelJob, getMeetingPlaybackUrl, pauseJob, resumeJob, startMeetingProcessing } from "../../services/meetingService";
 import { mapSpeakerManagementSegments } from "../../components/meeting/transcriptData";
 import { mapMeetingResults } from "../../components/meeting/meetingResults";
 
@@ -53,6 +53,13 @@ export default function MeetingDetailPage() {
   const [refreshGeneration, setRefreshGeneration] = useState(0);
   const [shareMeeting, setShareMeeting] = useState(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const audioRef = useRef(null);
+  const [playbackUrl, setPlaybackUrl] = useState("");
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [isMuted, setIsMuted] = useState(false);
   const activeMeetingIdRef = useRef(null);
   const requestedJobIdsRef = useRef(new Set());
   const meetingSnapshotRef = useRef(null);
@@ -142,7 +149,7 @@ export default function MeetingDetailPage() {
       } catch (error) {
         requestedJobIdsRef.current.add(currentMeeting.activeJobId);
         if (!COMPLETE_STATUSES.has(String(currentMeeting.status || "").toUpperCase()) &&
-            !FAILURE_STATUSES.has(String(currentMeeting.status || "").toUpperCase())) {
+          !FAILURE_STATUSES.has(String(currentMeeting.status || "").toUpperCase())) {
           jobLoadError = apiMessage(error, "Không thể tải trạng thái Audio AI.");
         }
       }
@@ -225,7 +232,8 @@ export default function MeetingDetailPage() {
 
   useEffect(() => {
     let cancelled = false;
-    let timer;
+    let pollTimer;
+    const isCancelled = () => cancelled || activeMeetingIdRef.current !== id;
     const isNewMeeting = activeMeetingIdRef.current !== id;
     activeMeetingIdRef.current = id;
     if (isNewMeeting) {
@@ -462,7 +470,7 @@ export default function MeetingDetailPage() {
     } catch (error) {
       // If a multi-speaker save partially reached the server, refresh from server
       // truth before showing the failure; never present an optimistic success.
-      await refreshSpeakerAndResultData().catch(() => {});
+      await refreshSpeakerAndResultData().catch(() => { });
       throw error;
     }
   };
@@ -481,12 +489,12 @@ export default function MeetingDetailPage() {
     ? enrichmentStatus || (speakerError ? "completed" : currentSpeakers.length === 0 ? "empty" : "completed")
     : displayState === "completed-loading-speakers" ? enrichmentStatus || "completed"
       : displayState === "failed" ? "failed"
-      : displayState === "paused" ? "paused"
-      : displayState === "pause-requested" ? "pause-requested"
-      : displayState === "cancel-requested" ? "cancel-requested"
-      : displayState === "error" ? "error"
-        : displayState === "unprocessed" ? "unprocessed"
-          : displayState === "queued" ? "queued" : "processing";
+        : displayState === "paused" ? "paused"
+          : displayState === "pause-requested" ? "pause-requested"
+            : displayState === "cancel-requested" ? "cancel-requested"
+              : displayState === "error" ? "error"
+                : displayState === "unprocessed" ? "unprocessed"
+                  : displayState === "queued" ? "queued" : "processing";
 
   const fileName = isCurrentMeeting
     ? (meeting.fileName || meeting.title || "ElevenLabs_2026-11-06T06_35_34_Tuan_Anh_-._Deep____Powerful_Vietnamese_pvc_s50_sim75_v4.mp3")

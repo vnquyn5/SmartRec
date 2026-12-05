@@ -115,7 +115,7 @@ smartrec:
   ai-stt:
     base-url: ${AI_WORKER_BASE_URL:http://localhost:8000}
     transcribe-path: ${AI_WORKER_TRANSCRIBE_PATH:/ai/stt/transcribe}
-    model-name: ${AI_STT_MODEL_NAME:faster-whisper-large-v3}
+    model-name: ${AI_STT_MODEL_NAME:faster-whisper-small}
     model-version: "1.0.0"
 
 google:

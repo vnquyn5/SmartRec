@@ -99,8 +99,8 @@ export default function MeetingDetail({
         />
       </div>
 
-      <div className="meeting-detail-columns grid w-full min-w-0 flex-1 min-h-0 grid-cols-1 gap-4 xl:grid-cols-[0.9fr_1.1fr] xl:overflow-hidden">
-        <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 xl:h-full flex flex-col gap-3 overflow-hidden">
+      <div className="meeting-detail-columns grid w-full min-w-0 flex-1 min-h-0 grid-cols-1 gap-4 xl:grid-cols-[0.9fr_1.1fr]">
+        <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 flex flex-col gap-3">
           {job?.id && !['completed', 'empty'].includes(aiStatus) && (
             <RealtimeStepper
               jobId={job.id}
@@ -117,7 +117,7 @@ export default function MeetingDetail({
               lifecycleAction={lifecycleAction}
             />
           )}
-          <div className="min-h-0 flex-1 flex flex-col overflow-hidden">
+          <div className="min-h-0 flex-1 flex flex-col">
             <TranscriptPanel
               ref={transcriptPanelRef}
               meetingId={meeting?.id}
@@ -133,7 +133,7 @@ export default function MeetingDetail({
           </div>
         </div>
 
-        <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 xl:h-full flex flex-col overflow-hidden">
+        <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 flex flex-col">
           <MeetingTabs
             fileType={fileType}
             speakers={speakers}
