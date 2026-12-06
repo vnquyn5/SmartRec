@@ -96,6 +96,15 @@ export default function RealtimeStepper({
   onJobFailed,
 }) {
   // Lắng nghe dữ liệu WebSocket STOMP kèm auto-reconnect và REST snapshot fallback
+  const initialNormStatus = String(initialJob?.status || propStatus || "").toUpperCase();
+  const wsEnabled = String(import.meta.env?.VITE_WS_ENABLED || "").toLowerCase() === "true";
+  const shouldConnectSocket =
+    wsEnabled &&
+    Boolean(jobId || initialJob?.id) &&
+    !isStatusCompleted(initialNormStatus) &&
+    !isStatusFailed(initialNormStatus) &&
+    !isStatusCancelled(initialNormStatus);
+
   const {
     jobState,
     isConnected,
@@ -107,7 +116,7 @@ export default function RealtimeStepper({
     jobId: jobId || initialJob?.id,
     meetingId,
     initialJob,
-    enabled: Boolean(jobId || initialJob?.id),
+    enabled: shouldConnectSocket,
     onJobCompleted,
     onJobFailed,
   });
@@ -156,7 +165,7 @@ export default function RealtimeStepper({
         </span>
       );
     }
-    if (isDegraded) {
+    if (isDegraded && !isCompleted && !isFailed && !isCancelled) {
       return (
         <span
           className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30"
@@ -444,7 +453,7 @@ export default function RealtimeStepper({
       </div>
 
       {/* DEGRADED CONNECTION BANNER */}
-      {isDegraded && (
+      {isDegraded && !isCompleted && !isFailed && !isCancelled && (
         <div className="mt-3 p-2.5 rounded-xl bg-amber-950/30 border border-amber-500/30 text-amber-200 text-xs flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <RefreshCwIcon className="w-3.5 h-3.5 animate-spin text-amber-400 shrink-0" />
