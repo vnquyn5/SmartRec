@@ -3,6 +3,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import MeetingDetail from "../../components/meeting/MeetingDetail";
 import MeetingVideoPlayer from "../../components/meeting/MeetingVideoPlayer";
 import ShareMeetingModal from "../../components/meeting/ShareMeetingModal";
+import ExportModal from "../../components/exporter/ExportModal";
+import { useAuth } from "../../features/auth/AuthProvider";
 import { usePageHeader } from "../../components/layout/PageHeaderContext.jsx";
 import { api } from "../../lib/http/client";
 import {
@@ -41,6 +43,7 @@ function apiMessage(error, fallback) {
 export default function MeetingDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { setPageHeader } = usePageHeader();
   const mediaRef = useRef(null);
   const [meeting, setMeeting] = useState(null);
@@ -63,6 +66,7 @@ export default function MeetingDetailPage() {
   const [lifecycleAction, setLifecycleAction] = useState(false);
   const [refreshGeneration, setRefreshGeneration] = useState(0);
   const [shareMeeting, setShareMeeting] = useState(null);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const activeMeetingIdRef = useRef(null);
   const requestedJobIdsRef = useRef(new Set());
   const resultsSnapshotRef = useRef(null);
@@ -70,6 +74,7 @@ export default function MeetingDetailPage() {
 
   useEffect(() => {
     setShareMeeting(null);
+    setIsExportModalOpen(false);
   }, [id]);
 
   const refresh = useCallback(
@@ -628,6 +633,15 @@ export default function MeetingDetailPage() {
           )}
           <button
             type="button"
+            onClick={() => setIsExportModalOpen(true)}
+            disabled={!isCurrentMeeting}
+            className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[#243b6b] bg-[#13203d] px-3 text-xs font-semibold text-[#38bdf8] transition hover:bg-[#1a2b52] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label="Xuất tài liệu cuộc họp"
+          >
+            Xuất tài liệu
+          </button>
+          <button
+            type="button"
             onClick={() => setShareMeeting(meeting)}
             disabled={!isCurrentMeeting}
             className="meeting-share-button flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[#2a3b60] bg-[#141d33] px-3 text-xs font-semibold text-slate-200 transition hover:border-sky-400/60 hover:bg-[#1a2642] disabled:cursor-not-allowed disabled:opacity-40"
@@ -675,6 +689,7 @@ export default function MeetingDetailPage() {
           mediaRef={mediaRef}
           jobId={job?.id || meeting?.activeJobId}
           jobStatus={job?.status || meeting?.status}
+          fileType={fileType}
           progressPercent={job?.progressPercent}
           currentStage={job?.currentStage || job?.stage}
           speakers={currentSpeakers}
@@ -728,9 +743,17 @@ export default function MeetingDetailPage() {
       {shareMeeting && (
         <ShareMeetingModal
           meeting={shareMeeting}
+          isOwner={shareMeeting?.isOwner !== false}
           onClose={() => setShareMeeting(null)}
         />
       )}
+      <ExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        meeting={meeting || { id, fileName, title: fileName }}
+        speakers={currentSpeakers}
+        defaultAuthorName={user?.name || ""}
+      />
     </div>
   );
 }

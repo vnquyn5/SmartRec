@@ -1,14 +1,21 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import MeetingTabs from './MeetingTabs';
 import TranscriptPanel from './TranscriptPanel';
-import { seekMediaToSeconds, seekMediaWithoutPlayback } from './transcriptData';
+import MeetingSearchBar from './MeetingSearchBar';
+import {
+  formatTranscriptTime,
+  mapTranscriptResults,
+  seekMediaToSeconds,
+  seekMediaWithoutPlayback,
+} from './transcriptData';
 
-export default function MeetingDetail({ 
+export default function MeetingDetail({
   meeting,
   jobId,
   jobStatus,
   progressPercent,
   currentStage,
+  fileType = 'video',
   mediaRef: suppliedMediaRef,
   speakers = [],
   onSaveSpeakers,
@@ -42,49 +49,87 @@ export default function MeetingDetail({
     transcriptPanelRef.current?.navigateToEvidence(transcriptId);
   }, []);
 
+  const searchTranscripts = useMemo(
+    () => mapTranscriptResults(results || { transcripts: [] }).map((segment) => ({
+      id: segment.id,
+      text: segment.text,
+      speakerName: segment.speaker,
+      timeStart: formatTranscriptTime(segment.startTimeMs),
+      seconds: segment.startTimeMs / 1000,
+    })),
+    [results],
+  );
+  const searchTasks = useMemo(() => {
+    const transcriptById = new Map(searchTranscripts.map((item) => [String(item.id), item]));
+    return (results?.actionItems || []).flatMap((task) => {
+      const transcript = transcriptById.get(String(task.sourceTranscriptId));
+      if (!transcript) return [];
+      return [{
+        id: task.id,
+        content: task.title,
+        assignee: task.assigneeName || '',
+        timestamp: transcript.timeStart,
+        seconds: transcript.seconds,
+      }];
+    });
+  }, [results, searchTranscripts]);
+
   return (
-    <div className="meeting-detail-columns grid w-full min-w-0 flex-1 min-h-0 grid-cols-1 gap-4 xl:grid-cols-[0.9fr_1.1fr] xl:overflow-hidden">
-      <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 xl:h-full flex flex-col overflow-hidden">
-        <TranscriptPanel
-          ref={transcriptPanelRef}
-          meetingId={meeting?.id}
-          jobId={jobId}
-          jobStatus={jobStatus || aiStatus}
-          mediaRef={mediaRef}
+    <div className="w-full min-w-0 flex-1 min-h-0 flex flex-col gap-3">
+      <div className="w-full flex items-center justify-between gap-4 shrink-0">
+        <MeetingSearchBar
+          transcripts={searchTranscripts}
+          tasks={searchTasks}
+          slides={[]}
           onSeek={seekToSegment}
-          onEvidenceSeek={seekToEvidence}
-          results={results}
-          resultsLoading={resultsLoading}
-          resultsError={resultsError}
+          className="max-w-2xl"
         />
       </div>
 
-      <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 xl:h-full flex flex-col overflow-hidden">
-        <MeetingTabs 
-          speakers={speakers}
-          mediaRef={mediaRef}
-          onSeekSegment={seekToSegment}
-          onEvidenceClick={navigateToEvidence}
-          onSaveSpeakers={onSaveSpeakers}
-          aiStatus={aiStatus}
-          progressPercent={progressPercent}
-          currentStage={currentStage}
-          jobLoading={jobLoading}
-          speakerError={speakerError}
-          speakerLoading={speakerLoading}
-          results={results}
-          resultsLoading={resultsLoading}
-          resultsError={resultsError}
-          aiError={aiError}
-          onRetry={onRetry}
-          onPause={onPause}
-          onResume={onResume}
-          onCancel={onCancel}
-          lifecycleAction={lifecycleAction}
-          onStartProcessing={onStartProcessing}
-          startingProcess={startingProcess}
-          retrying={retrying}
-        />
+      <div className="meeting-detail-columns grid w-full min-w-0 flex-1 min-h-0 grid-cols-1 gap-4 xl:grid-cols-[0.9fr_1.1fr] xl:overflow-hidden">
+        <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 xl:h-full flex flex-col overflow-hidden">
+          <TranscriptPanel
+            ref={transcriptPanelRef}
+            meetingId={meeting?.id}
+            jobId={jobId}
+            jobStatus={jobStatus || aiStatus}
+            mediaRef={mediaRef}
+            onSeek={seekToSegment}
+            onEvidenceSeek={seekToEvidence}
+            results={results}
+            resultsLoading={resultsLoading}
+            resultsError={resultsError}
+          />
+        </div>
+
+        <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 xl:h-full flex flex-col overflow-hidden">
+          <MeetingTabs
+            fileType={fileType}
+            speakers={speakers}
+            mediaRef={mediaRef}
+            onSeekSegment={seekToSegment}
+            onEvidenceClick={navigateToEvidence}
+            onSaveSpeakers={onSaveSpeakers}
+            aiStatus={aiStatus}
+            progressPercent={progressPercent}
+            currentStage={currentStage}
+            jobLoading={jobLoading}
+            speakerError={speakerError}
+            speakerLoading={speakerLoading}
+            results={results}
+            resultsLoading={resultsLoading}
+            resultsError={resultsError}
+            aiError={aiError}
+            onRetry={onRetry}
+            onPause={onPause}
+            onResume={onResume}
+            onCancel={onCancel}
+            lifecycleAction={lifecycleAction}
+            onStartProcessing={onStartProcessing}
+            startingProcess={startingProcess}
+            retrying={retrying}
+          />
+        </div>
       </div>
     </div>
   );
