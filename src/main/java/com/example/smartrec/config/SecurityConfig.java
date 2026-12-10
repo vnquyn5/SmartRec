@@ -60,8 +60,11 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/jobs/*/heartbeat").permitAll()
                 .requestMatchers(HttpMethod.GET, "/jobs/dlq").authenticated()
                 .requestMatchers(HttpMethod.GET, "/jobs/*").permitAll()
-                // Admin role claims are not part of the persisted authentication contract yet.
-                // Fail closed until that policy is established for read and destructive operations.
+                // Governance authority is not part of the persisted authentication contract yet.
+                // Keep both registry reads and management mutations fail-closed until Security WP.
+                .requestMatchers("/admin/models", "/admin/models/**").denyAll()
+                .requestMatchers("/admin/prompts", "/admin/prompts/**").denyAll()
+                // Storage Admin remains denyAll from WP-01B.
                 .requestMatchers("/admin/storage", "/admin/storage/**").denyAll()
                 .requestMatchers(HttpMethod.POST, "/meetings/*/slides/metadata").permitAll()
                 .requestMatchers("/meetings/upload").authenticated()

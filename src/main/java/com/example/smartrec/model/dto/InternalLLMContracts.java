@@ -1,6 +1,7 @@
 package com.example.smartrec.model.dto;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -25,7 +26,29 @@ public final class InternalLLMContracts {
             UUID jobId,
             UUID meetingId,
             String taskType,
-            List<ContextEvidence> evidence) {}
+            List<ContextEvidence> evidence,
+            String promptVersion,
+            String modelConfigVersion,
+            String modelIdentifier,
+            String promptIdentifier,
+            String promptTemplate,
+            Map<String, String> promptVariables,
+            String promptSchemaVersion) {
+        public PrepareRequest(
+                String contractVersion, UUID requestId, UUID jobId, UUID meetingId, String taskType,
+                List<ContextEvidence> evidence) {
+            this(contractVersion, requestId, jobId, meetingId, taskType, evidence,
+                    null, null, null, null, null, null, null);
+        }
+
+        public PrepareRequest(
+                String contractVersion, UUID requestId, UUID jobId, UUID meetingId, String taskType,
+                List<ContextEvidence> evidence, String promptVersion, String modelConfigVersion,
+                String modelIdentifier) {
+            this(contractVersion, requestId, jobId, meetingId, taskType, evidence, promptVersion,
+                    modelConfigVersion, modelIdentifier, null, null, null, null);
+        }
+    }
 
     public record PrepareResponse(
             String contractVersion,
@@ -37,7 +60,10 @@ public final class InternalLLMContracts {
             String fallbackSystemPrompt,
             String prompt,
             List<String> allowedSourceRefs,
-            String schemaVersion) {}
+            String schemaVersion,
+            String promptVersion,
+            String modelConfigVersion,
+            String modelIdentifier) {}
 
     public record GenerateRequest(
             String contractVersion,
@@ -50,7 +76,18 @@ public final class InternalLLMContracts {
             List<String> allowedSourceRefs,
             List<ContextEvidence> evidence,
             double temperature,
-            int maxTokens) {}
+            int maxTokens,
+            String promptVersion,
+            String modelConfigVersion,
+            String modelIdentifier) {
+        public GenerateRequest(
+                String contractVersion, UUID requestId, UUID jobId, UUID meetingId, String taskType,
+                String systemPrompt, String prompt, List<String> allowedSourceRefs,
+                List<ContextEvidence> evidence, double temperature, int maxTokens) {
+            this(contractVersion, requestId, jobId, meetingId, taskType, systemPrompt, prompt,
+                    allowedSourceRefs, evidence, temperature, maxTokens, null, null, null);
+        }
+    }
 
     public record TokenMetadata(
             Long inputTokens,
@@ -69,7 +106,9 @@ public final class InternalLLMContracts {
             String status,
             JsonNode result,
             TokenMetadata tokenMetadata,
-            Long processingTimeMs) {}
+            Long processingTimeMs,
+            String promptVersion,
+            String modelConfigVersion) {}
 
     public record ValidateRequest(
             String contractVersion,
@@ -79,7 +118,8 @@ public final class InternalLLMContracts {
             String taskType,
             String rawOutput,
             List<String> allowedSourceRefs,
-            List<ContextEvidence> evidence) {}
+            List<ContextEvidence> evidence,
+            String promptVersion) {}
 
     public record ValidateResponse(
             String contractVersion,
@@ -87,5 +127,33 @@ public final class InternalLLMContracts {
             UUID jobId,
             UUID meetingId,
             String taskType,
+            JsonNode result) {}
+
+    public record ModelConfigReloadRequest(
+            String configurationVersion,
+            String modelIdentifier) {}
+
+    public record ModelConfigReloadResponse(
+            String status,
+            String configurationVersion,
+            String modelIdentifier,
+            String scope) {}
+
+    public record PromptTestRequest(
+            String promptVersion,
+            String promptIdentifier,
+            String promptTemplate,
+            Map<String, String> promptVariables,
+            String promptSchemaVersion,
+            List<ContextEvidence> evidence,
+            String modelOutput) {}
+
+    public record PromptTestResponse(
+            String promptIdentifier,
+            String promptVersion,
+            String renderedPrompt,
+            String schemaVersion,
+            boolean valid,
+            String failureCode,
             JsonNode result) {}
 }

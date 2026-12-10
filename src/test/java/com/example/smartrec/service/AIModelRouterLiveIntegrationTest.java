@@ -21,6 +21,7 @@ import com.example.smartrec.enums.JobStatus;
 import com.example.smartrec.model.dto.JobContext;
 import com.example.smartrec.repository.JobRepository;
 import com.example.smartrec.repository.JobRepository.ExecutionLeaseView;
+import com.example.smartrec.service.PromptRegistryService;
 import com.example.smartrec.service.impl.AIModelRouter;
 import com.example.smartrec.service.impl.AIResponseValidatorImpl;
 import com.example.smartrec.service.impl.GeminiFallbackService;
@@ -90,6 +91,7 @@ class AIModelRouterLiveIntegrationTest {
                 contexts,
                 new LocalLLMAdapterClient(engine, engine.aiEngineRestTemplate(new org.springframework.boot.web.client.RestTemplateBuilder()),
                         new ObjectMapper()),
+                mock(PromptRegistryService.class),
                 fallback,
                 new AIResponseValidatorImpl(),
                 new ObjectMapper());

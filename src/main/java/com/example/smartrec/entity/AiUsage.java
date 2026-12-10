@@ -59,6 +59,12 @@ public class AiUsage {
     @Column(name = "model_version")
     private String modelVersion;
 
+    @Column(name = "prompt_version", length = 120)
+    private String promptVersion;
+
+    @Column(name = "model_config_version", length = 100)
+    private String modelConfigVersion;
+
     @Column(name = "input_tokens")
     private Long inputTokens;
 

@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -32,11 +33,13 @@ import com.example.smartrec.model.dto.InternalLLMContracts.TokenMetadata;
 import com.example.smartrec.model.dto.InternalLLMContracts.ValidateRequest;
 import com.example.smartrec.model.dto.InternalLLMContracts.ValidateResponse;
 import com.example.smartrec.model.dto.JobContext;
+import com.example.smartrec.model.dto.PromptRegistryContracts.PromptVersionResponse;
 import com.example.smartrec.repository.JobRepository;
 import com.example.smartrec.service.AIResponseValidator;
 import com.example.smartrec.service.ContextPayloadService;
 import com.example.smartrec.service.LocalLLMAdapterClient;
 import com.example.smartrec.service.LocalLLMAdapterClient.AdapterException;
+import com.example.smartrec.service.PromptRegistryService;
 import com.example.smartrec.service.impl.GeminiFallbackClient.GeminiGeneration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -56,6 +59,7 @@ public class AIModelRouter {
     private final JobRepository jobRepository;
     private final ContextPayloadService contextPayloadService;
     private final LocalLLMAdapterClient localClient;
+    private final PromptRegistryService promptRegistryService;
     private final GeminiFallbackService geminiFallbackService;
     private final AIResponseValidator responseValidator;
     private final ObjectMapper objectMapper;
@@ -70,7 +74,7 @@ public class AIModelRouter {
     }
 
     public AIResponse generate(UUID jobId, UUID meetingId, UUID executionId) {
-        requireLiveExecution(jobId, meetingId, executionId);
+        JobRepository.ExecutionLeaseView liveJob = requireLiveExecution(jobId, meetingId, executionId);
         JobContext context = contextPayloadService.createJobContext(meetingId, jobId, true);
         verifyContext(context, meetingId, jobId);
 
@@ -79,15 +83,46 @@ public class AIModelRouter {
                 .map(item -> new ContextEvidence(item.sourceType(), item.sourceId(), item.speakerId(),
                         item.startTimeMs(), item.endTimeMs(), item.text()))
                 .toList();
+        boolean anyConfigurationPin = liveJob.getAiPromptVersion() != null
+                || liveJob.getAiModelConfigVersion() != null || liveJob.getAiModelIdentifier() != null;
+        boolean completeConfigurationPin = liveJob.getAiPromptVersion() != null
+                && liveJob.getAiModelConfigVersion() != null && liveJob.getAiModelIdentifier() != null;
+        if (anyConfigurationPin && !completeConfigurationPin) {
+            throw new BusinessException(HttpStatus.CONFLICT, "AI_CONFIGURATION_PIN_INCOMPLETE",
+                    "Job AI configuration pin is incomplete");
+        }
         PrepareResponse prepared;
         try {
-            prepared = localClient.prepare(new PrepareRequest(
-                    InternalLLMContracts.VERSION, requestId, jobId, meetingId, TASK_TYPE, evidence));
+            prepared = localClient.prepare(prepareRequest(
+                    requestId, jobId, meetingId, evidence, liveJob));
         } catch (AdapterException ex) {
             throw inferenceFailure("AI_PROMPT_PREPARATION_FAILED", ex);
         }
         verifyPreparation(prepared, requestId, jobId, meetingId, evidence);
         requireLiveExecution(jobId, meetingId, executionId);
+
+        if (!anyConfigurationPin) {
+            int pinResult = jobRepository.pinAiConfigurationIfAbsent(
+                    jobId, executionId, prepared.promptVersion(), prepared.modelConfigVersion(),
+                    prepared.modelIdentifier());
+            if (pinResult == 0) {
+                JobRepository.ExecutionLeaseView pinnedJob = requireLiveExecution(jobId, meetingId, executionId);
+                if (!samePinnedConfiguration(prepared, pinnedJob)) {
+                    try {
+                        prepared = localClient.prepare(prepareRequest(
+                                requestId, jobId, meetingId, evidence, pinnedJob));
+                    } catch (AdapterException ex) {
+                        throw inferenceFailure("AI_PROMPT_PREPARATION_FAILED", ex);
+                    }
+                    verifyPreparation(prepared, requestId, jobId, meetingId, evidence);
+                    if (!samePinnedConfiguration(prepared, pinnedJob)) {
+                        throw new BusinessException(
+                                HttpStatus.CONFLICT, "AI_CONFIGURATION_PIN_MISMATCH",
+                                "AI Engine không thể khôi phục cấu hình đã pin cho Job");
+                    }
+                }
+            }
+        }
 
         AdapterException localFailure = null;
         int localAttemptsExecuted = 0;
@@ -113,14 +148,18 @@ public class AIModelRouter {
                         prepared.allowedSourceRefs(),
                         evidence,
                         0.1,
-                        2048));
+                        2048,
+                        prepared.promptVersion(),
+                        prepared.modelConfigVersion(),
+                        prepared.modelIdentifier()));
                 requireLiveExecution(jobId, meetingId, executionId);
-                verifyGeneration(generated, requestId, jobId, meetingId);
+                verifyGeneration(generated, requestId, jobId, meetingId, prepared);
                 validateSourceReferences(generated.result(), originalSourceRefs(evidence));
                 AIResponse response = toBackendResponse(
                         jobId, meetingId, requestId, generated.provider(), generated.modelIdentifier(),
                         false, null, attempt - 1, generated.processingTimeMs(),
-                        generated.tokenMetadata(), generated.result());
+                        generated.tokenMetadata(), prepared.promptVersion(),
+                        prepared.modelConfigVersion(), generated.result());
                 responseValidator.validate(response);
                 recordLocalSuccess();
                 log.info("Local meeting summary succeeded: attempts={}, processingMs={}, inputTokens={}, outputTokens={}",
@@ -166,6 +205,30 @@ public class AIModelRouter {
                 Math.max(0, localAttemptsExecuted - 1), localFailure);
     }
 
+    private boolean samePinnedConfiguration(PrepareResponse prepared, JobRepository.ExecutionLeaseView job) {
+        return java.util.Objects.equals(prepared.promptVersion(), job.getAiPromptVersion())
+                && java.util.Objects.equals(prepared.modelConfigVersion(), job.getAiModelConfigVersion())
+                && java.util.Objects.equals(prepared.modelIdentifier(), job.getAiModelIdentifier());
+    }
+
+    private PrepareRequest prepareRequest(
+            UUID requestId, UUID jobId, UUID meetingId, List<ContextEvidence> evidence,
+            JobRepository.ExecutionLeaseView job) {
+        Optional<PromptVersionResponse> release = promptRegistryService.resolveForExecution(job.getAiPromptVersion());
+        String promptVersion = job.getAiPromptVersion();
+        if (promptVersion == null) {
+            promptVersion = release.map(PromptVersionResponse::promptVersion).orElse(null);
+        }
+        PromptVersionResponse prompt = release.orElse(null);
+        return new PrepareRequest(
+                InternalLLMContracts.VERSION, requestId, jobId, meetingId, TASK_TYPE, evidence,
+                promptVersion, job.getAiModelConfigVersion(), job.getAiModelIdentifier(),
+                prompt == null ? null : prompt.promptIdentifier(),
+                prompt == null ? null : prompt.promptContent(),
+                prompt == null ? null : prompt.variables(),
+                prompt == null ? null : prompt.outputSchemaVersion());
+    }
+
     private AIResponse routeToGemini(
             UUID jobId,
             UUID meetingId,
@@ -188,7 +251,8 @@ public class AIModelRouter {
                     TASK_TYPE,
                     generated.text(),
                     prepared.allowedSourceRefs(),
-                    evidence));
+                    evidence,
+                    prepared.promptVersion()));
             verifyValidation(validated, requestId, jobId, meetingId);
             validateSourceReferences(validated.result(), originalSourceRefs(evidence));
             TokenMetadata metadata = new TokenMetadata(
@@ -205,6 +269,8 @@ public class AIModelRouter {
                     localRetryCount,
                     Math.max(0, (System.nanoTime() - fallbackStartedNanos) / 1_000_000L),
                     metadata,
+                    prepared.promptVersion(),
+                    prepared.modelConfigVersion(),
                     validated.result());
             responseValidator.validate(response);
             return response;
@@ -282,6 +348,10 @@ public class AIModelRouter {
             diagnostics.add("prompt:" + (response.prompt() == null ? "missing" : "blank"));
         if (response.allowedSourceRefs() == null)
             diagnostics.add("allowedSourceRefs:missing");
+        if (response.promptVersion() == null || response.promptVersion().isBlank())
+            diagnostics.add("promptVersion:" + (response.promptVersion() == null ? "missing" : "blank"));
+        if (response.modelConfigVersion() == null || response.modelConfigVersion().isBlank())
+            diagnostics.add("modelConfigVersion:" + (response.modelConfigVersion() == null ? "missing" : "blank"));
         if (!diagnostics.isEmpty()) {
             log.warn("AI prepare response invalid: diagnostics={}", diagnostics);
             throw new BusinessException(
@@ -311,7 +381,8 @@ public class AIModelRouter {
                 .toList();
     }
 
-    private void verifyGeneration(GenerateResponse response, UUID requestId, UUID jobId, UUID meetingId) {
+    private void verifyGeneration(
+            GenerateResponse response, UUID requestId, UUID jobId, UUID meetingId, PrepareResponse prepared) {
         if (response == null
                 || !InternalLLMContracts.VERSION.equals(response.contractVersion())
                 || !requestId.equals(response.requestId())
@@ -320,6 +391,8 @@ public class AIModelRouter {
                 || !TASK_TYPE.equals(response.taskType())
                 || !"LOCAL".equals(response.provider())
                 || !"SUCCESS".equals(response.status())
+                || !prepared.promptVersion().equals(response.promptVersion())
+                || !prepared.modelConfigVersion().equals(response.modelConfigVersion())
                 || response.modelIdentifier() == null
                 || response.result() == null
                 || response.processingTimeMs() == null
@@ -395,6 +468,8 @@ public class AIModelRouter {
             int retries,
             Long latencyMs,
             TokenMetadata metadata,
+            String promptVersion,
+            String modelConfigVersion,
             JsonNode meetingSummary) {
         String executiveSummary = meetingSummary.path("executive_summary").asText(null);
         if (executiveSummary == null || executiveSummary.isBlank()) {
@@ -448,6 +523,8 @@ public class AIModelRouter {
                 .taskType(TASK_TYPE)
                 .provider(provider)
                 .model(model)
+                .promptVersion(promptVersion)
+                .modelConfigVersion(modelConfigVersion)
                 .fallbackUsed(fallbackUsed)
                 .fallbackReason(fallbackReason)
                 .retryCount(retries)

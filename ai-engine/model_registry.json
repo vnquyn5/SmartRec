@@ -42,6 +42,34 @@
       "runtime": "local",
       "device": "cpu",
       "status": "enabled"
+    },
+    {
+      "model_name": "qwen2.5",
+      "version": "7b-instruct-q4_K_M",
+      "runtime": "local",
+      "device": "auto",
+      "status": "enabled",
+      "provider": "ollama",
+      "model_identifier": "qwen2.5:7b-instruct-q4_K_M",
+      "quantization": "Q4_K_M",
+      "compatibility": ["smartrec.local-llm.v1", "smartrec.ai.meeting-summary.v1"],
+      "default_for_task": "MEETING_ANALYSIS",
+      "weight_checksum": null,
+      "checksum_status": "unavailable_not_verified"
+    },
+    {
+      "model_name": "qwen2.5",
+      "version": "3b-instruct-q4_K_M",
+      "runtime": "local",
+      "device": "auto",
+      "status": "enabled",
+      "provider": "ollama",
+      "model_identifier": "qwen2.5:3b-instruct-q4_K_M",
+      "quantization": "Q4_K_M",
+      "compatibility": ["smartrec.local-llm.v1", "smartrec.ai.meeting-summary.v1"],
+      "default_for_task": null,
+      "weight_checksum": null,
+      "checksum_status": "unavailable_not_verified"
     }
   ]
 }

@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateAiUsage } from './modelGovernanceService.js';
+import { aggregateAiUsage, getGovernanceSnapshotSync } from './modelGovernanceService.js';
 
 const referenceNowMs = Date.parse('2026-12-10T12:00:00Z');
+
+test('model governance starts empty until a backend registry responds', () => {
+  assert.deepEqual(getGovernanceSnapshotSync(), { models: [], policy: null });
+});
 
 test('AI usage aggregation leaves unmeasured token, cost, runtime, and latency fields unavailable', () => {
   const report = aggregateAiUsage([{

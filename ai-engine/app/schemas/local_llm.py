@@ -40,6 +40,26 @@ class PrepareInferenceRequest(ContractModel):
     meeting_id: UUID = Field(alias="meetingId")
     task_type: Literal["MEETING_ANALYSIS"] = Field(alias="taskType")
     evidence: list[ContextEvidence] = Field(min_length=1)
+    prompt_version: StrictStr | None = Field(default=None, alias="promptVersion")
+    model_config_version: StrictStr | None = Field(default=None, alias="modelConfigVersion")
+    model_identifier: StrictStr | None = Field(default=None, alias="modelIdentifier")
+    prompt_identifier: StrictStr | None = Field(default=None, alias="promptIdentifier")
+    prompt_template: StrictStr | None = Field(default=None, alias="promptTemplate")
+    prompt_variables: dict[StrictStr, StrictStr] | None = Field(default=None, alias="promptVariables")
+    prompt_schema_version: StrictStr | None = Field(default=None, alias="promptSchemaVersion")
+
+    @model_validator(mode="after")
+    def validate_prompt_release(self):
+        release_fields = (
+            self.prompt_identifier,
+            self.prompt_template,
+            self.prompt_variables,
+            self.prompt_schema_version,
+        )
+        if any(value is not None for value in release_fields):
+            if any(value is None for value in release_fields) or not self.prompt_version:
+                raise ValueError("custom prompt release fields must be complete and versioned")
+        return self
 
 
 class PrepareInferenceResponse(ContractModel):
@@ -53,6 +73,9 @@ class PrepareInferenceResponse(ContractModel):
     prompt: StrictStr
     allowed_source_refs: list[StrictStr] = Field(alias="allowedSourceRefs")
     schema_version: Literal["smartrec.ai.meeting-summary.v1"] = Field(alias="schemaVersion")
+    prompt_version: StrictStr = Field(alias="promptVersion")
+    model_config_version: StrictStr = Field(alias="modelConfigVersion")
+    model_identifier: StrictStr | None = Field(alias="modelIdentifier")
 
 
 class LocalInferenceRequest(ContractModel):
@@ -67,6 +90,9 @@ class LocalInferenceRequest(ContractModel):
     evidence: list[ContextEvidence] = Field(min_length=1)
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=2048, alias="maxTokens", ge=1, le=8192)
+    prompt_version: StrictStr | None = Field(default=None, alias="promptVersion")
+    model_config_version: StrictStr | None = Field(default=None, alias="modelConfigVersion")
+    model_identifier: StrictStr | None = Field(default=None, alias="modelIdentifier")
 
 
 class ValidateInferenceRequest(ContractModel):
@@ -78,6 +104,7 @@ class ValidateInferenceRequest(ContractModel):
     raw_output: StrictStr = Field(alias="rawOutput", min_length=1)
     allowed_source_refs: list[StrictStr] = Field(alias="allowedSourceRefs", min_length=1)
     evidence: list[ContextEvidence] = Field(min_length=1)
+    prompt_version: StrictStr | None = Field(default=None, alias="promptVersion")
 
 
 class TokenMetadata(ContractModel):
@@ -99,6 +126,8 @@ class LocalInferenceResponse(ContractModel):
     result: MeetingSummary
     token_metadata: TokenMetadata = Field(alias="tokenMetadata")
     processing_time_ms: int = Field(alias="processingTimeMs", ge=0)
+    prompt_version: StrictStr = Field(alias="promptVersion")
+    model_config_version: StrictStr = Field(alias="modelConfigVersion")
 
 
 class ValidatedInferenceResponse(ContractModel):
@@ -108,3 +137,48 @@ class ValidatedInferenceResponse(ContractModel):
     meeting_id: UUID = Field(alias="meetingId")
     task_type: Literal["MEETING_ANALYSIS"] = Field(alias="taskType")
     result: MeetingSummary
+
+
+class ModelConfigReloadRequest(ContractModel):
+    configuration_version: StrictStr = Field(alias="configurationVersion", min_length=1, max_length=80)
+    model_identifier: StrictStr = Field(alias="modelIdentifier", min_length=1, max_length=120)
+
+
+class ModelConfigReloadResponse(ContractModel):
+    status: Literal["reloaded"]
+    configuration_version: StrictStr = Field(alias="configurationVersion")
+    model_identifier: StrictStr = Field(alias="modelIdentifier")
+    scope: Literal["process_local", "shared_redis"]
+
+
+class PromptTestRequest(ContractModel):
+    prompt_version: StrictStr | None = Field(default=None, alias="promptVersion")
+    prompt_identifier: StrictStr | None = Field(default=None, alias="promptIdentifier")
+    prompt_template: StrictStr | None = Field(default=None, alias="promptTemplate")
+    prompt_variables: dict[StrictStr, StrictStr] | None = Field(default=None, alias="promptVariables")
+    prompt_schema_version: StrictStr | None = Field(default=None, alias="promptSchemaVersion")
+    evidence: list[ContextEvidence] = Field(min_length=1)
+    model_output: StrictStr = Field(alias="modelOutput", min_length=1)
+
+    @model_validator(mode="after")
+    def validate_prompt_release(self):
+        release_fields = (
+            self.prompt_identifier,
+            self.prompt_template,
+            self.prompt_variables,
+            self.prompt_schema_version,
+        )
+        if any(value is not None for value in release_fields):
+            if any(value is None for value in release_fields) or not self.prompt_version:
+                raise ValueError("custom prompt release fields must be complete and versioned")
+        return self
+
+
+class PromptTestResponse(ContractModel):
+    prompt_identifier: StrictStr = Field(alias="promptIdentifier")
+    prompt_version: StrictStr = Field(alias="promptVersion")
+    schema_version: StrictStr = Field(alias="schemaVersion")
+    rendered_prompt: StrictStr = Field(alias="renderedPrompt")
+    valid: bool
+    failure_code: StrictStr | None = Field(alias="failureCode")
+    result: MeetingSummary | None

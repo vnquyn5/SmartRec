@@ -94,6 +94,8 @@ public class AIResultServiceImpl implements AIResultService {
         usage.setJobId(response.getJobId());
         usage.setMeetingId(response.getMeetingId());
         usage.setModelName(response.getModel());
+        usage.setPromptVersion(response.getPromptVersion());
+        usage.setModelConfigVersion(response.getModelConfigVersion());
         usage.setProvider(response.getProvider());
         usage.setTaskType(response.getTaskType());
         usage.setInputTokens(response.getInputTokens());

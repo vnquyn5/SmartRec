@@ -11,6 +11,7 @@ from app.main import app
 from app.schemas.meeting_summary import MeetingSummary
 from app.services.local_llm_debug import LocalLLMDebugStore
 from app.services.local_llm_client import LocalLLMClient, LocalLLMError
+from app.services.llm_runtime_config import AtomicLLMRuntimeConfig, configuration_version_for
 
 
 client = TestClient(app)
@@ -25,6 +26,7 @@ REQUEST_ID = str(uuid4())
 def enable_llm_for_route_tests(monkeypatch):
     # The developer's local .env must not decide the unit-test feature state.
     monkeypatch.setattr(settings, "smartrec_llm_enabled", True)
+    monkeypatch.setattr(internal_llm_routes, "runtime_config", AtomicLLMRuntimeConfig())
 
 
 def _prepare_request():
@@ -84,6 +86,7 @@ def _generate_request():
 
 def test_prepare_uses_verified_context_and_existing_prompt_builder(monkeypatch):
     monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    monkeypatch.setattr(settings, "local_llm_model", None)
 
     response = client.post(
         "/api/v1/internal/llm/prepare",
@@ -99,11 +102,15 @@ def test_prepare_uses_verified_context_and_existing_prompt_builder(monkeypatch):
     assert result["meetingId"] == MEETING_ID
     assert result["taskType"] == "MEETING_ANALYSIS"
     assert result["schemaVersion"] == "smartrec.ai.meeting-summary.v1"
+    assert result["promptVersion"] == "smartrec.enterprise-summary-prompt.v6"
+    assert result["modelConfigVersion"] == "environment-unconfigured"
+    assert result["modelIdentifier"] is None
     assert result["allowedSourceRefs"] == ["S1"]
     assert set(result) == {
         "contractVersion", "requestId", "jobId", "meetingId", "taskType",
         "systemPrompt", "fallbackSystemPrompt", "prompt",
-        "allowedSourceRefs", "schemaVersion",
+        "allowedSourceRefs", "schemaVersion", "promptVersion", "modelConfigVersion",
+        "modelIdentifier",
     }
     assert result["fallbackSystemPrompt"].strip()
     assert "S1" in result["prompt"]
@@ -138,6 +145,121 @@ def test_internal_routes_reject_invalid_authentication(monkeypatch):
     )
 
     assert response.status_code == 401
+
+
+def test_model_reload_is_internal_and_reports_process_scope(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    monkeypatch.setattr(internal_llm_routes, "runtime_config", AtomicLLMRuntimeConfig())
+    model = "qwen2.5:7b-instruct-q4_K_M"
+    request = {"configurationVersion": configuration_version_for(model), "modelIdentifier": model}
+
+    unauthorized = client.post("/api/v1/internal/llm/config/reload", json=request)
+    assert unauthorized.status_code == 401
+
+    response = client.post(
+        "/api/v1/internal/llm/config/reload",
+        json=request,
+        headers={"X-Internal-Token": TOKEN},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "reloaded",
+        "configurationVersion": configuration_version_for(model),
+        "modelIdentifier": model,
+        "scope": "process_local",
+    }
+
+
+def test_failed_model_reload_keeps_previous_configuration(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    manager = AtomicLLMRuntimeConfig()
+    monkeypatch.setattr(internal_llm_routes, "runtime_config", manager)
+    active_before = manager.active()
+
+    response = client.post(
+        "/api/v1/internal/llm/config/reload",
+        json={"configurationVersion": "bad", "modelIdentifier": "qwen2.5:14b"},
+        headers={"X-Internal-Token": TOKEN},
+    )
+
+    assert response.status_code == 422
+    assert manager.active() == active_before
+
+
+def test_prompt_test_runner_uses_mock_output_and_pydantic_validation(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    request = _prepare_request()
+    response = client.post(
+        "/api/v1/internal/llm/prompt/test",
+        json={
+            "promptVersion": "smartrec.enterprise-summary-prompt.v6",
+            "evidence": request["evidence"],
+            "modelOutput": json.dumps(_summary(), ensure_ascii=False),
+        },
+        headers={"X-Internal-Token": TOKEN},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["valid"] is True
+    assert payload["failureCode"] is None
+    assert payload["promptIdentifier"] == "meeting-summary"
+    assert payload["promptVersion"] == "smartrec.enterprise-summary-prompt.v6"
+    assert "Thống nhất hoàn thành kiểm thử." in payload["renderedPrompt"]
+
+
+def test_prompt_test_runner_accepts_published_prompt_release(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    response = client.post(
+        "/api/v1/internal/llm/prompt/test",
+        json={
+            "promptVersion": "meeting-summary.release.2",
+            "promptIdentifier": "meeting-summary",
+            "promptTemplate": "Release prompt evidence={{evidence_blocks}}",
+            "promptVariables": {"evidence_blocks": "array"},
+            "promptSchemaVersion": "smartrec.ai.meeting-summary.v1",
+            "evidence": _prepare_request()["evidence"],
+            "modelOutput": json.dumps(_summary(), ensure_ascii=False),
+        },
+        headers={"X-Internal-Token": TOKEN},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["valid"] is True
+    assert payload["promptVersion"] == "meeting-summary.release.2"
+    assert '"source_ref":"S1"' in payload["renderedPrompt"]
+
+
+def test_prompt_test_runner_rejects_incomplete_prompt_manifest(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    response = client.post(
+        "/api/v1/internal/llm/prompt/test",
+        json={
+            "promptVersion": "meeting-summary.release.2",
+            "promptIdentifier": "meeting-summary",
+            "evidence": _prepare_request()["evidence"],
+            "modelOutput": json.dumps(_summary(), ensure_ascii=False),
+        },
+        headers={"X-Internal-Token": TOKEN},
+    )
+
+    assert response.status_code == 422
+
+
+def test_prompt_test_runner_classifies_invalid_mock_output(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    response = client.post(
+        "/api/v1/internal/llm/prompt/test",
+        json={
+            "evidence": _prepare_request()["evidence"],
+            "modelOutput": '{"schema_version":"wrong"}',
+        },
+        headers={"X-Internal-Token": TOKEN},
+    )
+    assert response.status_code == 200
+    assert response.json()["valid"] is False
+    assert response.json()["failureCode"]
 
 
 def test_internal_llm_routes_reject_when_feature_is_disabled(monkeypatch):

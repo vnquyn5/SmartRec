@@ -29,6 +29,10 @@ public class AIResponse {
 
     private String model;
 
+    private String promptVersion;
+
+    private String modelConfigVersion;
+
     private boolean fallbackUsed;
 
     private String fallbackReason;

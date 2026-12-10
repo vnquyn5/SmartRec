@@ -53,11 +53,13 @@ class AiUsageIngestionServiceTest {
         when(jobRepository.findById(jobId)).thenReturn(java.util.Optional.of(
                 Job.builder().id(jobId).meetingId(meetingId).build()));
         when(usageRepository.insertIfNew(any(), eq(jobId), eq(meetingId), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(Boolean.class), any(), any())).thenReturn(1);
+                any(), any(), any(), any(), any(), any(), any(), any(), any(Boolean.class), any(), any()))
+                .thenReturn(1);
 
         assertTrue(service.record(request));
         verify(usageRepository).insertIfNew(request.getRequestId(), jobId, meetingId, "test-model", null,
-                "LOCAL", "summary", null, null, null, "unavailable", 23L, "success", false, null, null);
+                null, null, "LOCAL", "summary", null, null, null, "unavailable", 23L,
+                "success", false, null, null);
     }
 
     @Test
@@ -65,7 +67,7 @@ class AiUsageIngestionServiceTest {
         when(jobRepository.findById(jobId)).thenReturn(java.util.Optional.of(
                 Job.builder().id(jobId).meetingId(meetingId).build()));
         when(usageRepository.insertIfNew(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(Boolean.class), any(), any())).thenReturn(0);
+                any(), any(), any(), any(), any(), any(Boolean.class), any(), any())).thenReturn(0);
         assertFalse(service.record(request));
     }
 

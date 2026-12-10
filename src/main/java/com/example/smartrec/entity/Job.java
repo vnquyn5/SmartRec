@@ -96,4 +96,13 @@ public class Job {
     @Column(name = "event_sequence", nullable = false)
     private Long eventSequence = 0L;
 
+    @Column(name = "ai_prompt_version", length = 120)
+    private String aiPromptVersion;
+
+    @Column(name = "ai_model_config_version", length = 100)
+    private String aiModelConfigVersion;
+
+    @Column(name = "ai_model_identifier", length = 255)
+    private String aiModelIdentifier;
+
 }

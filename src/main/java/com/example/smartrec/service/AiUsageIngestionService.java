@@ -38,7 +38,8 @@ public class AiUsageIngestionService {
 
         return aiUsageRepository.insertIfNew(
                 request.getRequestId(), job.getId(), meetingId, request.getModelName(),
-                request.getModelVersion(), request.getProvider(), request.getTaskType(),
+                request.getModelVersion(), request.getPromptVersion(), request.getModelConfigVersion(),
+                request.getProvider(), request.getTaskType(),
                 request.getInputTokens(), request.getOutputTokens(), totalTokens,
                 request.getTokenSource(), request.getProcessingTimeMs(), request.getStatus(),
                 request.isFallbackUsed(), request.getEstimatedCost(), request.getErrorCode()) == 1;

@@ -24,6 +24,10 @@ public class AiUsageRequest {
     private String modelName;
     @Size(max = 100)
     private String modelVersion;
+    @Size(max = 120)
+    private String promptVersion;
+    @Size(max = 100)
+    private String modelConfigVersion;
     @NotBlank
     @Pattern(regexp = "LOCAL|GEMINI")
     private String provider;

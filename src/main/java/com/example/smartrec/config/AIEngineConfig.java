@@ -25,6 +25,10 @@ public class AIEngineConfig {
 
     private String validatePath;
 
+    private String reloadPath;
+
+    private String promptTestPath;
+
     private String internalToken;
 
     private int connectTimeout = 5000;

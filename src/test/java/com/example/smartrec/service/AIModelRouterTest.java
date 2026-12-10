@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,8 +36,10 @@ import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.AIResponse;
 import com.example.smartrec.model.dto.InternalLLMContracts;
 import com.example.smartrec.model.dto.JobContext;
+import com.example.smartrec.model.dto.PromptRegistryContracts.PromptVersionResponse;
 import com.example.smartrec.repository.JobRepository;
 import com.example.smartrec.repository.JobRepository.ExecutionLeaseView;
+import com.example.smartrec.service.PromptRegistryService;
 import com.example.smartrec.service.impl.AIModelRouter;
 import com.example.smartrec.service.impl.GeminiFallbackService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -48,6 +51,9 @@ class AIModelRouterTest {
     private static final UUID EXECUTION_ID = UUID.fromString("33333333-3333-4333-8333-333333333333");
     private static final UUID TRANSCRIPT_ID = UUID.fromString("44444444-4444-4444-8444-444444444444");
     private static final String SOURCE_REF = "TRANSCRIPT:" + TRANSCRIPT_ID;
+    private static final String PROMPT_VERSION = "smartrec.enterprise-summary-prompt.v6";
+    private static final String MODEL_CONFIG_VERSION = "local-llm-config-test-fixture";
+    private static final String MODEL_IDENTIFIER = "qwen2.5:3b-instruct-q4_K_M";
 
     @Mock
     private AIEngineConfig aiEngineConfig;
@@ -59,6 +65,8 @@ class AIModelRouterTest {
     private ContextPayloadService contextPayloadService;
     @Mock
     private LocalLLMAdapterClient localClient;
+    @Mock
+    private PromptRegistryService promptRegistryService;
     @Mock
     private GeminiFallbackService geminiFallbackService;
     @Mock
@@ -72,6 +80,9 @@ class AIModelRouterTest {
         when(properties.getLocalMaxAttempts()).thenReturn(1);
         ExecutionLeaseView currentLease = liveLease();
         when(jobRepository.findExecutionLeaseById(JOB_ID)).thenReturn(Optional.of(currentLease));
+        org.mockito.Mockito.lenient()
+                .when(jobRepository.pinAiConfigurationIfAbsent(any(), any(), any(), any(), any()))
+                .thenReturn(1);
         when(contextPayloadService.createJobContext(MEETING_ID, JOB_ID, true))
                 .thenReturn(new JobContext(MEETING_ID, JOB_ID, List.of(
                         new JobContext.Evidence("TRANSCRIPT", TRANSCRIPT_ID,
@@ -86,7 +97,10 @@ class AIModelRouterTest {
                 "fallback system prompt",
                 "user prompt",
                 List.of("S1"),
-                InternalLLMContracts.SUMMARY_SCHEMA_VERSION));
+                InternalLLMContracts.SUMMARY_SCHEMA_VERSION,
+                PROMPT_VERSION,
+                MODEL_CONFIG_VERSION,
+                MODEL_IDENTIFIER));
     }
 
     @Test
@@ -122,7 +136,7 @@ class AIModelRouterTest {
                 "SUCCESS",
                 summary,
                 new InternalLLMContracts.TokenMetadata(10L, 20L, 30L, "ollama_metadata"),
-                250L));
+                250L, PROMPT_VERSION, MODEL_CONFIG_VERSION));
 
         AIResponse response = router.generate(JOB_ID, EXECUTION_ID);
 
@@ -144,6 +158,45 @@ class AIModelRouterTest {
         assertEquals(List.of("S1"), request.getValue().allowedSourceRefs());
         verify(responseValidator).validate(response);
         verify(geminiFallbackService, never()).generate(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void pinnedJobRetryLoadsItsExactPublishedPromptWithoutRepinning() throws Exception {
+        stubLiveJobContextAndPreparation();
+        String pinnedPromptVersion = "meeting-summary.release.1";
+        PromptVersionResponse pinnedPrompt = new PromptVersionResponse(
+                UUID.randomUUID(), "meeting-summary", pinnedPromptVersion,
+                "Evidence={{evidence_blocks}}", Map.of("evidence_blocks", "array"),
+                InternalLLMContracts.SUMMARY_SCHEMA_VERSION, "PUBLISHED", false,
+                Instant.parse("2026-12-10T00:00:00Z"), Instant.parse("2026-12-10T00:01:00Z"));
+        when(promptRegistryService.resolveForExecution(pinnedPromptVersion))
+                .thenReturn(Optional.of(pinnedPrompt));
+        ExecutionLeaseView pinnedLease = liveLease();
+        when(pinnedLease.getAiPromptVersion()).thenReturn(pinnedPromptVersion);
+        when(pinnedLease.getAiModelConfigVersion()).thenReturn(MODEL_CONFIG_VERSION);
+        when(pinnedLease.getAiModelIdentifier()).thenReturn(MODEL_IDENTIFIER);
+        when(jobRepository.findExecutionLeaseById(JOB_ID)).thenReturn(Optional.of(pinnedLease));
+        when(localClient.prepare(any())).thenReturn(new InternalLLMContracts.PrepareResponse(
+                InternalLLMContracts.VERSION, stableRequestId(), JOB_ID, MEETING_ID,
+                "MEETING_ANALYSIS", "system prompt", "fallback system prompt", "rendered pinned prompt",
+                List.of("S1"), InternalLLMContracts.SUMMARY_SCHEMA_VERSION,
+                pinnedPromptVersion, MODEL_CONFIG_VERSION, MODEL_IDENTIFIER));
+        var generated = successfulGeneration();
+        when(localClient.generate(any())).thenReturn(new InternalLLMContracts.GenerateResponse(
+                generated.contractVersion(), generated.requestId(), generated.jobId(), generated.meetingId(),
+                generated.taskType(), generated.provider(), MODEL_IDENTIFIER, generated.status(), generated.result(),
+                generated.tokenMetadata(), generated.processingTimeMs(), pinnedPromptVersion, MODEL_CONFIG_VERSION));
+
+        AIResponse response = router.generate(JOB_ID, EXECUTION_ID);
+
+        assertEquals(pinnedPromptVersion, response.getPromptVersion());
+        assertEquals(MODEL_CONFIG_VERSION, response.getModelConfigVersion());
+        var request = org.mockito.ArgumentCaptor.forClass(InternalLLMContracts.PrepareRequest.class);
+        verify(localClient).prepare(request.capture());
+        assertEquals(pinnedPromptVersion, request.getValue().promptVersion());
+        assertEquals("Evidence={{evidence_blocks}}", request.getValue().promptTemplate());
+        assertEquals(Map.of("evidence_blocks", "array"), request.getValue().promptVariables());
+        verify(jobRepository, never()).pinAiConfigurationIfAbsent(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -397,7 +450,8 @@ class AIModelRouterTest {
         when(localClient.generate(any())).thenReturn(new InternalLLMContracts.GenerateResponse(
                 InternalLLMContracts.VERSION, stableRequestId(), JOB_ID, MEETING_ID, "MEETING_ANALYSIS",
                 "LOCAL", "qwen2.5:3b", "SUCCESS", summary,
-                new InternalLLMContracts.TokenMetadata(1L, 1L, 2L, "ollama_metadata"), 1L));
+                new InternalLLMContracts.TokenMetadata(1L, 1L, 2L, "ollama_metadata"), 1L,
+                PROMPT_VERSION, MODEL_CONFIG_VERSION));
 
         BusinessException error = assertThrows(
                 BusinessException.class, () -> router.generate(JOB_ID, EXECUTION_ID));
@@ -497,7 +551,8 @@ class AIModelRouterTest {
         return new InternalLLMContracts.GenerateResponse(
                 InternalLLMContracts.VERSION, stableRequestId(), JOB_ID, MEETING_ID, "MEETING_ANALYSIS",
                 "LOCAL", "qwen2.5:3b", "SUCCESS", summary,
-                new InternalLLMContracts.TokenMetadata(1L, 1L, 2L, "ollama_metadata"), 1L);
+                new InternalLLMContracts.TokenMetadata(1L, 1L, 2L, "ollama_metadata"), 1L,
+                PROMPT_VERSION, MODEL_CONFIG_VERSION);
     }
 
     private ExecutionLeaseView liveLease() {

@@ -20,7 +20,8 @@ public interface AiUsageRepository extends JpaRepository<AiUsage, UUID> {
     /** Returns only telemetry attached to meetings owned by the authenticated workspace user. */
     @Query("""
             select new com.example.smartrec.model.dto.AiUsageDashboardEntry(
-                u.id, u.jobId, j.meetingId, m.title, u.modelName, u.modelVersion, u.provider, u.taskType,
+                u.id, u.jobId, j.meetingId, m.title, u.modelName, u.modelVersion,
+                u.promptVersion, u.modelConfigVersion, u.provider, u.taskType,
                 u.inputTokens, u.outputTokens, u.totalTokens, u.processingTime,
                 u.cpuUsage, u.ramUsage, u.vramUsage, u.status, u.fallbackUsed,
                 u.estimatedCost, u.errorCode, u.createdAt)
@@ -106,11 +107,13 @@ public interface AiUsageRepository extends JpaRepository<AiUsage, UUID> {
     @Transactional
     @Query(value = """
             INSERT INTO ai_usage (
-                id, request_id, job_id, meeting_id, model_name, model_version, provider,
+                id, request_id, job_id, meeting_id, model_name, model_version,
+                prompt_version, model_config_version, provider,
                 task_type, input_tokens, output_tokens, total_tokens, token_source,
                 processing_time_ms, status, fallback_used, estimated_cost, error_code, created_at
             ) VALUES (
-                gen_random_uuid(), :requestId, :jobId, :meetingId, :modelName, :modelVersion, :provider,
+                gen_random_uuid(), :requestId, :jobId, :meetingId, :modelName, :modelVersion,
+                :promptVersion, :modelConfigVersion, :provider,
                 :taskType, :inputTokens, :outputTokens, :totalTokens, :tokenSource,
                 :processingTimeMs, :status, :fallbackUsed, :estimatedCost, :errorCode, NOW()
             ) ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO NOTHING
@@ -121,6 +124,8 @@ public interface AiUsageRepository extends JpaRepository<AiUsage, UUID> {
             @Param("meetingId") UUID meetingId,
             @Param("modelName") String modelName,
             @Param("modelVersion") String modelVersion,
+            @Param("promptVersion") String promptVersion,
+            @Param("modelConfigVersion") String modelConfigVersion,
             @Param("provider") String provider,
             @Param("taskType") String taskType,
             @Param("inputTokens") Long inputTokens,

@@ -24,6 +24,10 @@ import com.example.smartrec.model.dto.InternalLLMContracts.PrepareRequest;
 import com.example.smartrec.model.dto.InternalLLMContracts.PrepareResponse;
 import com.example.smartrec.model.dto.InternalLLMContracts.ValidateRequest;
 import com.example.smartrec.model.dto.InternalLLMContracts.ValidateResponse;
+import com.example.smartrec.model.dto.InternalLLMContracts.ModelConfigReloadRequest;
+import com.example.smartrec.model.dto.InternalLLMContracts.ModelConfigReloadResponse;
+import com.example.smartrec.model.dto.InternalLLMContracts.PromptTestRequest;
+import com.example.smartrec.model.dto.InternalLLMContracts.PromptTestResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -53,6 +57,15 @@ public class LocalLLMAdapterClient {
 
     public ValidateResponse validateFallback(ValidateRequest request) {
         return post(config.getValidatePath(), request, ValidateResponse.class, false);
+    }
+
+    /** Called only by an authorized BE governance service once its authority contract exists. */
+    public ModelConfigReloadResponse reloadModelConfiguration(ModelConfigReloadRequest request) {
+        return post(config.getReloadPath(), request, ModelConfigReloadResponse.class, false);
+    }
+
+    public PromptTestResponse testPrompt(PromptTestRequest request) {
+        return post(config.getPromptTestPath(), request, PromptTestResponse.class, false);
     }
 
     private <T> T post(String path, Object body, Class<T> responseType, boolean inferenceRequest) {

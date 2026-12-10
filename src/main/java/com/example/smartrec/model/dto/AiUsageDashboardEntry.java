@@ -11,6 +11,8 @@ public record AiUsageDashboardEntry(
         String meetingTitle,
         String modelName,
         String modelVersion,
+        String promptVersion,
+        String modelConfigVersion,
         String provider,
         String taskType,
         Long inputTokens,

@@ -45,7 +45,8 @@ export default function ModelGovernancePage() {
 
   const [models, setModels] = useState(() => getGovernanceSnapshotSync().models);
   const [policy, setPolicy] = useState(() => getGovernanceSnapshotSync().policy);
-  const [dataSource, setDataSource] = useState('local');
+  const [dataSource, setDataSource] = useState('unavailable');
+  const [governanceError, setGovernanceError] = useState(null);
   const [loadingRegistry, setLoadingRegistry] = useState(false);
   const [pageNotice, setPageNotice] = useState({ type: '', message: '' });
 
@@ -93,9 +94,11 @@ export default function ModelGovernancePage() {
         getGovernancePolicy(),
       ]);
       if (cancelled) return;
-      setModels(regRes.models);
-      setPolicy(polRes.policy);
-      setDataSource(regRes.source === 'api' || polRes.source === 'api' ? 'api' : 'local');
+      const connected = regRes.source === 'api' && polRes.source === 'api';
+      setModels(connected ? regRes.models : []);
+      setPolicy(connected ? polRes.policy : null);
+      setDataSource(connected ? 'api' : 'unavailable');
+      setGovernanceError(regRes.error || polRes.error || null);
       setLoadingRegistry(false);
     })();
     return () => {
@@ -204,11 +207,15 @@ export default function ModelGovernancePage() {
     [notify]
   );
 
-  const handleResetDefaults = useCallback(() => {
-    const defaults = resetGovernanceDefaults();
-    setModels(defaults.models);
-    setPolicy(defaults.policy);
-  }, []);
+  const handleResetDefaults = useCallback(async () => {
+    try {
+      const result = await resetGovernanceDefaults();
+      setModels(result.models);
+      setPolicy(result.policy);
+    } catch (error) {
+      notify('error', error?.message || 'Không thể reset Governance từ Backend.');
+    }
+  }, [notify]);
 
   const fallbackOn = Boolean(policy?.geminiFallbackEnabled ?? policy?.autoFallback ?? true);
 
@@ -227,7 +234,7 @@ export default function ModelGovernancePage() {
                   : 'bg-sky-950/40 text-[#38bdf8] border-[#38bdf8]/30'
                 }`}
             >
-              {dataSource === 'api' ? 'Backend API Connected' : 'Local Registry & Telemetry'}
+              {dataSource === 'api' ? 'Backend API Connected' : 'Governance API unavailable'}
             </span>
             {policy && (
               <span
@@ -306,6 +313,16 @@ export default function ModelGovernancePage() {
       {loadingRegistry && models.length === 0 ? (
         <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-10 text-center text-sm text-slate-400">
           Đang tải cấu hình Model Governance...
+        </div>
+      ) : activeTab === 'models' && dataSource !== 'api' ? (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 text-sm text-amber-200">
+          <h2 className="font-semibold text-amber-100">Model Governance đang bị khóa</h2>
+          <p className="mt-2 text-xs leading-5 text-amber-200/80">
+            Cấu hình mẫu không được dùng để thay đổi production. Backend chưa cung cấp authority contract cho quản trị model/prompt nên các thao tác quản trị đang fail-closed.
+          </p>
+          {governanceError?.status && (
+            <p className="mt-2 text-xs text-amber-200/70">Backend trả HTTP {governanceError.status}.</p>
+          )}
         </div>
       ) : activeTab === 'models' ? (
         <div className="flex flex-col gap-5">

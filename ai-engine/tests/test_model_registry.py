@@ -245,6 +245,20 @@ def test_10_add_new_model_dynamically():
             pass
 
 
+def test_qwen_summary_models_are_explicit_and_checksums_remain_unverified():
+    reg = ModelRegistry()
+    models = {item.get("model_identifier"): item for item in reg.models if item.get("provider") == "ollama"}
+
+    assert set(models) == {
+        "qwen2.5:7b-instruct-q4_K_M",
+        "qwen2.5:3b-instruct-q4_K_M",
+    }
+    assert models["qwen2.5:7b-instruct-q4_K_M"]["default_for_task"] == "MEETING_ANALYSIS"
+    assert models["qwen2.5:3b-instruct-q4_K_M"]["default_for_task"] is None
+    assert all(item["weight_checksum"] is None for item in models.values())
+    assert all(item["checksum_status"] == "unavailable_not_verified" for item in models.values())
+
+
 def run_all():
     test_1_json_syntax_error()
     test_2_and_11_schema_and_missing_required_fields()
@@ -255,6 +269,7 @@ def run_all():
     test_version_filtering_in_get_model()
     test_reload_functionality()
     test_10_add_new_model_dynamically()
+    test_qwen_summary_models_are_explicit_and_checksums_remain_unverified()
     print("ALL_ENHANCED_MODEL_REGISTRY_TESTS_EXECUTED_SUCCESSFULLY")
 
 

@@ -11,8 +11,12 @@ from app.core.config import settings
 from app.schemas.local_llm import (
     LocalInferenceRequest,
     LocalInferenceResponse,
+    ModelConfigReloadRequest,
+    ModelConfigReloadResponse,
     PrepareInferenceRequest,
     PrepareInferenceResponse,
+    PromptTestRequest,
+    PromptTestResponse,
     TokenMetadata,
     ValidateInferenceRequest,
     ValidatedInferenceResponse,
@@ -25,9 +29,15 @@ from app.services.meeting_summary_json import (
     validate_summary_output,
 )
 from app.services.meeting_summary_prompt import (
+    PROMPT_VERSION,
     SYSTEM_PROMPT,
-    build_meeting_summary_prompt,
     build_meeting_summary_system_prompt,
+)
+from app.services.llm_runtime_config import RuntimeConfigError, runtime_config
+from app.services.prompt_registry import (
+    MEETING_SUMMARY_MANIFEST,
+    PromptRegistryError,
+    render_prompt,
 )
 from app.services.local_llm_debug import capture_local_llm_failure
 from app.services.meeting_summary_pipeline import normalize_and_validate_local_summary
@@ -56,6 +66,75 @@ def _require_llm_enabled() -> None:
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "LLM_DISABLED"},
         )
+
+
+def _resolve_model_config(model_identifier: str | None, version: str | None):
+    try:
+        if version is not None:
+            return runtime_config.resolve_pinned(model_identifier, version)
+        if model_identifier is not None:
+            raise RuntimeConfigError(
+                "PINNED_MODEL_CONFIG_INVALID", "Pinned model identifier requires a configuration version"
+            )
+        return runtime_config.active()
+    except RuntimeConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code},
+        ) from exc
+
+
+def _evidence_blocks(reference_map) -> list[dict]:
+    return [
+        {
+            "source_ref": f"S{index}",
+            "source_type": item.source_type,
+            "text": item.text,
+        }
+        for index, item in enumerate(reference_map.ordered_evidence, start=1)
+    ]
+
+
+def _render_request_prompt(request, reference_map):
+    return render_prompt(
+        request.prompt_version,
+        {"evidence_blocks": _evidence_blocks(reference_map)},
+        output_schema_version=request.prompt_schema_version or SCHEMA_VERSION,
+        prompt_identifier=request.prompt_identifier,
+        prompt_template=request.prompt_template,
+        prompt_variables=request.prompt_variables,
+    )
+
+
+def _validate_prompt_version(version: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", version))
+
+
+@router.post("/config/reload", response_model=ModelConfigReloadResponse)
+def reload_model_configuration(
+    request: ModelConfigReloadRequest,
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+) -> ModelConfigReloadResponse:
+    """Atomically update the shared model selector; this does not load Ollama weights."""
+    _authenticate(x_internal_token)
+    try:
+        activated = runtime_config.reload(
+            request.model_identifier,
+            request.configuration_version,
+        )
+    except RuntimeConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": exc.code},
+        ) from exc
+    # Report the store actually used. A process-local test/development manager
+    # must not claim cross-process propagation.
+    return ModelConfigReloadResponse(
+        status="reloaded",
+        configurationVersion=activated.configuration_version,
+        modelIdentifier=activated.model_identifier,
+        scope=runtime_config.scope,
+    )
 
 
 def _validated_summary(raw_output: str, refs: list[str], evidence=None) -> MeetingSummary:
@@ -174,22 +253,21 @@ def prepare_inference(
             detail={"code": "INVALID_CONTEXT"},
         ) from exc
 
-    evidence_blocks = []
-    for index, item in enumerate(reference_map.ordered_evidence, start=1):
-        evidence_blocks.append({
-            "source_ref": f"S{index}",
-            "source_type": item.source_type,
-            # Opaque speaker IDs are omitted so they cannot become names.
-            "text": item.text,
-        })
-
     try:
-        prompt = build_meeting_summary_prompt(evidence_blocks)
-    except (TypeError, ValueError) as exc:
+        prompt, prompt_manifest = _render_request_prompt(request, reference_map)
+    except PromptRegistryError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "INVALID_CONTEXT"},
+            detail={"code": exc.code},
         ) from exc
+
+    try:
+        model_configuration = _resolve_model_config(
+            request.model_identifier,
+            request.model_config_version,
+        )
+    except HTTPException:
+        raise
 
     return PrepareInferenceResponse(
         contractVersion="smartrec.local-llm.v1",
@@ -202,6 +280,49 @@ def prepare_inference(
         prompt=prompt,
         allowedSourceRefs=reference_map.allowed_short_refs,
         schemaVersion=SCHEMA_VERSION,
+        promptVersion=prompt_manifest.version,
+        modelConfigVersion=model_configuration.configuration_version,
+        modelIdentifier=model_configuration.model_identifier,
+    )
+
+
+@router.post("/prompt/test", response_model=PromptTestResponse)
+def test_prompt_contract(
+    request: PromptTestRequest,
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+) -> PromptTestResponse:
+    """Render and validate supplied mock output; this route never calls a model."""
+    _authenticate(x_internal_token)
+    try:
+        reference_map = build_evidence_reference_map(request.evidence)
+        rendered, manifest = _render_request_prompt(request, reference_map)
+    except (EvidenceReferenceError, PromptRegistryError) as exc:
+        code = exc.code if isinstance(exc, PromptRegistryError) else "INVALID_CONTEXT"
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": code},
+        ) from exc
+
+    try:
+        result = _validated_summary(
+            request.model_output,
+            reference_map.allowed_short_refs,
+            request.evidence,
+        )
+        failure_code = None
+    except HTTPException as exc:
+        result = None
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        failure_code = detail.get("code", "MODEL_OUTPUT_INVALID")
+
+    return PromptTestResponse(
+        promptIdentifier=manifest.identifier,
+        promptVersion=manifest.version,
+        schemaVersion=manifest.schema_version,
+        renderedPrompt=rendered,
+        valid=result is not None,
+        failureCode=failure_code,
+        result=result,
     )
 
 
@@ -212,6 +333,16 @@ def generate_local(
 ) -> LocalInferenceResponse:
     _authenticate(x_internal_token)
     _require_llm_enabled()
+    prompt_version = request.prompt_version or PROMPT_VERSION
+    if not _validate_prompt_version(prompt_version):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "PROMPT_VERSION_INVALID"},
+        )
+    model_configuration = _resolve_model_config(
+        request.model_identifier,
+        request.model_config_version,
+    )
     try:
         verify_short_reference_allowlist(request.evidence, request.allowed_source_refs)
     except EvidenceReferenceError as exc:
@@ -236,6 +367,7 @@ def generate_local(
                 temperature=request.temperature,
                 max_tokens=request.max_tokens,
                 allowed_source_refs=request.allowed_source_refs,
+                model_identifier=model_configuration.model_identifier,
             )
         except LocalLLMError as exc:
             logger.warning("Local inference rejected: %s", exc.code)
@@ -319,6 +451,8 @@ def generate_local(
         processingTimeMs=_sum_metadata(generated_attempts, "processing_time_ms")
         if _sum_metadata(generated_attempts, "processing_time_ms") is not None
         else generated["processing_time_ms"],
+        promptVersion=prompt_version,
+        modelConfigVersion=model_configuration.configuration_version,
     )
 
 
@@ -329,6 +463,11 @@ def validate_fallback_output(
 ) -> ValidatedInferenceResponse:
     _authenticate(x_internal_token)
     _require_llm_enabled()
+    if request.prompt_version is not None and not _validate_prompt_version(request.prompt_version):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "PROMPT_VERSION_INVALID"},
+        )
     summary = _validated_summary(
         request.raw_output, request.allowed_source_refs, request.evidence
     )

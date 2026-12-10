@@ -1,10 +1,5 @@
 import { api as httpClient } from '../lib/http/client.js';
-import mockGovernanceData from '../mocks/mock_governance_usage.json' with { type: 'json' };
 import { assertModelAllowedForActiveStage } from './loraPocGateEvaluator.js';
-
-const STORAGE_PREFIX = 'smartrec.governance.v1';
-const MODELS_KEY = `${STORAGE_PREFIX}.models`;
-const POLICY_KEY = `${STORAGE_PREFIX}.policy`;
 
 export const MODEL_RUNTIMES = ['local', 'external_api'];
 export const MODEL_DEVICES = ['cpu', 'cuda', 'auto'];
@@ -20,37 +15,6 @@ export const GEMINI_FALLBACK_MODELS = [
 
 export function getModelKey(modelName, version) {
   return `${modelName}@${version}`;
-}
-
-function readStorageJson(key, fallback) {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return fallback;
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-}
-
-function writeStorageJson(key, value) {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return false;
-    window.localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function removeStorageKey(key) {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return false;
-    window.localStorage.removeItem(key);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function normalizeModelEntry(raw) {
@@ -107,59 +71,8 @@ export function validateModelEntry(entry) {
   return errors;
 }
 
-function getDefaultModels() {
-  return (mockGovernanceData?.models || []).map(normalizeModelEntry);
-}
-
-function getDefaultPolicy() {
-  const base = mockGovernanceData?.policy || {};
-  return {
-    routingMode: 'local_first',
-    autoFallback: true,
-    geminiFallbackEnabled: base.geminiFallbackEnabled ?? base.autoFallback ?? true,
-    geminiFallbackModel: base.geminiFallbackModel || 'gemini-2.5-flash',
-    piiRedactionEnforced: base.piiRedactionEnforced ?? true,
-    jobMaxCostUsd: Number(base.jobMaxCostUsd) || 0.5,
-    activeModels: {
-      STT: 'faster-whisper-large-v3@3.0',
-      Diarization: 'pyannote/speaker-diarization-3.1@3.1.0',
-      'LLM Summary': 'Qwen 2.5 7B-Instruct@2.5.0',
-      OCR: 'paddleocr-vl-vi@2.7.0',
-      ...(base.activeModels || {}),
-    },
-    monthlyBudgetUsd: 50,
-    alertThresholdPct: 80,
-    monthlyTokenQuota: 2000000,
-    ...base,
-  };
-}
-
-function loadLocalPolicy() {
-  const defaults = getDefaultPolicy();
-  const saved = readStorageJson(POLICY_KEY, null);
-  if (!saved || typeof saved !== 'object') return defaults;
-  return {
-    ...defaults,
-    ...saved,
-    activeModels: {
-      ...defaults.activeModels,
-      ...(saved.activeModels || {}),
-    },
-  };
-}
-
 export function getGovernanceSnapshotSync() {
-  return {
-    models: loadLocalModels(),
-    policy: loadLocalPolicy(),
-  };
-}
-
-function loadLocalModels() {
-  const saved = readStorageJson(MODELS_KEY, null);
-  return Array.isArray(saved) && saved.length > 0
-    ? saved.map(normalizeModelEntry)
-    : getDefaultModels();
+  return { models: [], policy: null };
 }
 
 export async function getModelRegistry() {
@@ -170,10 +83,17 @@ export async function getModelRegistry() {
       const normalized = list.map(normalizeModelEntry);
       return { models: normalized, source: 'api' };
     }
-  } catch {
-    // Graceful fallback to local config when backend governance endpoints are unavailable
+  } catch (error) {
+    return {
+      models: [],
+      source: 'unavailable',
+      error: {
+        status: error?.response?.status ?? error?.status ?? null,
+        message: error?.response?.data?.message || error?.message || 'Model Governance API unavailable.',
+      },
+    };
   }
-  return { models: loadLocalModels(), source: 'local' };
+  return { models: [], source: 'unavailable', error: { status: null, message: 'Model registry response is missing.' } };
 }
 
 export async function saveModelEntry(draft, previousIdentity = null) {
@@ -184,7 +104,11 @@ export async function saveModelEntry(draft, previousIdentity = null) {
     throw new Error(firstMsg);
   }
 
-  const current = loadLocalModels();
+  const registry = await getModelRegistry();
+  if (registry.source !== 'api') {
+    throw new Error(registry.error?.message || 'Governance API unavailable; no model changes were saved.');
+  }
+  const current = registry.models;
   const targetName = previousIdentity?.model_name || normalized.model_name;
   const targetVersion = previousIdentity?.version || normalized.version;
 
@@ -211,30 +135,22 @@ export async function saveModelEntry(draft, previousIdentity = null) {
     }
   }
 
-  try {
-    if (previousIdentity) {
-      await httpClient.put('/admin/models', { previousIdentity, model: normalized });
-    } else {
-      await httpClient.post('/admin/models', normalized);
-    }
-  } catch {
-    // Fallback to local persistence
-  }
-
-  let updated;
   if (previousIdentity) {
-    updated = current.map((m) =>
-      m.model_name === targetName && m.version === targetVersion ? normalized : m
-    );
+    await httpClient.put('/admin/models', { previousIdentity, model: normalized });
   } else {
-    updated = [...current, normalized];
+    await httpClient.post('/admin/models', normalized);
   }
-  writeStorageJson(MODELS_KEY, updated);
-  return updated;
+  const updated = await getModelRegistry();
+  if (updated.source !== 'api') throw new Error('Model write was not confirmed by the backend.');
+  return updated.models;
 }
 
 export async function toggleModelStatus(modelName, version) {
-  const current = loadLocalModels();
+  const registry = await getModelRegistry();
+  if (registry.source !== 'api') {
+    throw new Error(registry.error?.message || 'Governance API unavailable; no model changes were saved.');
+  }
+  const current = registry.models;
   const target = current.find(
     (m) => m.model_name === modelName && m.version === version
   );
@@ -243,7 +159,9 @@ export async function toggleModelStatus(modelName, version) {
   }
 
   const nextStatus = target.status === 'enabled' ? 'disabled' : 'enabled';
-  const currentPolicy = loadLocalPolicy();
+  const policyResult = await getGovernancePolicy();
+  if (policyResult.source !== 'api') throw new Error('Governance policy could not be confirmed.');
+  const currentPolicy = policyResult.policy;
   const activeKeyForStage = currentPolicy.activeModels?.[target.stage];
   if (nextStatus === 'disabled' && activeKeyForStage === getModelKey(modelName, version)) {
     throw new Error(
@@ -264,27 +182,22 @@ export async function toggleModelStatus(modelName, version) {
     }
   }
 
-  try {
-    await httpClient.patch('/admin/models/status', {
-      model_name: modelName,
-      version,
-      status: nextStatus,
-    });
-  } catch {
-    // Fallback to local persistence
-  }
-
-  const updated = current.map((m) =>
-    m.model_name === modelName && m.version === version
-      ? { ...m, status: nextStatus }
-      : m
-  );
-  writeStorageJson(MODELS_KEY, updated);
-  return updated;
+  await httpClient.patch('/admin/models/status', {
+    model_name: modelName,
+    version,
+    status: nextStatus,
+  });
+  const updated = await getModelRegistry();
+  if (updated.source !== 'api') throw new Error('Model status change was not confirmed by the backend.');
+  return updated.models;
 }
 
 export async function deleteCustomModel(modelName, version) {
-  const current = loadLocalModels();
+  const registry = await getModelRegistry();
+  if (registry.source !== 'api') {
+    throw new Error(registry.error?.message || 'Governance API unavailable; no model changes were saved.');
+  }
+  const current = registry.models;
   const target = current.find(
     (m) => m.model_name === modelName && m.version === version
   );
@@ -292,89 +205,50 @@ export async function deleteCustomModel(modelName, version) {
   if (target.isCore) {
     throw new Error('Không thể xóa model cốt lõi mặc định của hệ thống.');
   }
-  const currentPolicy = loadLocalPolicy();
+  const policyResult = await getGovernancePolicy();
+  if (policyResult.source !== 'api') throw new Error('Governance policy could not be confirmed.');
+  const currentPolicy = policyResult.policy;
   if (currentPolicy.activeModels?.[target.stage] === getModelKey(modelName, version)) {
     throw new Error(`Không thể xóa "${target.model_name}" khi đang là Active Model.`);
   }
 
-  try {
-    await httpClient.delete('/admin/models', {
-      data: { model_name: modelName, version },
-    });
-  } catch {
-    // Fallback to local persistence
-  }
-
-  const updated = current.filter(
-    (m) => !(m.model_name === modelName && m.version === version)
-  );
-  writeStorageJson(MODELS_KEY, updated);
-  return updated;
+  await httpClient.delete('/admin/models', { data: { model_name: modelName, version } });
+  const updated = await getModelRegistry();
+  if (updated.source !== 'api') throw new Error('Model deletion was not confirmed by the backend.');
+  return updated.models;
 }
 
 export async function getGovernancePolicy() {
   try {
     const response = await httpClient.get('/admin/models/policy');
     if (response && typeof response === 'object') {
-      const defaults = getDefaultPolicy();
-      return {
-        policy: {
-          ...defaults,
-          ...response,
-          activeModels: {
-            ...defaults.activeModels,
-            ...(response.activeModels || {}),
-          },
-        },
-        source: 'api',
-      };
+      const policy = response.policy && typeof response.policy === 'object' ? response.policy : response;
+      return { policy, source: 'api' };
     }
-  } catch {
-    // Fallback to local policy
+  } catch (error) {
+    return {
+      policy: null,
+      source: 'unavailable',
+      error: {
+        status: error?.response?.status ?? error?.status ?? null,
+        message: error?.response?.data?.message || error?.message || 'Governance policy API unavailable.',
+      },
+    };
   }
-  return {
-    policy: loadLocalPolicy(),
-    source: 'local',
-  };
+  return { policy: null, source: 'unavailable', error: { status: null, message: 'Governance policy response is missing.' } };
 }
 
 export async function saveGovernancePolicy(policy) {
-  const current = loadLocalPolicy();
-  const fallbackFlag =
-    policy?.geminiFallbackEnabled !== undefined
-      ? Boolean(policy.geminiFallbackEnabled)
-      : policy?.autoFallback !== undefined
-        ? Boolean(policy.autoFallback)
-        : current.geminiFallbackEnabled;
-
-  const sanitized = {
-    routingMode: policy?.routingMode === 'cloud_first' ? 'cloud_first' : 'local_first',
-    autoFallback: fallbackFlag,
-    geminiFallbackEnabled: fallbackFlag,
-    geminiFallbackModel: String(policy?.geminiFallbackModel || current.geminiFallbackModel || 'gemini-2.5-flash').trim(),
-    piiRedactionEnforced: policy?.piiRedactionEnforced !== undefined ? Boolean(policy.piiRedactionEnforced) : true,
-    jobMaxCostUsd: Math.max(0.05, Number(policy?.jobMaxCostUsd ?? current.jobMaxCostUsd) || 0.5),
-    activeModels: {
-      ...current.activeModels,
-      ...(policy?.activeModels || {}),
-    },
-    monthlyBudgetUsd: Math.max(1, Number(policy?.monthlyBudgetUsd ?? current.monthlyBudgetUsd) || 50),
-    alertThresholdPct: Math.min(100, Math.max(10, Number(policy?.alertThresholdPct ?? current.alertThresholdPct) || 80)),
-    monthlyTokenQuota: Math.max(10000, Number(policy?.monthlyTokenQuota ?? current.monthlyTokenQuota) || 2000000),
-  };
-
-  try {
-    await httpClient.put('/admin/models/policy', sanitized);
-  } catch {
-    // Fallback to local persistence
-  }
-
-  writeStorageJson(POLICY_KEY, sanitized);
-  return sanitized;
+  await httpClient.put('/admin/models/policy', policy);
+  const updated = await getGovernancePolicy();
+  if (updated.source !== 'api') throw new Error('Governance policy change was not confirmed by the backend.');
+  return updated.policy;
 }
 
 export async function setActiveModel(stage, modelName, version) {
-  const models = loadLocalModels();
+  const registry = await getModelRegistry();
+  if (registry.source !== 'api') throw new Error(registry.error?.message || 'Model Governance API unavailable.');
+  const models = registry.models;
   const target = models.find(
     (m) => m.model_name === modelName && m.version === version && m.stage === stage
   );
@@ -384,71 +258,31 @@ export async function setActiveModel(stage, modelName, version) {
   assertModelAllowedForActiveStage(target, stage);
 
   // Ensure the selected active model is enabled
-  const updatedModels =
-    target.status === 'disabled'
-      ? models.map((m) =>
-        m.model_name === modelName && m.version === version
-          ? { ...m, status: 'enabled' }
-          : m
-      )
-      : models;
-
-  const currentPolicy = loadLocalPolicy();
-  const nextPolicy = {
-    ...currentPolicy,
-    activeModels: {
-      ...currentPolicy.activeModels,
-      [stage]: getModelKey(modelName, version),
-    },
-  };
-
-  try {
-    await httpClient.put('/admin/models/active', {
-      stage,
-      model_name: modelName,
-      version,
-    });
-  } catch {
-    // Fallback to local persistence
+  await httpClient.put('/admin/models/active', { stage, model_name: modelName, version });
+  const [updatedModels, updatedPolicy] = await Promise.all([getModelRegistry(), getGovernancePolicy()]);
+  if (updatedModels.source !== 'api' || updatedPolicy.source !== 'api') {
+    throw new Error('Active model change was not confirmed by the backend.');
   }
-
-  if (updatedModels !== models) {
-    writeStorageJson(MODELS_KEY, updatedModels);
-  }
-  writeStorageJson(POLICY_KEY, nextPolicy);
-  return { models: updatedModels, policy: nextPolicy };
+  return { models: updatedModels.models, policy: updatedPolicy.policy };
 }
 
 export async function toggleGeminiFallback(enabled, geminiModel) {
-  const currentPolicy = loadLocalPolicy();
-  const nextModel = String(geminiModel || currentPolicy.geminiFallbackModel || 'gemini-2.5-flash').trim();
-  const nextPolicy = {
-    ...currentPolicy,
-    autoFallback: Boolean(enabled),
-    geminiFallbackEnabled: Boolean(enabled),
-    geminiFallbackModel: nextModel,
-  };
-
-  try {
-    await httpClient.put('/admin/models/fallback', {
-      fallback_enabled: nextPolicy.geminiFallbackEnabled,
-      gemini_model: nextPolicy.geminiFallbackModel,
-    });
-  } catch {
-    // Fallback to local persistence
-  }
-
-  writeStorageJson(POLICY_KEY, nextPolicy);
-  return nextPolicy;
+  await httpClient.put('/admin/models/fallback', {
+    fallback_enabled: Boolean(enabled),
+    gemini_model: String(geminiModel || '').trim(),
+  });
+  const updated = await getGovernancePolicy();
+  if (updated.source !== 'api') throw new Error('Fallback policy change was not confirmed by the backend.');
+  return updated.policy;
 }
 
-export function resetGovernanceDefaults() {
-  removeStorageKey(MODELS_KEY);
-  removeStorageKey(POLICY_KEY);
-  return {
-    models: getDefaultModels(),
-    policy: getDefaultPolicy(),
-  };
+export async function resetGovernanceDefaults() {
+  await httpClient.post('/admin/models/reset');
+  const [models, policy] = await Promise.all([getModelRegistry(), getGovernancePolicy()]);
+  if (models.source !== 'api' || policy.source !== 'api') {
+    throw new Error('Governance reset was not confirmed by the backend.');
+  }
+  return { models: models.models, policy: policy.policy };
 }
 
 /**

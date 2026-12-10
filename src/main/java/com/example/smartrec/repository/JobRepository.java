@@ -10,6 +10,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,12 +27,32 @@ public interface JobRepository extends JpaRepository<Job,UUID> {
         UUID getExecutionId();
         Instant getLeaseExpiresAt();
         JobStatus getStatus();
+        String getAiPromptVersion();
+        String getAiModelConfigVersion();
+        String getAiModelIdentifier();
     }
 
     @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
     @Query("select j.id as jobId, j.meetingId as meetingId, j.executionId as executionId, "
-            + "j.leaseExpiresAt as leaseExpiresAt, j.status as status from Job j where j.id = :id")
+            + "j.leaseExpiresAt as leaseExpiresAt, j.status as status, "
+            + "j.aiPromptVersion as aiPromptVersion, j.aiModelConfigVersion as aiModelConfigVersion, "
+            + "j.aiModelIdentifier as aiModelIdentifier from Job j where j.id = :id")
     Optional<ExecutionLeaseView> findExecutionLeaseById(@Param("id") UUID id);
+
+    @Modifying
+    @Transactional
+    @Query("update Job j set j.aiPromptVersion = :promptVersion, "
+            + "j.aiModelConfigVersion = :modelConfigVersion, j.aiModelIdentifier = :modelIdentifier "
+            + "where j.id = :jobId and j.executionId = :executionId "
+            + "and j.leaseExpiresAt > CURRENT_TIMESTAMP "
+            + "and j.aiPromptVersion is null and j.aiModelConfigVersion is null "
+            + "and j.aiModelIdentifier is null")
+    int pinAiConfigurationIfAbsent(
+            @Param("jobId") UUID jobId,
+            @Param("executionId") UUID executionId,
+            @Param("promptVersion") String promptVersion,
+            @Param("modelConfigVersion") String modelConfigVersion,
+            @Param("modelIdentifier") String modelIdentifier);
 
     List<Job>findByStatus(JobStatus status);
 

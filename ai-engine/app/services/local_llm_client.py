@@ -36,9 +36,10 @@ class LocalLLMClient:
         )
 
     def generate(self, prompt: str, system_prompt: str, temperature: float,
-                 max_tokens: int, allowed_source_refs: list[str] | None = None) -> dict:
+                 max_tokens: int, allowed_source_refs: list[str] | None = None,
+                 model_identifier: str | None = None) -> dict:
         endpoint = self._validated_endpoint()
-        model = self._validated_model()
+        model = self._validated_model(model_identifier)
         started = time.monotonic()
         output_schema = self._output_schema(allowed_source_refs)
         payload = {
@@ -153,8 +154,8 @@ class LocalLLMClient:
             raise LocalLLMError("LOCAL_MODEL_CONFIGURATION_INVALID")
         return self.endpoint
 
-    def _validated_model(self) -> str:
-        model = self.model
+    def _validated_model(self, model_identifier: str | None = None) -> str:
+        model = self.model if model_identifier is None else model_identifier
         if (
             not isinstance(model, str)
             or not re.fullmatch(

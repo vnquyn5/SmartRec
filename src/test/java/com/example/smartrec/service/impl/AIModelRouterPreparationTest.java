@@ -29,7 +29,7 @@ class AIModelRouterPreparationTest {
     private static final UUID JOB_ID = UUID.fromString("22222222-2222-4222-8222-222222222222");
     private static final UUID MEETING_ID = UUID.fromString("33333333-3333-4333-8333-333333333333");
     private static final UUID SOURCE_ID = UUID.fromString("44444444-4444-4444-8444-444444444444");
-    private final AIModelRouter router = new AIModelRouter(null, null, null, null, null, null, null);
+    private final AIModelRouter router = new AIModelRouter(null, null, null, null, null, null, null, null);
     private final List<ContextEvidence> evidence = List.of(
             new ContextEvidence("TRANSCRIPT", SOURCE_ID, null, 1000L, 2000L, "private transcript"));
 
@@ -75,6 +75,8 @@ class AIModelRouterPreparationTest {
                 Arguments.of("fallbackSystemPrompt", "missing", "AI_PREPARE_RESPONSE_INVALID"),
                 Arguments.of("prompt", "blank", "AI_PREPARE_RESPONSE_INVALID"),
                 Arguments.of("allowedSourceRefs", "missing", "AI_PREPARE_RESPONSE_INVALID"),
+                Arguments.of("promptVersion", "missing", "AI_PREPARE_RESPONSE_INVALID"),
+                Arguments.of("modelConfigVersion", "blank", "AI_PREPARE_RESPONSE_INVALID"),
                 Arguments.of("allowedSourceRefs", "mismatch", "AI_SOURCE_ALLOWLIST_INVALID"));
     }
 
@@ -85,7 +87,9 @@ class AIModelRouterPreparationTest {
     private PrepareResponse valid() {
         return new PrepareResponse(InternalLLMContracts.VERSION, REQUEST_ID, JOB_ID, MEETING_ID,
                 "MEETING_ANALYSIS", "private system", "private fallback", "private prompt",
-                List.of("S1"), InternalLLMContracts.SUMMARY_SCHEMA_VERSION);
+                List.of("S1"), InternalLLMContracts.SUMMARY_SCHEMA_VERSION,
+                "smartrec.enterprise-summary-prompt.v6", "local-llm-config-test",
+                "qwen2.5:3b-instruct-q4_K_M");
     }
 
     private PrepareResponse invalid(String field, String type) {
@@ -102,6 +106,9 @@ class AIModelRouterPreparationTest {
                 field.equals("allowedSourceRefs")
                         ? "missing".equals(type) ? null : List.of("S2")
                         : value.allowedSourceRefs(),
-                field.equals("schemaVersion") ? "invalid" : value.schemaVersion());
+                field.equals("schemaVersion") ? "invalid" : value.schemaVersion(),
+                field.equals("promptVersion") ? null : value.promptVersion(),
+                field.equals("modelConfigVersion") ? " " : value.modelConfigVersion(),
+                value.modelIdentifier());
     }
 }
