@@ -1,7 +1,10 @@
 package com.example.smartrec.security;
 
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -24,25 +27,44 @@ import lombok.RequiredArgsConstructor;
 @Component
 @RequiredArgsConstructor
 public class JobProgressChannelInterceptor implements ChannelInterceptor {
+    private static final String USER_PROGRESS_QUEUE = "/user/queue/ai-progress";
+
     private final JwtService jwtService;
     private final UserRepository userRepository;
     private final JobRepository jobRepository;
     private final MeetingRepository meetingRepository;
+
+    @Value("${websocket.application-prefix:/app}")
+    private String applicationPrefix = "/app";
+
+    @Value("${websocket.broker-prefix:/topic}")
+    private String brokerPrefix = "/topic";
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
         StompHeaderAccessor accessor = StompHeaderAccessor.wrap(message);
         if (accessor == null || accessor.getCommand() == null) return message;
 
-        if (accessor.getCommand() == StompCommand.CONNECT) {
+        StompCommand command = accessor.getCommand();
+        if (command == StompCommand.CONNECT) {
             authenticateConnect(accessor);
             return MessageBuilder.createMessage(message.getPayload(), accessor.getMessageHeaders());
-        } else if (accessor.getCommand() == StompCommand.SUBSCRIBE) {
-            authorizeSubscription(accessor);
-        } else if (accessor.getCommand() == StompCommand.SEND) {
-            throw new AccessDeniedException("Client messages are not accepted");
         }
-        return message;
+        if (command == StompCommand.DISCONNECT || command == StompCommand.UNSUBSCRIBE) return message;
+
+        requireAuthenticatedPrincipal(accessor);
+        String destination = accessor.getDestination();
+        if (command == StompCommand.SEND) {
+            // The only client SEND route requests a snapshot; its handler checks meeting/job ownership.
+            if ((applicationPrefix + "/ai-progress").equals(destination)) return message;
+            throw new AccessDeniedException("Client SEND destination is not allowed");
+        }
+        if (command == StompCommand.SUBSCRIBE) {
+            if (USER_PROGRESS_QUEUE.equals(destination)) return message;
+            authorizeSubscription(accessor);
+            return message;
+        }
+        throw new AccessDeniedException("STOMP command is not allowed");
     }
 
     private void authenticateConnect(StompHeaderAccessor accessor) {
@@ -66,11 +88,14 @@ public class JobProgressChannelInterceptor implements ChannelInterceptor {
     private void authorizeSubscription(StompHeaderAccessor accessor) {
         var principal = accessor.getUser();
         String destination = accessor.getDestination();
-        if (principal == null || destination == null || !destination.matches("/topic/jobs/[0-9a-fA-F-]{36}")) {
+        Pattern topicPattern = Pattern.compile("^" + Pattern.quote(brokerPrefix + "/jobs/")
+                + "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$");
+        Matcher matcher = destination == null ? null : topicPattern.matcher(destination);
+        if (principal == null || matcher == null || !matcher.matches()) {
             deny();
         }
         try {
-            UUID jobId = UUID.fromString(destination.substring("/topic/jobs/".length()));
+            UUID jobId = UUID.fromString(matcher.group(1));
             var job = jobRepository.findById(jobId)
                     .orElseThrow(() -> new AccessDeniedException("Job subscription denied"));
             var meeting = meetingRepository.findById(job.getMeetingId())
@@ -78,6 +103,14 @@ public class JobProgressChannelInterceptor implements ChannelInterceptor {
             if (!principal.getName().equals(meeting.getWorkspace_id().toString())) deny();
         } catch (RuntimeException error) {
             throw new AccessDeniedException("Job subscription denied");
+        }
+    }
+
+    private static void requireAuthenticatedPrincipal(StompHeaderAccessor accessor) {
+        var principal = accessor.getUser();
+        if (principal == null || principal.getName() == null || principal.getName().isBlank()
+                || "anonymousUser".equals(principal.getName())) {
+            throw new AccessDeniedException("WebSocket authentication is required");
         }
     }
 

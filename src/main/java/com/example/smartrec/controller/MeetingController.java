@@ -23,15 +23,18 @@ import org.springframework.web.bind.annotation.RestController;
 import com.example.smartrec.model.dto.MeetingFilterRequest;
 import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.model.dto.MeetingPlaybackResponse;
+import com.example.smartrec.model.dto.MeetingReviewSaveRequest;
 import com.example.smartrec.model.dto.JobResponse;
 import com.example.smartrec.model.dto.PageResponse;
 import com.example.smartrec.model.dto.RenameFileRequest;
 import com.example.smartrec.model.dto.RenameSpeakerRequest;
 import com.example.smartrec.model.dto.SpeakerSegmentResponse;
 import com.example.smartrec.service.MeetingProcessingService;
+import com.example.smartrec.service.MeetingReviewService;
 import com.example.smartrec.service.MeetingService;
 import com.example.smartrec.service.MeetingService.MeetingDownloadFile;
 import com.example.smartrec.service.MeetingSpeakerService;
+import com.example.smartrec.service.MeetingWordExportService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -53,6 +56,8 @@ public class MeetingController {
     private final MeetingService meetingService;
     private final MeetingSpeakerService meetingSpeakerService;
     private final MeetingProcessingService meetingProcessingService;
+    private final MeetingReviewService meetingReviewService;
+    private final MeetingWordExportService meetingWordExportService;
 
     @GetMapping
     @Operation(summary = "List meeting files", description = "Returns the authenticated user's meeting files with pagination, status filtering and keyword search.")
@@ -89,6 +94,16 @@ public class MeetingController {
         return ResponseEntity.ok(meetingProcessingService.processMeeting(id));
     }
 
+    /** Trả 204 sau khi service lưu dữ liệu và Audit Log trong transaction thành công. */
+    @PostMapping(value = "/{id}/review-save", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Save reviewed summary and action items for the active meeting job")
+    @ApiResponse(responseCode = "204", description = "Review processed successfully")
+    public ResponseEntity<Void> saveReview(
+            @PathVariable UUID id, @Valid @RequestBody MeetingReviewSaveRequest request) {
+        meetingReviewService.saveReview(id, request);
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete a meeting file", description = "Deletes the MinIO object first, then deletes the meeting and media records from PostgreSQL.")
     @ApiResponses({
@@ -118,6 +133,35 @@ public class MeetingController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment()
                                 .filename(file.fileName() == null ? "meeting-file" : file.fileName())
+                                .build()
+                                .toString())
+                .body(new InputStreamResource(file.inputStream()));
+    }
+
+    @GetMapping("/{id}/export-word")
+    @Operation(summary = "Export the reviewed meeting report as a Word document")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Reviewed meeting report returned", content = @Content(
+                    mediaType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    schema = @Schema(type = "string", format = "binary"))),
+            @ApiResponse(responseCode = "400", description = "Invalid Meeting ID", content = @Content),
+            @ApiResponse(responseCode = "401", description = "Invalid authentication", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Authentication required or Meeting access denied", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Meeting or reviewed summary not found", content = @Content),
+            @ApiResponse(responseCode = "409", description = "Review evidence or reviewed data is incomplete", content = @Content),
+            @ApiResponse(responseCode = "500", description = "Word template is missing or invalid", content = @Content)
+    })
+    public ResponseEntity<InputStreamResource> exportWord(@PathVariable UUID id) {
+        MeetingDownloadFile file = meetingWordExportService.exportWord(id);
+        ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(file.mimeType()));
+        if (file.fileSizeBytes() != null) {
+            responseBuilder.contentLength(file.fileSizeBytes());
+        }
+        return responseBuilder
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment()
+                                .filename(file.fileName())
                                 .build()
                                 .toString())
                 .body(new InputStreamResource(file.inputStream()));

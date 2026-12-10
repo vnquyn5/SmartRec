@@ -25,6 +25,9 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+    @Value("${websocket.endpoint:/ws}")
+    private String websocketEndpoint;
+
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
     }
@@ -45,8 +48,8 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/register","/api/auth/login","/api/auth/google","/api/auth/refresh-token").permitAll()
-                // WebSocket HTTP handshake is public; STOMP CONNECT and every private subscription require a User JWT.
-                .requestMatchers("/ws").permitAll()
+                // Permit the transport handshake; STOMP CONNECT, SEND, and private subscriptions are checked separately.
+                .requestMatchers(websocketEndpoint, websocketEndpoint + "/**").permitAll()
                 // Guest bỏ qua JWT duy nhất trên share routes; các API meeting vẫn yêu cầu đăng nhập.
                 .requestMatchers("/public/share/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/jobs/*/snapshot").authenticated()

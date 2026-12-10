@@ -100,4 +100,40 @@ class JobProgressChannelInterceptorTest {
                 MessageBuilder.createMessage(new byte[0], arbitrary.getMessageHeaders()),
                 mock(org.springframework.messaging.MessageChannel.class)));
     }
+
+    @Test
+    void allowsPrivateProgressReplyQueueForAuthenticatedSession() {
+        StompHeaderAccessor replyQueue = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        replyQueue.setDestination("/user/queue/ai-progress");
+        replyQueue.setUser(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of()));
+
+        assertNotNull(interceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], replyQueue.getMessageHeaders()),
+                mock(org.springframework.messaging.MessageChannel.class)));
+    }
+
+    @Test
+    void rejectsWildcardSubscriptionAndClientPublishToTopic() {
+        StompHeaderAccessor wildcard = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        wildcard.setDestination("/topic/jobs/*");
+        wildcard.setUser(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of()));
+        assertThrows(AccessDeniedException.class, () -> interceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], wildcard.getMessageHeaders()),
+                mock(org.springframework.messaging.MessageChannel.class)));
+
+        StompHeaderAccessor publishToTopic = StompHeaderAccessor.create(StompCommand.SEND);
+        publishToTopic.setDestination("/topic/jobs/" + jobId);
+        publishToTopic.setUser(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of()));
+        assertThrows(AccessDeniedException.class, () -> interceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], publishToTopic.getMessageHeaders()),
+                mock(org.springframework.messaging.MessageChannel.class)));
+    }
+
+    @Test
+    void rejectsUnauthenticatedConnect() {
+        StompHeaderAccessor unauthenticated = StompHeaderAccessor.create(StompCommand.CONNECT);
+        assertThrows(AccessDeniedException.class, () -> interceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], unauthenticated.getMessageHeaders()),
+                mock(org.springframework.messaging.MessageChannel.class)));
+    }
 }
