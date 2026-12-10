@@ -107,12 +107,67 @@ def test_timeout_is_bounded_and_does_not_log_prompt_or_secret(monkeypatch, caplo
     assert "token" not in caplog.text
 
 
-def test_invalid_qwen_size_is_rejected_before_http_request(monkeypatch):
-    post = Mock()
+@pytest.mark.parametrize(
+    "model",
+    [
+        "qwen2.5:3b",
+        "qwen2.5:7b",
+        "qwen2.5:3b-instruct-q4_K_M",
+        "qwen2.5:7b-instruct-q4_K_M",
+        "qwen2.5:7b-instruct-q8_0",
+        "qwen2.5:7b-instruct-fp16",
+    ],
+)
+def test_supported_qwen_identifiers_are_preserved_in_request_and_metadata(monkeypatch, model):
+    post = Mock(return_value=_response({"response": "result", "prompt_eval_count": 2, "eval_count": 3}))
     monkeypatch.setattr("app.services.local_llm_client.requests.post", post)
 
+    result = _client(model=model).generate("prompt", "system", 0.1, 100)
+
+    assert post.call_args.kwargs["json"]["model"] == model
+    assert result["model_identifier"] == model
+
+
+def test_configured_7b_model_is_selected_without_rewriting(monkeypatch):
+    configured_model = "qwen2.5:7b-instruct-q8_0"
+    monkeypatch.setattr(settings, "local_llm_model", configured_model)
+    post = Mock(return_value=_response({"response": "result"}))
+    monkeypatch.setattr("app.services.local_llm_client.requests.post", post)
+
+    result = LocalLLMClient(endpoint=ENDPOINT).generate("prompt", "system", 0.1, 100)
+
+    assert post.call_args.kwargs["json"]["model"] == configured_model
+    assert result["model_identifier"] == configured_model
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        None,
+        7,
+        "",
+        "   ",
+        " qwen2.5:7b",
+        "qwen2.5:7b ",
+        "llama3:8b",
+        "qwen2.5:14b",
+        "qwen2.5:70b",
+        "qwen2.5:17b",
+        "qwen2.5:3b7b",
+        "qwen2.5:7b:latest",
+        "qwen2.5:7b-instruct-",
+    ],
+)
+def test_invalid_model_identifiers_are_rejected_before_http_request(monkeypatch, model):
+    post = Mock()
+    monkeypatch.setattr("app.services.local_llm_client.requests.post", post)
+    client = _client()
+    # Set the field directly so None tests the validator boundary rather than
+    # the constructor's documented settings fallback.
+    client.model = model
+
     with pytest.raises(LocalLLMError) as error:
-        _client(model="qwen2.5:7b").generate("prompt", "system", 0.1, 100)
+        client.generate("prompt", "system", 0.1, 100)
 
     assert error.value.code == "LOCAL_MODEL_CONFIGURATION_INVALID"
     post.assert_not_called()

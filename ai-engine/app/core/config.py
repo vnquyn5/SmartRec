@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -8,7 +9,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Import this module before services that read os.environ at module scope.
 # The Docker image does not copy ai-engine/.env; Compose supplies its own env.
-load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+# The isolated OCR child receives its required settings explicitly and must not
+# reload the worker's local .env file.
+def _load_runtime_dotenv() -> None:
+    if os.environ.get("SMARTREC_OCR_SUBPROCESS") != "1":
+        load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+
+
+_load_runtime_dotenv()
 
 
 class Settings(BaseSettings):
@@ -53,6 +61,7 @@ class Settings(BaseSettings):
     # Model paths can be mounted from Docker host storage.
     ocr_detection_model_dir: Optional[str] = None
     ocr_recognition_model_dir: Optional[str] = None
+    ocr_python_executable: Optional[str] = None
     ocr_device: str = "cpu"
 
     # CPU inference configuration

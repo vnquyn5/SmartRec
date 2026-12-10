@@ -90,7 +90,7 @@ services:
       CHROMA_HOST: chromadb
       CHROMA_PORT: 8000
       LOCAL_LLM_ENDPOINT: ${LOCAL_LLM_ENDPOINT:-http://host.docker.internal:11434/api/generate}
-      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:3b-instruct-q4_K_M}
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:7b-instruct-q4_K_M}
       SMARTREC_LLM_ENABLED: ${SMARTREC_LLM_ENABLED:-true}
       SMARTREC_ENVIRONMENT: ${SMARTREC_ENVIRONMENT:-production}
       SMARTREC_LLM_DEBUG_CAPTURE_ENABLED: ${SMARTREC_LLM_DEBUG_CAPTURE_ENABLED:-false}

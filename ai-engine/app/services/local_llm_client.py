@@ -157,9 +157,10 @@ class LocalLLMClient:
         model = self.model
         if (
             not isinstance(model, str)
-            or not re.search(r"qwen2\.5", model, re.IGNORECASE)
-            or not re.search(r"3b", model, re.IGNORECASE)
-            or re.search(r"7b", model, re.IGNORECASE)
+            or not re.fullmatch(
+                r"qwen2\.5:(?:3b|7b)(?:-[a-zA-Z0-9._]+)*",
+                model,
+            )
         ):
             raise LocalLLMError("LOCAL_MODEL_CONFIGURATION_INVALID")
         return model

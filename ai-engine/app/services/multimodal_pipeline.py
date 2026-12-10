@@ -26,7 +26,7 @@ def run_local_multimodal(
 ) -> dict:
     """Extract -> OCR -> normalize -> local evidence -> chronological context.
 
-    ocr_service is an explicitly constructed PaddleOCRService (or test fake).
+    ocr_service is an explicitly constructed OCR runtime service (or test fake).
     STT is supplied as the existing parsed TranscriptPayload; this function
     neither invents speaker UUID mappings nor invokes the production worker.
     """
@@ -141,16 +141,23 @@ def publish_job_ocr(
     run_id = None
     checkpoint()
     if ocr_service is None:
-        from app.services.paddle_ocr_service import PaddleOCRService
-        if not settings.ocr_recognition_model_dir or not settings.ocr_detection_model_dir:
+        from app.services.ocr_runtime import create_ocr_runtime
+        use_subprocess = bool(
+            settings.ocr_python_executable and settings.ocr_python_executable.strip()
+        )
+        if (not use_subprocess
+                and (not settings.ocr_recognition_model_dir or not settings.ocr_detection_model_dir)):
             logger.error("OCR stage failed job_id=%s meeting_id=%s stage=MODEL reason=OCR_LOCAL_MODELS_REQUIRED",
                          job_id, meeting_id)
             raise NonRetryableProcessingError("OCR_LOCAL_MODELS_REQUIRED", "Local OCR models are not configured")
         try:
-            ocr_service = PaddleOCRService(
-                settings.ocr_recognition_model_dir, device=settings.ocr_device,
-                detection_model_dir=settings.ocr_detection_model_dir,
+            ocr_service = create_ocr_runtime(checkpoint=checkpoint)
+        except NonRetryableProcessingError as exc:
+            logger.error(
+                "OCR stage failed job_id=%s meeting_id=%s stage=MODEL reason=%s error=%s",
+                job_id, meeting_id, getattr(exc, "ocr_code", exc.error_code), type(exc).__name__,
             )
+            raise
         except Exception as exc:
             logger.error("OCR stage failed job_id=%s meeting_id=%s stage=MODEL reason=OCR_MODEL_INITIALIZATION_FAILED error=%s",
                          job_id, meeting_id, type(exc).__name__)
@@ -162,6 +169,21 @@ def publish_job_ocr(
             meeting_id=meeting_id, job_id=job_id, video_path=Path(video_path),
             output_dir=Path(output_dir), ocr_service=ocr_service, checkpoint=checkpoint,
         )
+    except NonRetryableProcessingError as exc:
+        stage = "MANIFEST" if exc.error_code == "OCR_MANIFEST_INVALID" else "RUNTIME"
+        logger.error(
+            "OCR stage failed job_id=%s meeting_id=%s stage=%s reason=%s error=%s elapsed_ms=%d",
+            job_id, meeting_id, stage, getattr(exc, "ocr_code", None) or exc.error_code,
+            type(exc).__name__, round((time.monotonic() - started) * 1000),
+        )
+        raise
+    except RetryableProcessingError as exc:
+        logger.error(
+            "OCR stage failed job_id=%s meeting_id=%s stage=RUNTIME reason=%s error=%s elapsed_ms=%d",
+            job_id, meeting_id, getattr(exc, "ocr_code", None) or getattr(exc, "error_code", None)
+            or type(exc).__name__, type(exc).__name__, round((time.monotonic() - started) * 1000),
+        )
+        raise
     except (FileNotFoundError, ValueError, PermissionError, json.JSONDecodeError) as exc:
         logger.error("OCR stage failed job_id=%s meeting_id=%s stage=MANIFEST reason=OCR_MANIFEST_INVALID error=%s",
                      job_id, meeting_id, type(exc).__name__)

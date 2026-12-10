@@ -42,6 +42,9 @@ class AIModelRouterLiveIntegrationTest {
         Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv("SMARTREC_LIVE_LLM_TEST"))
                         && token != null && !token.isBlank(),
                 "Set SMARTREC_LIVE_LLM_TEST=true and SMARTREC_INTERNAL_TOKEN to run the live test");
+        String expectedModel = System.getenv("LOCAL_LLM_MODEL");
+        Assumptions.assumeTrue(expectedModel != null && !expectedModel.isBlank(),
+                "Set LOCAL_LLM_MODEL to the exact model configured in AI Engine for the live test");
 
         JobRepository jobs = mock(JobRepository.class);
         ExecutionLeaseView lease = mock(ExecutionLeaseView.class);
@@ -94,7 +97,7 @@ class AIModelRouterLiveIntegrationTest {
         var response = router.generate(JOB_ID, EXECUTION_ID);
 
         assertEquals("LOCAL", response.getProvider());
-        assertEquals("qwen2.5:3b-instruct-q4_K_M", response.getModel());
+        assertEquals(expectedModel, response.getModel());
         assertFalse(response.isFallbackUsed());
         assertTrue(response.getResult().path("executiveSummary").asText().length() > 0);
         assertEquals("ollama_metadata", response.getTokenSource());

@@ -110,6 +110,11 @@ class _ExecutionLost(Exception):
     pass
 
 
+def _ocr_cleanup_pending(error) -> bool:
+    """Read the job-local signal attached by OCR without changing its exception."""
+    return bool(getattr(error, "_smartrec_ocr_cleanup_pending", False))
+
+
 class WorkerHeartbeat:
     """Keeps the backend lease fresh during long, atomic processing stages."""
     def __init__(self, job_id: str, execution_id: str):
@@ -1033,11 +1038,22 @@ def process_job(job_id: str):
         require_stage_callback(job_id, current_stage, "PAUSED", execution_id=execution_id)
         logger.info("[%s] Job paused safely at stage boundary %s", job_id, current_stage)
         return {"status": "PAUSED", "stage": current_stage}
-    except _CancelAtBoundary:
+    except _CancelAtBoundary as exc:
+        cleanup_pending = _ocr_cleanup_pending(exc)
+        if cleanup_pending:
+            preserve_workspace = True
         control = heartbeat._send() if heartbeat else {}
         current_stage = control.get("currentStage") or current_stage
-        require_stage_callback(job_id, current_stage, "CANCELLED", execution_id=execution_id)
-        preserve_workspace = False
+        try:
+            require_stage_callback(job_id, current_stage, "CANCELLED", execution_id=execution_id)
+        except BaseException:
+            # Leave the prior decision intact if reporting cancellation fails;
+            # unresolved OCR cleanup still forces retention in that case.
+            if cleanup_pending:
+                preserve_workspace = True
+            raise
+        # Preserve the original post-callback ordering for normal cancellation.
+        preserve_workspace = cleanup_pending
         logger.info("[%s] Job cancelled safely at stage boundary %s", job_id, current_stage)
         return {"status": "CANCELLED", "stage": current_stage}
     except NonRetryableProcessingError as e:
@@ -1045,7 +1061,9 @@ def process_job(job_id: str):
             preserve_workspace = True
             logger.info("[%s] Không báo lỗi stage vì execution lease đã mất", job_id)
             return {"status": "SKIPPED", "reason": "EXECUTION_LEASE_LOST"}
-        if successful_stages and e.error_code != "WORKSPACE_LOST":
+        if _ocr_cleanup_pending(e):
+            preserve_workspace = True
+        elif successful_stages and e.error_code != "WORKSPACE_LOST":
             # Manual retry preserves successful Backend checkpoints. Retain
             # their matching local artifacts so that retry can safely resume.
             preserve_workspace = True

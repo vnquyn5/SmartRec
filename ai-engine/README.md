@@ -16,7 +16,7 @@ Client
        ├─ MinIO (media and OCR artifacts)
        └─ AIModelRouter ── HTTP/internal token ──> FastAPI
                                                     ├─ prepare/validate contract
-                                                    └─ Ollama / Qwen2.5-3B
+                                                    └─ Ollama / Qwen2.5-7B (default)
 
 FastAPI ── enqueue/process request ──> Redis/Celery
                                            └─ Celery Worker
@@ -30,9 +30,11 @@ FastAPI ── enqueue/process request ──> Redis/Celery
 Backend owns job lifecycle and persists transcript and AI results. FastAPI
 provides the internal LLM contract; the Celery worker processes queued media
 and calls the Backend callbacks. Both FastAPI and the worker use Redis, MinIO
-and the configured model files. Ollama serves the local
-`qwen2.5:3b-instruct-q4_K_M` model; Gemini fallback is disabled for this
-local validation flow.
+and the configured model files. Ollama serves
+`qwen2.5:7b-instruct-q4_K_M` by default; set `LOCAL_LLM_MODEL` explicitly to
+`qwen2.5:3b-instruct-q4_K_M` on resource-constrained hosts. Keep the selected
+value aligned between root `.env` and `ai-engine/.env` when both are used.
+Gemini fallback is disabled for this local validation flow.
 
 ### Hybrid local development (recommended on memory-constrained machines)
 
@@ -500,8 +502,12 @@ Quy trình triển khai dựa trên cấu hình hiện có:
    đo RAM hệ thống/VRAM theo model và concurrency thực tế, không giả định
    cấu hình CPU/Docker Desktop local sẽ đủ tải.
 2. Cài Docker Compose, Python/Java chỉ khi Backend hoặc Worker chạy native,
-   FFmpeg và Ollama. Bảo đảm model Qwen đã có sẵn trong Ollama; không để
-   FastAPI/Worker tự tải model khi xử lý request.
+   FFmpeg và Ollama. Bảo đảm model Qwen2.5 7B
+   (`qwen2.5:7b-instruct-q4_K_M`) đã có sẵn trong Ollama; đặt
+   `LOCAL_LLM_MODEL=qwen2.5:3b-instruct-q4_K_M` rõ ràng nếu chọn 3B cho môi
+   trường hạn chế tài nguyên. Không để FastAPI/Worker tự tải model khi xử lý
+   request. Tag này chỉ là cấu hình model; tài nguyên và tương thích trên VPS/GPU
+   cần được xác minh riêng.
 3. Tạo root `.env` từ `.env.example` và `ai-engine/.env` từ
    `ai-engine/.env.example`. Điền secret riêng ngoài repository, giữ internal
    token nhất quán, cấu hình đường dẫn persistent tuyệt đối và MinIO

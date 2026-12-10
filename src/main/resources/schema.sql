@@ -38,6 +38,10 @@ ALTER TABLE processing_jobs ADD COLUMN IF NOT EXISTS cancel_requested_at TIMESTA
 CREATE UNIQUE INDEX IF NOT EXISTS uq_job_stages_job_id_stage
     ON job_stages (job_id, stage);
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_usage_request_id_not_null
+    ON ai_usage (request_id)
+    WHERE request_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS job_dispatch_outbox (
     id UUID PRIMARY KEY,
     job_id UUID NOT NULL REFERENCES processing_jobs(id) ON DELETE CASCADE,

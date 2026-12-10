@@ -1,6 +1,6 @@
 # SmartRec — Hướng dẫn chạy E2E local trên macOS
 
-Tài liệu này mô tả cấu hình lai hiện có trong repository: PostgreSQL, Redis, MinIO, ChromaDB và FastAPI chạy bằng Docker Compose; Spring Boot, Celery Worker, các model media và Ollama chạy native trên macOS. Lệnh ưu tiên Apple Silicon, đặc biệt máy M2 có 8 GB RAM.
+Tài liệu này mô tả cấu hình lai hiện có trong repository: PostgreSQL, Redis, MinIO, ChromaDB và FastAPI chạy bằng Docker Compose; Spring Boot, Celery Worker, các model media và Ollama chạy native trên macOS. Lệnh ưu tiên Apple Silicon. Qwen2.5 7B là mặc định; máy M2 có 8 GB RAM hoặc host hạn chế tài nguyên có thể chọn 3B tường minh như hướng dẫn dưới đây. Cần tự kiểm tra mức dùng bộ nhớ trên máy cụ thể.
 
 Chỉ coi E2E thành công khi một Job thực tế đã chạy, dữ liệu được lưu và kết quả được kiểm tra trên Frontend/API. Container đang chạy hoặc health endpoint trả HTTP 200 chưa chứng minh pipeline đã xử lý được media.
 
@@ -22,7 +22,7 @@ Chỉ coi E2E thành công khi một Job thực tế đã chạy, dữ liệu đ
 | Whisper STT | macOS | Mẫu ai-engine/.env.example chọn whisper.cpp với model Large-v3-Turbo Q5. |
 | Tesseract OCR | Không thấy được gọi trong stage E2E hiện tại | OCR video hiện gọi PaddleOCR; không cài thêm Tesseract chỉ dựa vào yêu cầu chung. |
 | PaddleOCR | macOS | Trong OUTPUT, xử lý video .mp4 hoặc .mkv; model PP-OCRv6 phải sẵn có tại đường dẫn native. |
-| Ollama / Qwen2.5 3B | macOS, cổng 11434 | FastAPI trong Docker gọi Ollama trên host qua host.docker.internal. Model mặc định qwen2.5:3b-instruct-q4_K_M. |
+| Ollama / Qwen2.5 7B (mặc định) | macOS, cổng 11434 | FastAPI trong Docker gọi Ollama trên host qua host.docker.internal. Model mặc định qwen2.5:7b-instruct-q4_K_M; host hạn chế tài nguyên có thể chọn 3B bằng LOCAL_LLM_MODEL. |
 | Gemini Fallback | Tùy chọn trong Spring | Mặc định tắt; chỉ được gọi khi có cấu hình, phê duyệt chia sẻ dữ liệu, redaction và giới hạn request/cost hợp lệ. |
 
 Compose hiện cấu hình minio-init đánh dấu bucket MinIO là public. Ngoài ra, Compose có giá trị dự phòng PostgreSQL 123456 và MinIO minioadmin nếu thiếu biến cấu hình; thay các giá trị mẫu/dự phòng bằng credentials riêng trong file local trước khi chạy. Chỉ dùng stack này cho phát triển local; không đưa cổng MinIO ra mạng không tin cậy và không tải media nhạy cảm lên bucket public.
@@ -89,10 +89,12 @@ test -d models/ocr/PP-OCRv6_medium_rec && echo "OCR recognizer: co" || echo "OCR
 ollama list
 ```
 
-Mẫu native chọn tệp models/whisper/ggml-large-v3-turbo-q5_0.bin. Model registry cũng có Faster-Whisper, nhưng Docker compatibility worker không phải cấu hình được khuyến nghị ở đây. Chỉ tải model Ollama nếu ollama list xác nhận model chưa có:
+Mẫu native chọn tệp models/whisper/ggml-large-v3-turbo-q5_0.bin. Model registry cũng có Faster-Whisper, nhưng Docker compatibility worker không phải cấu hình được khuyến nghị ở đây. Mặc định tải Qwen2.5 7B nếu `ollama list` xác nhận model chưa có. Nếu chọn biến thể 3B cho host hạn chế tài nguyên, tải model 3B thay thế:
 
 ```bash
-ollama pull qwen2.5:3b-instruct-q4_K_M
+ollama pull qwen2.5:7b-instruct-q4_K_M
+# Thay bằng model này nếu host hạn chế tài nguyên:
+# ollama pull qwen2.5:3b-instruct-q4_K_M
 ```
 
 Pyannote có thể yêu cầu chấp thuận điều khoản cho pyannote/speaker-diarization-3.1 và dependency model gated tương ứng trên Hugging Face. Nếu thiếu quyền/cache, worker không chạy được diarization. Không tải model lại nếu cache hiện tại đã dùng được.
@@ -148,7 +150,7 @@ Các biến dưới đây dùng chung một giá trị hoặc cần cùng trạn
 | Xác thực nội bộ | SMARTREC_INTERNAL_TOKEN | SMARTREC_INTERNAL_TOKEN | Phải giống hệt; dùng cho Spring/Compose và native Worker. |
 | Hugging Face | HF_TOKEN | HF_TOKEN | Dùng cùng token có quyền Pyannote; không in giá trị. |
 | Bật enrichment | SMARTREC_LLM_ENABLED | SMARTREC_LLM_ENABLED | Đặt cùng true để có summary; cùng false nếu chỉ chạy Core. Hai file mẫu đặt true. |
-| Model local | LOCAL_LLM_MODEL | LOCAL_LLM_MODEL | Cùng qwen2.5:3b-instruct-q4_K_M. |
+| Model local | LOCAL_LLM_MODEL | LOCAL_LLM_MODEL | Cùng qwen2.5:7b-instruct-q4_K_M theo mặc định; có thể đặt cùng qwen2.5:3b-instruct-q4_K_M nếu chọn bản 3B. |
 | Ollama URL | LOCAL_LLM_ENDPOINT=http://host.docker.internal:11434/api/generate | LOCAL_LLM_ENDPOINT=http://localhost:11434/api/generate | Cố ý khác: FastAPI của E2E chạy trong Docker. Endpoint localhost chỉ dùng nếu chạy FastAPI native; worker native hiện gọi Backend. |
 | MinIO user/key | MINIO_USER và MINIO_ACCESS_KEY | MINIO_ACCESS_KEY | Root MINIO_USER phải bằng access key ở Spring/native Worker. |
 | MinIO password/key | MINIO_PASSWORD và MINIO_SECRET_KEY | MINIO_SECRET_KEY | Root MINIO_PASSWORD phải bằng secret key ở Spring/native Worker. |
@@ -164,7 +166,7 @@ Root .env.example đặt SMARTREC_LLM_ENABLED=true, GEMINI_FALLBACK_ENABLED=fals
 
 - Tệp .env ở thư mục gốc: SMARTREC_INTERNAL_TOKEN, SMARTREC_MODELS_DIR, SMARTREC_HF_CACHE_DIR, SMARTREC_LLM_ENABLED, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME, SPRING_DATASOURCE_PASSWORD, MINIO_USER, MINIO_PASSWORD, MINIO_BUCKET, LOCAL_LLM_ENDPOINT, LOCAL_LLM_MODEL, BACKEND_BASE_URL, HF_TOKEN và các biến kết nối cần thiết.
 - SMARTREC_MODELS_DIR và SMARTREC_HF_CACHE_DIR phải là đường dẫn tuyệt đối trên host, tồn tại và đọc được; Compose mount chúng read-only vào /models và Hugging Face cache trong container. Compose yêu cầu cả hai biến để khởi động ai-engine, dù Celery Worker của cấu hình này chạy native. Model của workspace hiện nằm dưới models/; HF cache phải trỏ tới cache Pyannote trên host.
-- Compose dùng LOCAL_LLM_ENDPOINT mặc định http://host.docker.internal:11434/api/generate và LOCAL_LLM_MODEL mặc định qwen2.5:3b-instruct-q4_K_M. FastAPI client hiện đọc LOCAL_LLM_*; chỉ đặt OLLAMA_BASE_URL/OLLAMA_MODEL không thay thế cặp biến này.
+- Compose dùng LOCAL_LLM_ENDPOINT mặc định http://host.docker.internal:11434/api/generate và LOCAL_LLM_MODEL mặc định qwen2.5:7b-instruct-q4_K_M. Host hạn chế tài nguyên có thể đặt LOCAL_LLM_MODEL=qwen2.5:3b-instruct-q4_K_M rõ ràng trong root .env; nếu chạy FastAPI native, đặt cùng giá trị trong ai-engine/.env. FastAPI client hiện đọc LOCAL_LLM_*; chỉ đặt OLLAMA_BASE_URL/OLLAMA_MODEL không thay thế cặp biến này.
 - ai-engine/.env: cấu hình native REDIS_HOST=localhost, REDIS_PORT=6379, CELERY_BROKER_URL=redis://localhost:6379/0, CELERY_RESULT_BACKEND=redis://localhost:6379/1, MINIO_ENDPOINT=http://localhost:9000, CHROMA_HOST=localhost, CHROMA_PORT=8001, BACKEND_BASE_URL=http://127.0.0.1:8082/api/v1, SMARTREC_INTERNAL_TOKEN, HF_TOKEN, SMARTREC_WORKSPACE_ROOT và đường dẫn model.
 - Mẫu native chọn STT_BACKEND=whisper.cpp, WHISPER_MODEL_PATH=../models/whisper/ggml-large-v3-turbo-q5_0.bin, WHISPER_CPP_BIN=whisper-cli, WHISPER_CPP_DEVICE=auto, WHISPER_CPP_THREADS=4. Đường dẫn tương đối tính từ thư mục ai-engine nơi worker được khởi chạy.
 - Trong ai-engine/.env, đặt PYANNOTE_MODEL_ID=pyannote/speaker-diarization-3.1 và DIARIZATION_DEVICE=auto theo mẫu. HF_HOME, HF_HUB_CACHE và PYANNOTE_CACHE phải trỏ tới các thư mục Hugging Face trên host có model cache; HF_TOKEN cần quyền truy cập model. Không mặc định rằng MPS sẽ khả dụng chỉ vì máy dùng Apple Silicon.
@@ -340,8 +342,10 @@ Nếu model thiếu, thực hiện lệnh pull ở mục 2. Smoke request local 
 ```bash
 curl -fsS http://localhost:11434/api/generate \
   -H 'Content-Type: application/json' \
-  -d '{"model":"qwen2.5:3b-instruct-q4_K_M","prompt":"Trả lời đúng một từ: OK","stream":false,"keep_alive":0}'
+  -d '{"model":"qwen2.5:7b-instruct-q4_K_M","prompt":"Trả lời đúng một từ: OK","stream":false,"keep_alive":0}'
 ```
+
+Nếu chọn biến thể 3B cho host hạn chế tài nguyên, đổi trường `model` trong smoke request thành `qwen2.5:3b-instruct-q4_K_M` và giữ `LOCAL_LLM_MODEL` nhất quán trong cấu hình môi trường đang dùng.
 
 FastAPI Docker phải gọi host bằng host.docker.internal, không phải localhost. Kiểm tra từ container, chỉ in status:
 

@@ -1,4 +1,5 @@
 import json
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -9,7 +10,7 @@ from app.core.config import settings
 from app.main import app
 from app.schemas.meeting_summary import MeetingSummary
 from app.services.local_llm_debug import LocalLLMDebugStore
-from app.services.local_llm_client import LocalLLMError
+from app.services.local_llm_client import LocalLLMClient, LocalLLMError
 
 
 client = TestClient(app)
@@ -183,6 +184,34 @@ def test_generate_returns_validated_local_output_and_provider_token_metadata(mon
     assert result["result"]["executive_summary_refs"] == ["TRANSCRIPT:" + SOURCE_ID]
     assert result["tokenMetadata"]["inputTokens"] == 72
     assert result["tokenMetadata"]["outputTokens"] == 31
+
+
+def test_generate_preserves_configured_7b_model_identifier(monkeypatch):
+    configured_model = "qwen2.5:7b-instruct-q4_K_M"
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    monkeypatch.setattr(settings, "local_llm_endpoint", "http://ollama.internal:11434/api/generate")
+    monkeypatch.setattr(settings, "local_llm_model", configured_model)
+
+    ollama_response = Mock()
+    ollama_response.raise_for_status.return_value = None
+    ollama_response.json.return_value = {
+        "response": json.dumps(_summary(), ensure_ascii=False),
+        "prompt_eval_count": 72,
+        "eval_count": 31,
+    }
+    post = Mock(return_value=ollama_response)
+    monkeypatch.setattr("app.services.local_llm_client.requests.post", post)
+    monkeypatch.setattr(internal_llm_routes, "local_llm_client", LocalLLMClient())
+
+    response = client.post(
+        "/api/v1/internal/llm/generate",
+        json=_generate_request(),
+        headers={"X-Internal-Token": TOKEN},
+    )
+
+    assert response.status_code == 200
+    assert post.call_args.kwargs["json"]["model"] == configured_model
+    assert response.json()["modelIdentifier"] == configured_model
 
 
 def test_generate_repairs_validation_failure_once_without_reusing_raw_output(monkeypatch):

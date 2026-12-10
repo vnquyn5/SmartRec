@@ -19,11 +19,11 @@ public interface AiUsageRepository extends JpaRepository<AiUsage, UUID> {
     @Transactional
     @Query(value = """
             INSERT INTO ai_usage (
-                request_id, job_id, meeting_id, model_name, model_version, provider,
+                id, request_id, job_id, meeting_id, model_name, model_version, provider,
                 task_type, input_tokens, output_tokens, total_tokens, token_source,
                 processing_time_ms, status, fallback_used, estimated_cost, error_code, created_at
             ) VALUES (
-                :requestId, :jobId, :meetingId, :modelName, :modelVersion, :provider,
+                gen_random_uuid(), :requestId, :jobId, :meetingId, :modelName, :modelVersion, :provider,
                 :taskType, :inputTokens, :outputTokens, :totalTokens, :tokenSource,
                 :processingTimeMs, :status, :fallbackUsed, :estimatedCost, :errorCode, NOW()
             ) ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO NOTHING
