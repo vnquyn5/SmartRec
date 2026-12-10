@@ -5,15 +5,14 @@ import {
   DEFAULT_EXPORT_CONFIG,
   buildExportDocumentModel,
   buildSafeFileName,
-  downloadExportFile,
   getCsvTableData,
 } from '../../services/documentExporterService';
 import {
   DEFAULT_WORD_OPTIONS,
   WORD_FONTS,
-  downloadDocxFile,
   paginateWordBlocks,
 } from '../../services/docxGeneratorService';
+import { downloadMeetingExport } from '../../services/meetingExportService.js';
 
 const MODAL_FORMAT_CARDS = [
   {
@@ -51,10 +50,12 @@ export default function ExportModal({
   summaryList,
   tasks,
   ocrSlides,
+  transcripts = [],
   defaultAuthorName = '',
   initialMode = 'quick',
   initialFormat = 'docx',
   onExported,
+  hasUnsavedReviewChanges = false,
 }) {
   const [mode, setMode] = useState(initialMode);
   const [config, setConfig] = useState(() => ({
@@ -64,6 +65,8 @@ export default function ExportModal({
   }));
   const [wordOptions, setWordOptions] = useState(DEFAULT_WORD_OPTIONS);
   const [notice, setNotice] = useState('');
+  const [noticeType, setNoticeType] = useState('success');
+  const [isDownloading, setIsDownloading] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -96,9 +99,10 @@ export default function ExportModal({
         summaryList,
         tasks,
         ocrSlides,
+        transcripts,
         config,
       }),
-    [meeting, speakers, speakerNameMap, summaryList, tasks, ocrSlides, config]
+    [meeting, speakers, speakerNameMap, summaryList, tasks, ocrSlides, transcripts, config]
   );
 
   const wordPagesCount = useMemo(() => {
@@ -113,8 +117,6 @@ export default function ExportModal({
 
   if (!isOpen) return null;
 
-  const hasSelectedSections =
-    config.format === 'csv' || Object.values(config.sections || {}).some(Boolean);
   const previewFileName = buildSafeFileName(docModel.title, config.format || 'docx');
 
   const toggleSection = (key) => {
@@ -127,25 +129,24 @@ export default function ExportModal({
     }));
   };
 
-  const handleDownload = () => {
-    if (!hasSelectedSections) return;
-    if (config.format === 'docx') {
-      const res = downloadDocxFile(docModel, wordOptions, config);
-      if (res.ok) {
-        setNotice(`Đã tải về file Word: ${res.fileName}`);
-        onExported?.({ format: 'docx', fileName: res.fileName });
-      }
+  const handleDownload = async () => {
+    if (hasUnsavedReviewChanges) {
+      setNoticeType('error');
+      setNotice('Lưu Summary và Action Items lên Backend trước khi xuất. Tệp tải về chỉ chứa review đã lưu.');
       return;
     }
-
-    const res = downloadExportFile(docModel, config);
-    if (res.ok) {
-      setNotice(
-        res.mode === 'print'
-          ? 'Đang mở hộp thoại In / Lưu PDF (A4)...'
-          : `Đã tải về tệp: ${res.fileName}`
-      );
-      onExported?.({ format: config.format, fileName: res.fileName });
+    setNotice('');
+    setIsDownloading(true);
+    try {
+      const result = await downloadMeetingExport(meeting?.id, config.format);
+      setNoticeType('success');
+      setNotice(`Backend đã tạo và tải ${result.fileName}.`);
+      onExported?.(result);
+    } catch (error) {
+      setNoticeType('error');
+      setNotice(error?.message || 'Không thể xuất báo cáo từ Backend.');
+    } finally {
+      setIsDownloading(false);
     }
   };
 
@@ -431,7 +432,7 @@ export default function ExportModal({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#162038] text-[11px] text-slate-400">
                   <span>
-                    Tệp sẽ tải: <code className="text-[#38bdf8]">{previewFileName}</code>
+                    Tên file trong preview: <code className="text-[#38bdf8]">{previewFileName}</code>
                   </span>
                   <button
                     type="button"
@@ -445,8 +446,10 @@ export default function ExportModal({
 
               {notice && (
                 <div
-                  role="status"
-                  className="px-4 py-2 rounded-xl border border-emerald-500/40 bg-emerald-950/35 text-xs text-emerald-300"
+                  role={noticeType === 'error' ? 'alert' : 'status'}
+                  className={`px-4 py-2 rounded-xl border text-xs ${noticeType === 'error'
+                    ? 'border-rose-500/40 bg-rose-950/35 text-rose-300'
+                    : 'border-emerald-500/40 bg-emerald-950/35 text-emerald-300'}`}
                 >
                   {notice}
                 </div>
@@ -456,7 +459,8 @@ export default function ExportModal({
             {/* Modal Footer with Download Button */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-[#18233c] bg-[#090f1d] shrink-0">
               <span className="text-[11px] text-slate-400">
-                Đã đồng bộ bản sửa Task, Speaker &amp; Transcript mới nhất
+                Backend export đọc review đã lưu. Tùy chọn layout trong preview không thay đổi template server.
+                {hasUnsavedReviewChanges && <strong className="ml-1 text-amber-300">Lưu review trước khi tải.</strong>}
               </span>
               <div className="flex items-center gap-2.5">
                 <button
@@ -468,7 +472,7 @@ export default function ExportModal({
                 </button>
                 <button
                   type="button"
-                  disabled={!hasSelectedSections}
+                  disabled={isDownloading || !meeting?.id || hasUnsavedReviewChanges}
                   onClick={handleDownload}
                   className="px-5 py-2 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-45 text-xs font-semibold text-white shadow-md transition inline-flex items-center gap-2"
                 >
@@ -478,7 +482,9 @@ export default function ExportModal({
                     <line x1="12" y1="15" x2="12" y2="3" />
                   </svg>
                   <span>
-                    {config.format === 'pdf'
+                    {isDownloading
+                      ? 'Đang tải…'
+                      : config.format === 'pdf'
                       ? 'Tải về PDF (A4)'
                       : config.format === 'csv'
                         ? 'Tải về CSV (.csv)'

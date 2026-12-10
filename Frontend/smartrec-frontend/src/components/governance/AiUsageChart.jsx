@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import ChartJsCanvas from './ChartJsCanvas';
 
 function formatCompactTokens(value) {
-  const num = Number(value) || 0;
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  const num = Number(value);
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
   return String(num);
@@ -25,11 +26,12 @@ export default function AiUsageChart({
 }) {
   const [resourceMode, setResourceMode] = useState('hardware'); // 'hardware' | 'tokens'
 
-  const totalJobs = Math.max(1, summary.totalJobs || 0);
   const localJobs = summary.localJobs || 0;
   const cloudJobs = summary.cloudJobs || 0;
-  const localPct = Math.round((localJobs / totalJobs) * 100);
-  const cloudPct = 100 - localPct;
+  const unknownRuntimeJobs = summary.unknownRuntimeJobs || 0;
+  const knownRuntimeJobs = localJobs + cloudJobs;
+  const localPct = knownRuntimeJobs ? Math.round((localJobs / knownRuntimeJobs) * 100) : null;
+  const cloudPct = knownRuntimeJobs ? 100 - localPct : null;
 
   const labels = useMemo(() => dailySeries.map((d) => d.label), [dailySeries]);
 
@@ -148,19 +150,19 @@ export default function AiUsageChart({
     [resourceMode]
   );
 
-  // 2. Cost Trend Chart ($0 Local vs Cloud Fallback)
+  // 2. Cost Trend Chart: null means the Backend did not record a verified estimate.
   const costChartData = useMemo(
     () => ({
       labels,
       datasets: [
         {
-          label: 'Chi phí Cloud Fallback ($)',
-          data: dailySeries.map((d) => Number(d.estimatedCost || 0)),
+          label: 'Chi phí ước tính được ghi nhận ($)',
+          data: dailySeries.map((d) => d.estimatedCost),
           backgroundColor: dailySeries.map((d) =>
-            d.estimatedCost > 0 ? 'rgba(245, 158, 11, 0.85)' : 'rgba(16, 185, 129, 0.65)'
+            d.estimatedCost == null ? 'rgba(100, 116, 139, 0.5)' : 'rgba(245, 158, 11, 0.85)'
           ),
           borderColor: dailySeries.map((d) =>
-            d.estimatedCost > 0 ? '#fbbf24' : '#34d399'
+            d.estimatedCost == null ? '#64748b' : '#fbbf24'
           ),
           borderWidth: 1,
           borderRadius: 6,
@@ -185,11 +187,9 @@ export default function AiUsageChart({
             label: (ctx) => {
               const idx = ctx.dataIndex;
               const point = dailySeries[idx];
-              const val = Number(ctx.parsed.y || 0);
-              if (val === 0) {
-                return ` $0.00 (100% Local Free · ${point?.localCount || 0} jobs)`;
-              }
-              return ` $${val.toFixed(5)} (${point?.fallbackCount || 0} fallback jobs)`;
+              const val = ctx.parsed.y;
+              if (val == null || point?.estimatedCost == null) return ' Cost unavailable';
+              return ` $${Number(val).toFixed(5)} (${point?.jobCount || 0} usage records)`;
             },
           },
         },
@@ -214,21 +214,21 @@ export default function AiUsageChart({
     [dailySeries]
   );
 
-  // 3. Doughnut Runtime Chart ($0 Local vs Cloud Fallback)
+  // 3. Runtime breakdown chart
   const runtimeDoughnutData = useMemo(
     () => ({
-      labels: ['Local ($0.00)', 'Cloud Fallback ($)'],
+      labels: ['Local', 'External API', 'Unknown runtime'],
       datasets: [
         {
-          data: [localJobs, cloudJobs],
-          backgroundColor: ['rgba(16, 185, 129, 0.85)', 'rgba(245, 158, 11, 0.85)'],
-          borderColor: ['#0c1324', '#0c1324'],
+          data: [localJobs, cloudJobs, unknownRuntimeJobs],
+          backgroundColor: ['rgba(16, 185, 129, 0.85)', 'rgba(245, 158, 11, 0.85)', 'rgba(100, 116, 139, 0.75)'],
+          borderColor: ['#0c1324', '#0c1324', '#0c1324'],
           borderWidth: 2,
           hoverOffset: 4,
         },
       ],
     }),
-    [localJobs, cloudJobs]
+    [localJobs, cloudJobs, unknownRuntimeJobs]
   );
 
   const runtimeDoughnutOptions = useMemo(
@@ -305,12 +305,12 @@ export default function AiUsageChart({
           </div>
         </div>
 
-        {/* Right: Doughnut Local $0 vs Cloud Fallback + Model Breakdown */}
+        {/* Right: runtime distribution + model breakdown */}
         <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-5 shadow-lg flex flex-col gap-4">
           <div className="pb-3 border-b border-[#18233c]">
-            <h3 className="text-sm font-bold text-white">Phân bổ Local ($0) &amp; Cloud</h3>
+            <h3 className="text-sm font-bold text-white">Phân bổ Runtime</h3>
             <p className="text-xs text-slate-400 mt-1">
-              {localPct}% Local ($0.00) · {cloudPct}% Cloud Fallback
+              {knownRuntimeJobs ? `${localPct}% Local · ${cloudPct}% External API` : 'Chưa có runtime đã xác định'}
             </p>
           </div>
 
@@ -319,7 +319,7 @@ export default function AiUsageChart({
               type="doughnut"
               data={runtimeDoughnutData}
               options={runtimeDoughnutOptions}
-              ariaLabel="Đồ thị Chart.js tỷ trọng Local $0 và Cloud Fallback"
+              ariaLabel="Đồ thị Chart.js tỷ trọng AI runtime"
             />
           </div>
 
@@ -355,16 +355,14 @@ export default function AiUsageChart({
                     </div>
                     <div className="flex items-center justify-between text-[10px] text-slate-400">
                       <span>
-                        {item.jobCount} jobs · TB {item.avgProcessingTime.toFixed(1)}s
+                        {item.jobCount} records · TB {item.avgProcessingTime == null ? '—' : `${item.avgProcessingTime.toFixed(1)}s`}
                       </span>
                       <span
                         className={`font-mono ${
-                          item.estimatedCost > 0 ? 'text-amber-300' : 'text-emerald-300'
+                          item.estimatedCost == null ? 'text-slate-400' : 'text-amber-300'
                         }`}
                       >
-                        {item.estimatedCost > 0
-                          ? `$${item.estimatedCost.toFixed(4)}`
-                          : '$0.00 (Local)'}
+                        {item.estimatedCost == null ? 'Unavailable' : `$${item.estimatedCost.toFixed(4)}`}
                       </span>
                     </div>
                   </div>
@@ -375,25 +373,22 @@ export default function AiUsageChart({
         </div>
       </div>
 
-      {/* Row 2: Daily Cost Trend ($0 Local vs Cloud Fallback) */}
+      {/* Row 2: Daily cost recorded by Backend */}
       <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-5 shadow-lg">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#18233c]">
           <div>
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <span className="w-1.5 h-4 bg-emerald-400 rounded-full inline-block" />
-              Xu hướng Chi phí AI theo Ngày ($0 Local vs Cloud Fallback)
+              Xu hướng Chi phí AI đã ghi nhận
             </h3>
             <p className="text-xs text-slate-400 mt-1 pl-3.5">
-              Cột xanh đánh dấu ngày vận hành 100% Local với chi phí <strong className="text-emerald-300">$0.00</strong>; cột vàng thể hiện chi phí Cloud Fallback.
+              Bản ghi thiếu đơn giá hoặc ước tính được biểu diễn là unavailable, không xem là chi phí bằng 0.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="px-2.5 py-1 rounded-full bg-emerald-950/40 border border-emerald-500/40 text-emerald-300 font-semibold font-mono">
-              Chi phí Local: $0.00
-            </span>
-            <span className="px-2.5 py-1 rounded-full bg-sky-950/40 border border-[#38bdf8]/30 text-[#38bdf8] font-semibold font-mono">
-              Tiết kiệm ước tính: ~${Number(summary.estimatedLocalSavingsUsd || 0).toFixed(4)}
+            <span className="px-2.5 py-1 rounded-full bg-slate-950/40 border border-slate-500/30 text-slate-300 font-semibold font-mono">
+              Giá tham chiếu: chưa cấu hình
             </span>
           </div>
         </div>

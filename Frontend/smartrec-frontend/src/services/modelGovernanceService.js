@@ -1,5 +1,5 @@
 import { api as httpClient } from '../lib/http/client.js';
-import mockGovernanceData from '../mocks/mock_governance_usage.json';
+import mockGovernanceData from '../mocks/mock_governance_usage.json' with { type: 'json' };
 import { assertModelAllowedForActiveStage } from './loraPocGateEvaluator.js';
 
 const STORAGE_PREFIX = 'smartrec.governance.v1';
@@ -509,43 +509,44 @@ export function aggregateAiUsage(
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
+  const sumComplete = (logs, selector) => {
+    if (!logs.length) return null;
+    const values = logs.map(selector);
+    if (values.some((value) => value == null || !Number.isFinite(Number(value)))) return null;
+    return values.reduce((sum, value) => sum + Number(value), 0);
+  };
+  const tokensFor = (log) => {
+    if (log.totalTokens != null && Number.isFinite(Number(log.totalTokens))) return Number(log.totalTokens);
+    if (log.inputTokens != null && log.outputTokens != null
+      && Number.isFinite(Number(log.inputTokens)) && Number.isFinite(Number(log.outputTokens))) {
+      return Number(log.inputTokens) + Number(log.outputTokens);
+    }
+    return null;
+  };
   const totalJobs = filteredLogs.length;
-  const successJobs = filteredLogs.filter((l) => l.status !== 'failed').length;
-  const failedJobs = totalJobs - successJobs;
-  const inputTokens = filteredLogs.reduce((s, l) => s + (Number(l.inputTokens) || 0), 0);
-  const outputTokens = filteredLogs.reduce((s, l) => s + (Number(l.outputTokens) || 0), 0);
-  const totalTokens = filteredLogs.reduce(
-    (s, l) => s + (Number(l.totalTokens) || (Number(l.inputTokens) || 0) + (Number(l.outputTokens) || 0)),
-    0
-  );
-  const totalCost = filteredLogs.reduce((s, l) => s + (Number(l.estimatedCost) || 0), 0);
-  const fallbackCount = filteredLogs.filter((l) => Boolean(l.fallbackUsed)).length;
-  const localJobs = filteredLogs.filter((l) => l.runtime === 'local').length;
-  const cloudJobs = totalJobs - localJobs;
+  const successJobs = filteredLogs.filter((log) => log.status === 'success').length;
+  const failedJobs = filteredLogs.filter((log) => log.status === 'failed').length;
+  const statusCount = successJobs + failedJobs;
+  const inputTokens = sumComplete(filteredLogs, (log) => log.inputTokens);
+  const outputTokens = sumComplete(filteredLogs, (log) => log.outputTokens);
+  const totalTokens = sumComplete(filteredLogs, tokensFor);
+  const totalCost = sumComplete(filteredLogs, (log) => log.estimatedCost);
+  const fallbackCount = filteredLogs.filter((log) => Boolean(log.fallbackUsed)).length;
+  const localJobs = filteredLogs.filter((log) => log.runtime === 'local').length;
+  const cloudJobs = filteredLogs.filter((log) => log.runtime === 'external_api').length;
+  const unknownRuntimeJobs = totalJobs - localJobs - cloudJobs;
+  const totalProcessingTime = sumComplete(filteredLogs, (log) => log.processingTime);
+  const avgProcessingTime = totalProcessingTime == null ? null : totalProcessingTime / totalJobs;
+  const averageMeasured = (field) => {
+    const measured = filteredLogs
+      .map((log) => log[field])
+      .filter((value) => value != null && Number.isFinite(Number(value)));
+    return measured.length ? measured.reduce((sum, value) => sum + Number(value), 0) / measured.length : null;
+  };
+  const avgCpuUsage = averageMeasured('cpuUsage');
+  const avgRamUsage = averageMeasured('ramUsage');
+  const avgVramUsage = averageMeasured('vramUsage');
 
-  const avgProcessingTime = totalJobs
-    ? filteredLogs.reduce((s, l) => s + (Number(l.processingTime) || 0), 0) / totalJobs
-    : 0;
-  const cpuLogs = filteredLogs.filter((l) => l.cpuUsage != null);
-  const ramLogs = filteredLogs.filter((l) => l.ramUsage != null);
-  const vramLogs = filteredLogs.filter((l) => l.vramUsage != null);
-
-  const avgCpuUsage = cpuLogs.length
-    ? cpuLogs.reduce((s, l) => s + Number(l.cpuUsage), 0) / cpuLogs.length
-    : 0;
-  const avgRamUsage = ramLogs.length
-    ? ramLogs.reduce((s, l) => s + Number(l.ramUsage), 0) / ramLogs.length
-    : 0;
-  const avgVramUsage = vramLogs.length
-    ? vramLogs.reduce((s, l) => s + Number(l.vramUsage), 0) / vramLogs.length
-    : 0;
-
-  const localTokens = filteredLogs
-    .filter((l) => l.runtime === 'local')
-    .reduce((s, l) => s + (Number(l.totalTokens) || 0), 0);
-  const estimatedLocalSavingsUsd = (localTokens / 1000) * 0.00035;
-
-  // Daily series grouped by YYYY-MM-DD
   const dailyMap = new Map();
   filteredLogs.forEach((log) => {
     const dt = new Date(log.createdAt);
@@ -554,124 +555,89 @@ export function aggregateAiUsage(
     const label = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
     if (!dailyMap.has(dateKey)) {
       dailyMap.set(dateKey, {
-        date: dateKey,
-        label,
-        totalTokens: 0,
-        estimatedCost: 0,
-        localCost: 0,
-        cloudCost: 0,
-        jobCount: 0,
-        fallbackCount: 0,
-        localCount: 0,
-        cloudCount: 0,
-        _cpuSum: 0,
-        _cpuCount: 0,
-        _ramSum: 0,
-        _ramCount: 0,
-        _vramSum: 0,
-        _vramCount: 0,
-        _latencySum: 0,
+        date: dateKey, label, jobCount: 0, fallbackCount: 0,
+        localCount: 0, cloudCount: 0, unknownRuntimeCount: 0,
+        _tokens: [], _costs: [], _latencies: [],
+        _cpuSum: 0, _cpuCount: 0, _ramSum: 0, _ramCount: 0, _vramSum: 0, _vramCount: 0,
       });
     }
     const bucket = dailyMap.get(dateKey);
-    const cost = Number(log.estimatedCost) || 0;
-    bucket.totalTokens += Number(log.totalTokens) || 0;
-    bucket.estimatedCost += cost;
     bucket.jobCount += 1;
-    bucket._latencySum += Number(log.processingTime) || 0;
+    const tokens = tokensFor(log);
+    if (tokens != null) bucket._tokens.push(tokens);
+    if (log.estimatedCost != null && Number.isFinite(Number(log.estimatedCost))) bucket._costs.push(Number(log.estimatedCost));
+    if (log.processingTime != null && Number.isFinite(Number(log.processingTime))) bucket._latencies.push(Number(log.processingTime));
     if (log.fallbackUsed) bucket.fallbackCount += 1;
-    if (log.runtime === 'local') {
-      bucket.localCount += 1;
-      bucket.localCost += cost;
-    } else {
-      bucket.cloudCount += 1;
-      bucket.cloudCost += cost;
-    }
-    if (log.cpuUsage != null) {
-      bucket._cpuSum += Number(log.cpuUsage) || 0;
-      bucket._cpuCount += 1;
-    }
-    if (log.ramUsage != null) {
-      bucket._ramSum += Number(log.ramUsage) || 0;
-      bucket._ramCount += 1;
-    }
-    if (log.vramUsage != null) {
-      bucket._vramSum += Number(log.vramUsage) || 0;
-      bucket._vramCount += 1;
-    }
+    if (log.runtime === 'local') bucket.localCount += 1;
+    else if (log.runtime === 'external_api') bucket.cloudCount += 1;
+    else bucket.unknownRuntimeCount += 1;
+    if (log.cpuUsage != null && Number.isFinite(Number(log.cpuUsage))) { bucket._cpuSum += Number(log.cpuUsage); bucket._cpuCount += 1; }
+    if (log.ramUsage != null && Number.isFinite(Number(log.ramUsage))) { bucket._ramSum += Number(log.ramUsage); bucket._ramCount += 1; }
+    if (log.vramUsage != null && Number.isFinite(Number(log.vramUsage))) { bucket._vramSum += Number(log.vramUsage); bucket._vramCount += 1; }
   });
 
-  const dailySeries = Array.from(dailyMap.values())
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map(
-      ({
-        _cpuSum,
-        _cpuCount,
-        _ramSum,
-        _ramCount,
-        _vramSum,
-        _vramCount,
-        _latencySum,
-        ...rest
-      }) => ({
-        ...rest,
-        avgCpuUsage: _cpuCount ? Number((_cpuSum / _cpuCount).toFixed(1)) : 0,
-        avgRamGb: _ramCount ? Number((_ramSum / _ramCount / 1024).toFixed(2)) : 0,
-        avgVramGb: _vramCount ? Number((_vramSum / _vramCount / 1024).toFixed(2)) : 0,
-        avgLatency: rest.jobCount ? Number((_latencySum / rest.jobCount).toFixed(2)) : 0,
-      })
-    );
+  const dailySeries = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)).map((bucket) => ({
+    date: bucket.date,
+    label: bucket.label,
+    jobCount: bucket.jobCount,
+    fallbackCount: bucket.fallbackCount,
+    localCount: bucket.localCount,
+    cloudCount: bucket.cloudCount,
+    unknownRuntimeCount: bucket.unknownRuntimeCount,
+    totalTokens: bucket._tokens.length === bucket.jobCount ? bucket._tokens.reduce((sum, value) => sum + value, 0) : null,
+    estimatedCost: bucket._costs.length === bucket.jobCount ? bucket._costs.reduce((sum, value) => sum + value, 0) : null,
+    avgLatency: bucket._latencies.length === bucket.jobCount && bucket.jobCount
+      ? bucket._latencies.reduce((sum, value) => sum + value, 0) / bucket.jobCount : null,
+    avgCpuUsage: bucket._cpuCount ? Number((bucket._cpuSum / bucket._cpuCount).toFixed(1)) : null,
+    avgRamGb: bucket._ramCount ? Number((bucket._ramSum / bucket._ramCount / 1024).toFixed(2)) : null,
+    avgVramGb: bucket._vramCount ? Number((bucket._vramSum / bucket._vramCount / 1024).toFixed(2)) : null,
+  }));
 
-  // Model breakdown
   const modelMap = new Map();
   filteredLogs.forEach((log) => {
     const key = log.modelName || 'Unknown';
-    if (!modelMap.has(key)) {
-      modelMap.set(key, {
-        modelName: key,
-        runtime: log.runtime || 'local',
-        stage: log.stage || 'AI',
-        jobCount: 0,
-        totalTokens: 0,
-        estimatedCost: 0,
-        totalProcessingTime: 0,
-        fallbackCount: 0,
-      });
-    }
-    const m = modelMap.get(key);
-    m.jobCount += 1;
-    m.totalTokens += Number(log.totalTokens) || 0;
-    m.estimatedCost += Number(log.estimatedCost) || 0;
-    m.totalProcessingTime += Number(log.processingTime) || 0;
-    if (log.fallbackUsed) m.fallbackCount += 1;
+    if (!modelMap.has(key)) modelMap.set(key, { modelName: key, runtime: log.runtime || 'unknown', stage: log.stage || 'AI', jobCount: 0, logs: [] });
+    const model = modelMap.get(key);
+    model.jobCount += 1;
+    model.logs.push(log);
+    if (model.runtime === 'unknown' && log.runtime) model.runtime = log.runtime;
   });
-
-  const modelBreakdown = Array.from(modelMap.values())
-    .map((m) => ({
-      ...m,
-      avgProcessingTime: m.jobCount ? m.totalProcessingTime / m.jobCount : 0,
-    }))
-    .sort((a, b) => b.totalTokens - a.totalTokens || b.jobCount - a.jobCount);
+  const modelBreakdown = Array.from(modelMap.values()).map((model) => {
+    const tokens = sumComplete(model.logs, tokensFor);
+    const cost = sumComplete(model.logs, (log) => log.estimatedCost);
+    const time = sumComplete(model.logs, (log) => log.processingTime);
+    return {
+      modelName: model.modelName,
+      runtime: model.runtime,
+      stage: model.stage,
+      jobCount: model.jobCount,
+      totalTokens: tokens,
+      estimatedCost: cost,
+      avgProcessingTime: time == null ? null : time / model.jobCount,
+      fallbackCount: model.logs.filter((log) => log.fallbackUsed).length,
+    };
+  }).sort((a, b) => (b.totalTokens ?? -1) - (a.totalTokens ?? -1) || b.jobCount - a.jobCount);
 
   return {
     summary: {
       totalJobs,
       successJobs,
       failedJobs,
-      successRate: totalJobs ? (successJobs / totalJobs) * 100 : 100,
+      successRate: totalJobs && statusCount === totalJobs ? (successJobs / totalJobs) * 100 : null,
       inputTokens,
       outputTokens,
       totalTokens,
       totalCost,
       fallbackCount,
-      fallbackRate: totalJobs ? (fallbackCount / totalJobs) * 100 : 0,
+      fallbackRate: totalJobs ? (fallbackCount / totalJobs) * 100 : null,
       localJobs,
       cloudJobs,
+      unknownRuntimeJobs,
       avgProcessingTime,
       avgCpuUsage,
       avgRamUsage,
       avgVramUsage,
-      estimatedLocalSavingsUsd,
+      estimatedLocalSavingsUsd: null,
     },
     dailySeries,
     modelBreakdown,
@@ -680,26 +646,27 @@ export function aggregateAiUsage(
 }
 
 export async function getAiUsageDashboard(filters = {}) {
-  try {
-    const response = await httpClient.get('/admin/ai-usage', { params: filters });
-    const logs = Array.isArray(response) ? response : response?.logs;
-    if (Array.isArray(logs)) {
-      return {
-        ...aggregateAiUsage(logs, filters),
-        availableModels: Array.from(new Set(logs.map((l) => l.modelName).filter(Boolean))),
-        source: 'api',
-      };
-    }
-  } catch {
-    // Graceful fallback to mock ai_usage telemetry
-  }
-
-  const rawLogs = Array.isArray(mockGovernanceData?.usage_logs)
-    ? mockGovernanceData.usage_logs
-    : [];
+  const response = await httpClient.get('/admin/ai-usage', { params: filters });
+  const entries = Array.isArray(response) ? response : response?.logs;
+  if (!Array.isArray(entries)) throw new Error('Backend AI Usage trả về contract không hợp lệ.');
+  const runtimeFor = (provider) => {
+    const normalized = String(provider || '').toLowerCase();
+    if (normalized.includes('ollama') || normalized.includes('local')) return 'local';
+    if (normalized.includes('gemini') || normalized.includes('google') || normalized.includes('external')) return 'external_api';
+    return null;
+  };
+  const rawLogs = entries.map((entry) => ({
+    ...entry,
+    runtime: runtimeFor(entry.provider),
+    stage: entry.taskType || null,
+    processingTime: entry.processingTimeMs == null ? null : Number(entry.processingTimeMs) / 1000,
+    status: String(entry.status || '').toLowerCase(),
+    fallbackUsed: Boolean(entry.fallbackUsed),
+    estimatedCost: entry.estimatedCost == null ? null : Number(entry.estimatedCost),
+  }));
   return {
     ...aggregateAiUsage(rawLogs, filters),
     availableModels: Array.from(new Set(rawLogs.map((l) => l.modelName).filter(Boolean))),
-    source: 'local',
+    source: 'api',
   };
 }

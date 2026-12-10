@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import EvidenceReferences from './EvidenceReferences';
 import { evidenceReferences, getSummaryViewState } from './meetingResults';
 
@@ -33,8 +33,50 @@ function EvidenceList({ title, items, emptyMessage, transcripts, onEvidenceClick
   );
 }
 
-export default function MeetingSummaryTab({ summary, llmProvider = null, fallbackUsed = false, transcripts = [], onEvidenceClick, aiStatus = 'processing', loading = false, error = '' }) {
+export default function MeetingSummaryTab({
+  summary,
+  llmProvider = null,
+  fallbackUsed = false,
+  transcripts = [],
+  onEvidenceClick,
+  onSaveSummary,
+  onDraftChange,
+  aiStatus = 'processing',
+  loading = false,
+  error = '',
+}) {
   const viewState = getSummaryViewState({ summary, aiStatus, loading, error });
+  const savedText = summary?.executiveSummary || '';
+  const [draftText, setDraftText] = useState(savedText);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [savedNotice, setSavedNotice] = useState(false);
+  const isDirty = useMemo(() => draftText !== savedText, [draftText, savedText]);
+
+  useEffect(() => {
+    setDraftText(savedText);
+    setSaveError('');
+    setSavedNotice(false);
+  }, [savedText]);
+
+  useEffect(() => {
+    onDraftChange?.(isDirty);
+  }, [isDirty, onDraftChange]);
+
+  const saveSummary = async () => {
+    if (!onSaveSummary || saving || !isDirty || !draftText.trim()) return;
+    setSaving(true);
+    setSaveError('');
+    setSavedNotice(false);
+    try {
+      await onSaveSummary(draftText);
+      setSavedNotice(true);
+    } catch (saveFailure) {
+      setSaveError(saveFailure?.message || 'Không thể lưu review lên máy chủ.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="w-full min-w-0 flex flex-col gap-4 text-slate-300">
@@ -55,8 +97,37 @@ export default function MeetingSummaryTab({ summary, llmProvider = null, fallbac
       ) : viewState === 'success' ? (
         <>
           <section className="rounded-xl border border-[#1b2742] bg-[#0d1526] p-4">
-            <h4 className="text-xs font-bold uppercase tracking-wide text-[#38bdf8]">Executive Summary</h4>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-200">{summary.executiveSummary}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-[#38bdf8]">Executive Summary · Human Review</h4>
+              {onSaveSummary && (
+                <button
+                  type="button"
+                  onClick={saveSummary}
+                  disabled={!isDirty || saving || !draftText.trim()}
+                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {saving ? 'Đang lưu…' : 'Lưu review'}
+                </button>
+              )}
+            </div>
+            {onSaveSummary ? (
+              <textarea
+                value={draftText}
+                onChange={(event) => {
+                  setDraftText(event.target.value);
+                  setSaveError('');
+                  setSavedNotice(false);
+                }}
+                rows={5}
+                aria-label="Executive Summary đã review"
+                className="mt-2 w-full resize-y rounded-lg border border-[#253559] bg-[#080e1d] p-3 text-sm leading-relaxed text-slate-200 focus:border-[#38bdf8] focus:outline-none"
+              />
+            ) : (
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-200">{savedText}</p>
+            )}
+            {isDirty && <p className="mt-2 text-xs text-amber-300">Có bản nháp chưa lưu trên Backend. Export chỉ dùng dữ liệu đã lưu.</p>}
+            {savedNotice && !isDirty && <p role="status" className="mt-2 text-xs text-emerald-300">Review đã được Backend xác nhận và ghi audit.</p>}
+            {saveError && <p role="alert" className="mt-2 text-xs text-rose-300">{saveError}</p>}
             <EvidenceReferences references={summary.executiveSummaryRefs} transcripts={transcripts} onNavigate={onEvidenceClick} />
           </section>
           <div className="grid grid-cols-1 gap-3">

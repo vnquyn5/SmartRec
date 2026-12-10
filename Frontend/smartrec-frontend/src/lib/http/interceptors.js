@@ -51,6 +51,7 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (response) => {
+    if (response?.config?.responseType === "blob") return response;
     if (response && response.data) {
       return response.data;
     }

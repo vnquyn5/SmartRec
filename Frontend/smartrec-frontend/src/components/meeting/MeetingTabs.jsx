@@ -152,9 +152,14 @@ function JobProcessingNotice({
 
 export default function MeetingTabs({
   fileType = "video",
+  meetingId,
   speakers = [],
   mediaRef,
   onSaveSpeakers,
+  onSaveSummary,
+  onSummaryDraftChange,
+  onSaveTasks,
+  onTasksDraftChange,
   onSeekSegment,
   onEvidenceClick,
   aiStatus = "processing",
@@ -324,29 +329,35 @@ export default function MeetingTabs({
       <div
         className={`flex-1 min-h-0 min-w-0 p-3 bg-[#090f1d] sm:p-4 ${activeTab === "speaker" ? "overflow-hidden" : "overflow-y-auto"}`}
       >
-        {activeTab === "summary" && (
+        <div className={activeTab === "summary" ? "" : "hidden"}>
           <MeetingSummaryTab
             summary={results?.summary}
             llmProvider={results?.llmProvider}
             fallbackUsed={results?.llmFallbackUsed}
             transcripts={results?.transcripts || []}
             onEvidenceClick={onEvidenceClick}
+            onSaveSummary={onSaveSummary}
+            onDraftChange={onSummaryDraftChange}
             aiStatus={aiStatus}
             loading={resultsLoading}
             error={resultsError}
           />
-        )}
-        {activeTab === "task" && (
+        </div>
+        <div className={activeTab === "task" ? "" : "hidden"}>
           <MeetingTasksTab
+            meetingId={meetingId}
             tasks={results?.actionItems || []}
             transcripts={results?.transcripts || []}
             onEvidenceClick={onEvidenceClick}
+            onSeekSegment={onSeekSegment}
+            onSaveTasks={onSaveTasks}
+            onDraftChange={onTasksDraftChange}
             hasSummary={Boolean(results?.summary)}
             aiStatus={aiStatus}
             loading={resultsLoading}
             error={resultsError}
           />
-        )}
+        </div>
         {activeTab === "speaker" && (
           <div className="h-full min-h-0 flex flex-col gap-4 overflow-hidden">
             <JobProcessingNotice

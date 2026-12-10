@@ -60,6 +60,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/jobs/*/heartbeat").permitAll()
                 .requestMatchers(HttpMethod.GET, "/jobs/dlq").authenticated()
                 .requestMatchers(HttpMethod.GET, "/jobs/*").permitAll()
+                // Admin role claims are not part of the persisted authentication contract yet.
+                // Fail closed until that policy is established for read and destructive operations.
+                .requestMatchers("/admin/storage", "/admin/storage/**").denyAll()
                 .requestMatchers(HttpMethod.POST, "/meetings/*/slides/metadata").permitAll()
                 .requestMatchers("/meetings/upload").authenticated()
                 .requestMatchers("/meetings", "/meetings/**").authenticated()
@@ -92,7 +95,7 @@ public class SecurityConfig {
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         // Browser cần header này để gửi grant passcode sau khi verify thành công.
         configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Origin", "X-Request-Id", "X-Internal-Token", "X-Share-Access-Token"));
-        configuration.setExposedHeaders(List.of("Authorization"));
+        configuration.setExposedHeaders(List.of("Authorization", "Content-Disposition"));
         configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

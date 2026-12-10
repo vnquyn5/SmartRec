@@ -51,6 +51,7 @@ export default function ModelGovernancePage() {
 
   const [usageFilters, setUsageFilters] = useState(DEFAULT_USAGE_FILTERS);
   const [usageData, setUsageData] = useState(null);
+  const [usageError, setUsageError] = useState(null);
   const [loadingUsage, setLoadingUsage] = useState(true);
 
   const [loraGateState, setLoraGateState] = useState(() => ({
@@ -106,10 +107,18 @@ export default function ModelGovernancePage() {
     let cancelled = false;
     (async () => {
       setLoadingUsage(true);
-      const res = await getAiUsageDashboard(usageFilters);
-      if (cancelled) return;
-      setUsageData(res);
-      setLoadingUsage(false);
+      try {
+        const res = await getAiUsageDashboard(usageFilters);
+        if (cancelled) return;
+        setUsageData(res);
+        setUsageError(null);
+      } catch (error) {
+        if (cancelled) return;
+        setUsageData(null);
+        setUsageError(error);
+      } finally {
+        if (!cancelled) setLoadingUsage(false);
+      }
     })();
     return () => {
       cancelled = true;
@@ -320,7 +329,7 @@ export default function ModelGovernancePage() {
       ) : activeTab === 'usage' ? (
         <AIUsageDashboard
           usageData={usageData}
-          policy={policy}
+          error={usageError}
           filters={usageFilters}
           loading={loadingUsage}
           onFiltersChange={setUsageFilters}

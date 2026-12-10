@@ -134,7 +134,8 @@ class MeetingReviewSaveControllerTest {
 
     @Test
     void rejectsExportWithoutOwnerJwtOrValidMeetingId() throws Exception {
-        var guest = jwtService.generateGuestToken(UUID.randomUUID(), MEETING, new Date(System.currentTimeMillis() + 60_000));
+        var guest = jwtService.generateGuestToken(UUID.randomUUID(), MEETING, null,
+                new Date(System.currentTimeMillis() + 60_000));
         mvc.perform(get(EXPORT_URL).contextPath("/api/v1")).andExpect(status().isForbidden());
         mvc.perform(get(EXPORT_URL).contextPath("/api/v1").header("Authorization", "Bearer invalid"))
                 .andExpect(status().isUnauthorized());
@@ -162,7 +163,8 @@ class MeetingReviewSaveControllerTest {
     void rejectsMissingInvalidAndGuestTokensBeforeCallingService() throws Exception {
         submit(body(""), null).andExpect(status().isForbidden());
         submit(body(""), "Bearer invalid").andExpect(status().isUnauthorized());
-        var guest = jwtService.generateGuestToken(UUID.randomUUID(), MEETING, new Date(System.currentTimeMillis() + 60_000));
+        var guest = jwtService.generateGuestToken(UUID.randomUUID(), MEETING, null,
+                new Date(System.currentTimeMillis() + 60_000));
         submit(body(""), "Bearer " + guest).andExpect(status().isForbidden());
         verifyNoInteractions(review);
     }

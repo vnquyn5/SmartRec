@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import mockSummaryData from '../../mocks/mock_summary.json';
+import EvidenceReferences from './EvidenceReferences';
 import {
   formatTimestamp,
   normalizeTimestampInput,
@@ -61,21 +62,37 @@ function getTodayLocalDateString() {
 }
 
 function isDeadlineOverdue(deadline) {
-  if (!deadline) return false;
+  if (!deadline || !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) return false;
   return deadline < getTodayLocalDateString();
 }
 
 function normalizeTask(task, index) {
   const safeIndex = Number(task?.task_index) || index + 1;
+  const dueDate = task?.dueDate ?? null;
+  const dueDateInput = dueDate
+    ? (() => {
+        const parsed = new Date(dueDate);
+        if (Number.isNaN(parsed.getTime())) return '';
+        const local = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000);
+        return local.toISOString().slice(0, 10);
+      })()
+    : '';
   return {
     _uid: task?._uid || `task-${safeIndex}-${index}`,
+    id: task?.id ?? null,
+    assigneeSpeakerId: task?.assigneeSpeakerId ?? null,
+    assigneeUserId: task?.assigneeUserId ?? null,
+    dueDate,
+    deadlineRaw: task?.deadlineRaw ?? null,
+    sourceRefs: Array.isArray(task?.sourceRefs) ? task.sourceRefs : [],
+    sourceTranscriptId: task?.sourceTranscriptId ?? null,
     task_index: safeIndex,
-    timestamp: task?.timestamp || '00:00',
-    content: task?.content || '',
-    assignee: task?.assignee || '',
+    timestamp: task?.timestamp ?? (task?.id ? '' : '00:00'),
+    content: task?.content ?? task?.title ?? '',
+    assignee: task?.assignee ?? task?.assigneeName ?? '',
     responsible: task?.responsible || '',
-    deadline: task?.deadline || '',
-    priority: PRIORITY_OPTIONS.includes(task?.priority) ? task.priority : 'Medium',
+    deadline: task?.deadline ?? (dueDateInput || task?.deadlineRaw || ''),
+    priority: PRIORITY_OPTIONS.includes(task?.priority) ? task.priority : (task?.id ? null : 'Medium'),
   };
 }
 
@@ -210,6 +227,7 @@ function TaskContentCell({
 function TaskTimestampCell({
   value,
   isEditing,
+  readOnly = false,
   onStartEdit,
   onCommit,
   onCancel,
@@ -286,14 +304,14 @@ function TaskTimestampCell({
 
   return (
     <div className="inline-flex items-center gap-1 group/ts">
-      <button
+      {!readOnly && <button
         type="button"
         onClick={() => onSeek(value)}
         className="inline-flex items-center gap-1.5 whitespace-nowrap bg-[#101b30] hover:bg-[#1c3057] text-[#38bdf8] font-mono font-bold px-2.5 py-1 rounded border border-[#233a69] transition text-[11px]"
         title="Nhấp để tua media đến mốc này"
       >
         ▶ {value}
-      </button>
+      </button>}
       <button
         type="button"
         onClick={onStartEdit}
@@ -322,8 +340,16 @@ function TaskTableRow({
   onUpdateField,
   onDelete,
   onSeek,
+  serverBacked = false,
+  transcripts = [],
+  onEvidenceClick,
 }) {
   const overdue = isDeadlineOverdue(task.deadline);
+  const evidenceRefs = task.sourceRefs?.length
+    ? task.sourceRefs
+    : task.sourceTranscriptId
+      ? [`TRANSCRIPT:${task.sourceTranscriptId}`]
+      : [];
 
   return (
     <tr
@@ -356,18 +382,24 @@ function TaskTableRow({
           onQuickSave={(val) => onQuickSaveContent(task._uid, val)}
           onCancel={onCancelEditCell}
         />
+        <EvidenceReferences references={evidenceRefs} transcripts={transcripts} onNavigate={onEvidenceClick} />
       </td>
 
       {/* Timestamp */}
       <td className="py-3.5 px-3 text-center whitespace-nowrap align-top">
-        <TaskTimestampCell
-          value={task.timestamp}
-          isEditing={editingField === 'timestamp'}
-          onStartEdit={() => onStartEditCell(task._uid, 'timestamp')}
-          onCommit={(val) => onCommitTimestamp(task._uid, val)}
-          onCancel={onCancelEditCell}
-          onSeek={onSeek}
-        />
+        {serverBacked && !task.timestamp ? (
+          <span className="text-slate-500">—</span>
+        ) : (
+          <TaskTimestampCell
+            value={task.timestamp}
+            isEditing={!serverBacked && editingField === 'timestamp'}
+            readOnly={serverBacked}
+            onStartEdit={() => onStartEditCell(task._uid, 'timestamp')}
+            onCommit={(val) => onCommitTimestamp(task._uid, val)}
+            onCancel={onCancelEditCell}
+            onSeek={onSeek}
+          />
+        )}
       </td>
 
       {/* Assignee */}
@@ -376,6 +408,10 @@ function TaskTableRow({
           aria-label={`Người thực hiện cho việc ${index + 1}`}
           value={task.assignee}
           onChange={(e) => onUpdateField(task._uid, 'assignee', e.target.value)}
+          disabled={serverBacked && Boolean(task.assigneeSpeakerId || task.assigneeUserId)}
+          title={serverBacked && (task.assigneeSpeakerId || task.assigneeUserId)
+            ? 'Người phụ trách đang liên kết với Speaker hoặc User; review-save giữ liên kết này.'
+            : undefined}
           className={`w-full rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#38bdf8] cursor-pointer transition [color-scheme:dark] ${
             task.assignee
               ? 'border border-[#1f3054] bg-[#0a1122] text-slate-200'
@@ -394,11 +430,19 @@ function TaskTableRow({
               {member}
             </option>
           ))}
+          {task.assignee && !availableMembers.includes(task.assignee) && (
+            <option value={task.assignee} className="bg-[#0b1325] text-slate-200 font-normal">
+              {task.assignee}
+            </option>
+          )}
         </select>
       </td>
 
       {/* Responsible */}
       <td className="py-3.5 px-4 whitespace-nowrap align-top">
+        {serverBacked ? (
+          <span className="text-slate-500" title="Backend review-save chưa hỗ trợ trường Người giám sát.">—</span>
+        ) : (
         <select
           aria-label={`Người giám sát cho việc ${index + 1}`}
           value={task.responsible}
@@ -414,6 +458,7 @@ function TaskTableRow({
             </option>
           ))}
         </select>
+        )}
       </td>
 
       {/* Deadline */}
@@ -421,10 +466,11 @@ function TaskTableRow({
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-1">
             <input
-              type="date"
+              type={serverBacked ? 'text' : 'date'}
               aria-label={`Hạn chót cho việc ${index + 1}`}
               value={task.deadline}
               onChange={(e) => onUpdateField(task._uid, 'deadline', e.target.value)}
+              placeholder={serverBacked ? 'YYYY-MM-DD hoặc ghi chú' : undefined}
               className={`w-full rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#38bdf8] transition [color-scheme:dark] cursor-pointer ${
                 overdue
                   ? 'border border-rose-500/60 bg-rose-950/30 text-rose-300'
@@ -453,6 +499,9 @@ function TaskTableRow({
 
       {/* Priority */}
       <td className="py-3.5 px-3 text-center whitespace-nowrap align-top">
+        {serverBacked ? (
+          <span className="rounded-lg border border-[#263653] bg-[#111b30] px-2.5 py-1.5 text-xs font-semibold text-slate-400">{task.priority || '—'}</span>
+        ) : (
         <select
           aria-label={`Độ ưu tiên cho việc ${index + 1}`}
           value={task.priority}
@@ -467,11 +516,12 @@ function TaskTableRow({
             </option>
           ))}
         </select>
+        )}
       </td>
 
       {/* Delete Row */}
       <td className="py-3.5 px-3 text-center whitespace-nowrap align-top">
-        <button
+        {!serverBacked && <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onDelete(task._uid)}
@@ -491,7 +541,7 @@ function TaskTableRow({
           >
             <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" />
           </svg>
-        </button>
+        </button>}
       </td>
     </tr>
   );
@@ -505,7 +555,11 @@ export default function TaskTableEditor({
   onSeekSegment,
   onSaveTasks,
   onTasksChange,
+  onDraftChange,
+  transcripts = [],
+  onEvidenceClick,
 }) {
+  const serverBacked = typeof onSaveTasks === 'function';
   const defaultTasks = useMemo(() => {
     const raw = Array.isArray(initialTasks)
       ? initialTasks
@@ -514,13 +568,13 @@ export default function TaskTableEditor({
   }, [initialTasks]);
 
   const baseTasks = useMemo(() => {
-    const loaded = loadMeetingTasks(meetingId, defaultTasks);
+    const loaded = serverBacked ? defaultTasks : loadMeetingTasks(meetingId, defaultTasks);
     return loaded.map((item, idx) => normalizeTask(item, idx));
-  }, [meetingId, defaultTasks]);
+  }, [meetingId, defaultTasks, serverBacked]);
 
   const [tasks, setTasks] = useState(baseTasks);
   const [savedSnapshot, setSavedSnapshot] = useState(baseTasks);
-  const [hasCustomSaved, setHasCustomSaved] = useState(() => hasSavedMeetingTasks(meetingId));
+  const [hasCustomSaved, setHasCustomSaved] = useState(() => !serverBacked && hasSavedMeetingTasks(meetingId));
   const [editingCell, setEditingCell] = useState(null); // { uid, field }
   const [rowErrors, setRowErrors] = useState({});
   const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'reset' | 'error'
@@ -530,12 +584,12 @@ export default function TaskTableEditor({
   useEffect(() => {
     setTasks(baseTasks);
     setSavedSnapshot(baseTasks);
-    setHasCustomSaved(hasSavedMeetingTasks(meetingId));
+    setHasCustomSaved(!serverBacked && hasSavedMeetingTasks(meetingId));
     setEditingCell(null);
     setRowErrors({});
     setSaveStatus('idle');
     setSaveError('');
-  }, [baseTasks, meetingId]);
+  }, [baseTasks, meetingId, serverBacked]);
 
   useEffect(() => {
     onTasksChange?.(tasks);
@@ -545,6 +599,10 @@ export default function TaskTableEditor({
     () => !areTasksEqual(tasks, savedSnapshot),
     [tasks, savedSnapshot]
   );
+
+  useEffect(() => {
+    onDraftChange?.(isDirty);
+  }, [isDirty, onDraftChange]);
 
   const canResetToAiDefault = useMemo(
     () => hasCustomSaved || !areTasksEqual(tasks, defaultTasks),
@@ -640,7 +698,8 @@ export default function TaskTableEditor({
       setSaveError('');
       const cleanPayload = serializeTasks(targetTasks);
       try {
-        if (typeof onSaveTasks === 'function') {
+        const persistedToBackend = typeof onSaveTasks === 'function';
+        if (persistedToBackend) {
           await onSaveTasks(cleanPayload);
         } else {
           await saveMeetingTasks(meetingId, cleanPayload);
@@ -651,7 +710,7 @@ export default function TaskTableEditor({
         );
         setTasks(nextSnapshot);
         setSavedSnapshot(nextSnapshot);
-        setSaveStatus('saved');
+        setSaveStatus(persistedToBackend ? 'saved' : 'draft-saved');
       } catch (err) {
         setSaveStatus('error');
         setSaveError(err?.message || 'Không thể lưu bảng công việc. Vui lòng thử lại.');
@@ -764,7 +823,7 @@ export default function TaskTableEditor({
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-          {canResetToAiDefault && (
+          {!serverBacked && canResetToAiDefault && (
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -776,24 +835,24 @@ export default function TaskTableEditor({
               Khôi phục gốc AI
             </button>
           )}
-          <button
+          {!serverBacked && <button
             type="button"
             onClick={handleAddTask}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#142340] hover:bg-[#1c3259] text-[#38bdf8] hover:text-white border border-[#243d70] text-xs font-semibold transition"
           >
             <span className="text-sm leading-none">+</span>
             <span>Thêm công việc</span>
-          </button>
+          </button>}
         </div>
       </div>
 
       {/* Dirty / Feedback Banner */}
-      {(isDirty || saveStatus === 'saved' || saveStatus === 'reset' || saveStatus === 'error') && (
+      {(isDirty || saveStatus === 'saved' || saveStatus === 'draft-saved' || saveStatus === 'reset' || saveStatus === 'error') && (
         <div
           className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs ${
             saveStatus === 'error'
               ? 'bg-rose-950/30 border-rose-500/40 text-rose-300'
-              : (saveStatus === 'saved' || saveStatus === 'reset') && !isDirty
+              : (saveStatus === 'saved' || saveStatus === 'draft-saved' || saveStatus === 'reset') && !isDirty
               ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-300'
               : 'bg-amber-950/25 border-amber-500/40 text-amber-300'
           }`}
@@ -803,6 +862,8 @@ export default function TaskTableEditor({
               ? saveError
               : saveStatus === 'saved' && !isDirty
               ? '✓ Đã lưu thay đổi bảng công việc.'
+              : saveStatus === 'draft-saved' && !isDirty
+              ? 'Đã lưu bản nháp trong trình duyệt; chưa lưu lên máy chủ.'
               : saveStatus === 'reset' && !isDirty
               ? '✓ Đã khôi phục bảng công việc gốc từ AI.'
               : `Có ${Math.max(1, modifiedRowCount)} thay đổi chưa lưu · Nhấn Ctrl+S để lưu nhanh.`}
@@ -876,6 +937,9 @@ export default function TaskTableEditor({
                   onUpdateField={updateTaskField}
                   onDelete={handleDeleteTask}
                   onSeek={handleSeek}
+                  serverBacked={serverBacked}
+                  transcripts={transcripts}
+                  onEvidenceClick={onEvidenceClick}
                 />
               ))
             )}

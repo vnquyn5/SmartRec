@@ -181,7 +181,7 @@ class ExportReportControllerTest {
         mvc.perform(get(ROUTE).param("format", "pdf")).andExpect(status().isForbidden());
         mvc.perform(get(ROUTE).param("format", "pdf").header(HttpHeaders.AUTHORIZATION, "Bearer malformed"))
                 .andExpect(status().isUnauthorized());
-        String guest = jwtService.generateGuestToken(UUID.randomUUID(), MEETING_ID,
+        String guest = jwtService.generateGuestToken(UUID.randomUUID(), MEETING_ID, null,
                 Date.from(Instant.now().plusSeconds(120)));
         mvc.perform(get(ROUTE).param("format", "csv").header(HttpHeaders.AUTHORIZATION, "Bearer " + guest))
                 .andExpect(status().isForbidden());

@@ -2,7 +2,7 @@ import axios from "axios";
 
 // Lấy từ file env hoặc dùng default
 export const API_BASE =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8082/api/v1";
+  import.meta.env?.VITE_API_BASE_URL || "http://localhost:8082/api/v1";
 
 export const api = axios.create({
   baseURL: API_BASE,

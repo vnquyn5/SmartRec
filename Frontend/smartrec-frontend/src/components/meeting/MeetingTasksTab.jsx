@@ -1,9 +1,49 @@
-import React from 'react';
-import EvidenceReferences from './EvidenceReferences';
-import { formatActionDeadline, getTasksViewState } from './meetingResults';
+import React, { useMemo } from 'react';
+import { getTasksViewState } from './meetingResults';
+import TaskTableEditor from './TaskTableEditor';
+import { formatTranscriptTime, mapTranscriptResults } from './transcriptData';
 
-export default function MeetingTasksTab({ tasks = [], transcripts = [], onEvidenceClick, hasSummary = false, aiStatus = 'processing', loading = false, error = '' }) {
+function toEditorTasks(tasks, transcripts) {
+  const segments = mapTranscriptResults({ transcripts });
+  const segmentById = new Map(segments.map((segment) => [String(segment.id), segment]));
+  return tasks.map((task) => {
+    const source = task.sourceTranscriptId == null
+      ? null
+      : segmentById.get(String(task.sourceTranscriptId));
+    return {
+      ...task,
+      content: task.title || '',
+      assignee: task.assigneeName || '',
+      responsible: '',
+      // Only show a timestamp when an Action Item links to a real transcript segment.
+      timestamp: source ? formatTranscriptTime(source.startTimeMs) : '',
+      deadline: task.dueDate
+        ? (() => {
+            const date = new Date(task.dueDate);
+            if (Number.isNaN(date.getTime())) return task.deadlineRaw || '';
+            const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+            return local.toISOString().slice(0, 10);
+          })()
+        : (task.deadlineRaw || ''),
+    };
+  });
+}
+
+export default function MeetingTasksTab({
+  meetingId,
+  tasks = [],
+  transcripts = [],
+  onEvidenceClick,
+  onSeekSegment,
+  onSaveTasks,
+  onDraftChange,
+  hasSummary = false,
+  aiStatus = 'processing',
+  loading = false,
+  error = '',
+}) {
   const viewState = getTasksViewState({ tasks, hasSummary, aiStatus, loading, error });
+  const editorTasks = useMemo(() => toEditorTasks(tasks, transcripts), [tasks, transcripts]);
 
   return (
     <div className="w-full min-w-0 flex flex-col gap-4">
@@ -22,37 +62,15 @@ export default function MeetingTasksTab({ tasks = [], transcripts = [], onEviden
       ) : viewState === 'loading' ? (
         <p role="status" className="rounded-xl border border-[#1e2742] bg-[#0c101d] px-4 py-5 text-sm text-slate-400">Đang tải nhiệm vụ…</p>
       ) : viewState === 'success' ? (
-        <ul className="flex flex-col gap-3">
-          {tasks.map((task, index) => {
-            const refs = task.sourceRefs?.length
-              ? task.sourceRefs
-              : task.sourceTranscriptId ? [`TRANSCRIPT:${task.sourceTranscriptId}`] : [];
-            return (
-              <li key={task.id} className="rounded-2xl border border-[#1b2742] bg-[#0d1526] p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <h4 className="text-sm font-semibold leading-relaxed text-slate-100">{index + 1}. {task.title}</h4>
-                  <span className="shrink-0 rounded-full border border-[#263653] bg-[#111b30] px-2 py-1 text-[10px] font-semibold text-slate-300">
-                    {task.status || 'OPEN'}
-                  </span>
-                </div>
-                <dl className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                  <div>
-                    <dt className="text-[10px] font-bold uppercase text-slate-500">Người phụ trách</dt>
-                    <dd className="mt-1 text-slate-300">{task.assigneeName || 'Chưa xác định'}</dd>
-                    {task.assigneeName && task.assignmentProvenance === 'FIRST_PERSON_COMMITMENT' && (
-                      <dd className="mt-1 text-[10px] text-sky-300">Cam kết được liên kết với người nói trong transcript</dd>
-                    )}
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-bold uppercase text-slate-500">Hạn chót</dt>
-                    <dd className="mt-1 text-slate-300">{formatActionDeadline(task) || 'Chưa có hạn chót'}</dd>
-                  </div>
-                </dl>
-                <EvidenceReferences references={refs} transcripts={transcripts} onNavigate={onEvidenceClick} />
-              </li>
-            );
-          })}
-        </ul>
+        <TaskTableEditor
+          meetingId={meetingId}
+          initialTasks={editorTasks}
+          onSeekSegment={onSeekSegment}
+          onSaveTasks={onSaveTasks}
+          onDraftChange={onDraftChange}
+          transcripts={transcripts}
+          onEvidenceClick={onEvidenceClick}
+        />
       ) : viewState === 'processing' ? (
         <p role="status" className="rounded-xl border border-[#1e2742] bg-[#0c101d] px-4 py-5 text-sm text-slate-400">Đang xử lý. Nhiệm vụ sẽ xuất hiện khi có kết quả AI.</p>
       ) : viewState === 'failed' ? (

@@ -15,6 +15,7 @@ import {
 } from "../../services/meetingService";
 import { mapSpeakerManagementSegments } from "../../components/meeting/transcriptData";
 import { mapMeetingResults } from "../../components/meeting/meetingResults";
+import { saveMeetingReview, renameSpeakerApi } from "../../services/meetingReviewService";
 import { subscribeToJobProgress } from "../../services/jobProgressSocket.js";
 import { acceptJobProgressMessage } from "../../services/jobProgressState.js";
 
@@ -67,6 +68,9 @@ export default function MeetingDetailPage() {
   const [refreshGeneration, setRefreshGeneration] = useState(0);
   const [shareMeeting, setShareMeeting] = useState(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [reviewSummaryDirty, setReviewSummaryDirty] = useState(false);
+  const [reviewTasksDirty, setReviewTasksDirty] = useState(false);
+  const [reviewRefreshWarning, setReviewRefreshWarning] = useState("");
   const activeMeetingIdRef = useRef(null);
   const requestedJobIdsRef = useRef(new Set());
   const resultsSnapshotRef = useRef(null);
@@ -75,6 +79,9 @@ export default function MeetingDetailPage() {
   useEffect(() => {
     setShareMeeting(null);
     setIsExportModalOpen(false);
+    setReviewSummaryDirty(false);
+    setReviewTasksDirty(false);
+    setReviewRefreshWarning("");
   }, [id]);
 
   const refresh = useCallback(
@@ -504,7 +511,7 @@ export default function MeetingDetailPage() {
         const nextName = speaker.name?.trim();
         const currentName = speaker.currentName || speaker.nameAtLoad || "";
         if (nextName && nextName !== currentName) {
-          await api.put(`/meetings/${id}/speakers/rename`, {
+          await renameSpeakerApi(id, {
             speakerId: speaker.speakerId || speaker.id,
             speakerLabel: speaker.originalLabel,
             newName: nextName,
@@ -519,6 +526,115 @@ export default function MeetingDetailPage() {
       throw error;
     }
   };
+
+  const persistReview = useCallback(async (summaryText, actionItems) => {
+    const current = resultsSnapshotRef.current;
+    const currentJobId = job?.id || meeting?.activeJobId;
+    if (meetingId !== id || meeting?.id !== id || !current || current.meetingId !== id || current.jobId !== currentJobId) {
+      throw new Error("Kết quả AI hiện tại không khớp Meeting/Job để lưu review.");
+    }
+    if (!COMPLETE_STATUSES.has(String(job?.status || current.jobStatus || "").toUpperCase())) {
+      throw new Error("Chỉ có thể lưu review cho Job hiện hành đã hoàn thành.");
+    }
+
+    setReviewRefreshWarning("");
+    await saveMeetingReview(id, currentJobId, { summary: summaryText, actionItems });
+
+    const updatedItems = new Map(actionItems.map((item) => [String(item.id), item]));
+    const locallyUpdated = {
+      ...current,
+      summary: { ...current.summary, executiveSummary: summaryText.trim() },
+      actionItems: current.actionItems.map((item) => {
+        const update = updatedItems.get(String(item.id));
+        if (!update) return item;
+        return {
+          ...item,
+          title: update.title,
+          ...(Object.hasOwn(update, "assigneeName") ? { assigneeName: update.assigneeName } : {}),
+          ...(Object.hasOwn(update, "dueDate") ? { dueDate: update.dueDate } : {}),
+          ...(Object.hasOwn(update, "deadlineRaw") ? { deadlineRaw: update.deadlineRaw } : {}),
+        };
+      }),
+    };
+    resultsSnapshotRef.current = locallyUpdated;
+    setResults(locallyUpdated);
+
+    try {
+      const refreshed = await api.get(`/meetings/${id}/jobs/${currentJobId}/results`);
+      if (refreshed?.meetingId !== id || refreshed?.jobId !== currentJobId) {
+        throw new Error("Kết quả tải lại không khớp Meeting/Job.");
+      }
+      const mapped = mapMeetingResults(refreshed);
+      resultsSnapshotRef.current = mapped;
+      setResults(mapped);
+    } catch {
+      setReviewRefreshWarning("Backend đã xác nhận lưu review (HTTP 204); màn hình đang hiển thị giá trị đã gửi vì chưa tải lại được kết quả mới nhất.");
+    }
+    return true;
+  }, [id, meetingId, meeting?.id, meeting?.activeJobId, job?.id, job?.status]);
+
+  const handleSaveReviewedSummary = useCallback(async (summaryText) => {
+    await persistReview(summaryText, []);
+    setReviewSummaryDirty(false);
+  }, [persistReview]);
+
+  const handleSaveReviewedTasks = useCallback(async (draftTasks) => {
+    const current = resultsSnapshotRef.current;
+    if (!current || !Array.isArray(current.actionItems)) {
+      throw new Error("Không có Action Items từ Backend để review.");
+    }
+    const serverItems = new Map(current.actionItems.map((item) => [String(item.id), item]));
+    const drafts = Array.isArray(draftTasks) ? draftTasks : [];
+    const draftIds = drafts.map((item) => String(item.id || ''));
+    if (drafts.length !== current.actionItems.length
+      || new Set(draftIds).size !== current.actionItems.length
+      || drafts.some((item) => !item.id || !serverItems.has(String(item.id)))) {
+      throw new Error("Backend review-save hiện chỉ hỗ trợ sửa Action Items có sẵn; thêm/xóa item chưa được hỗ trợ.");
+    }
+
+    const actionItems = drafts.map((draft) => {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(draft.id))) {
+        throw new Error("Action Item thiếu ID Backend hợp lệ nên không thể lưu review.");
+      }
+      const original = serverItems.get(String(draft.id));
+      const update = { id: draft.id, title: String(draft.content || "").trim() };
+      if (!update.title) {
+        throw new Error("Tên Action Item không được để trống.");
+      }
+      const nextAssignee = String(draft.assignee || "").trim() || null;
+      if (nextAssignee !== (original.assigneeName || null)) {
+        if (original.assigneeSpeakerId || original.assigneeUserId) {
+          throw new Error("Người phụ trách này đang liên kết với Speaker/User và không thể đổi tên từ Action Item.");
+        }
+        update.assigneeName = nextAssignee;
+      }
+
+      const originalDue = original.dueDate
+        ? (() => {
+            const date = new Date(original.dueDate);
+            if (Number.isNaN(date.getTime())) return "";
+            const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+            return local.toISOString().slice(0, 10);
+          })()
+        : (original.deadlineRaw || "");
+      const nextDue = String(draft.deadline || "").trim();
+      if (nextDue !== originalDue) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(nextDue)) {
+          const parsed = new Date(`${nextDue}T00:00:00`);
+          if (Number.isNaN(parsed.getTime())) throw new Error("Ngày hạn chót không hợp lệ.");
+          update.dueDate = parsed.toISOString();
+          update.deadlineRaw = null;
+        } else {
+          update.dueDate = null;
+          update.deadlineRaw = nextDue || null;
+        }
+      }
+      return update;
+    });
+
+    await persistReview(current.summary?.executiveSummary || "", actionItems);
+    setReviewTasksDirty(false);
+  }, [persistReview]);
 
   const isCurrentMeeting = meetingId === id && meeting?.id === id;
   const currentSpeakers =
@@ -733,6 +849,19 @@ export default function MeetingDetailPage() {
           }
           startingProcess={startingProcess}
           retrying={retrying}
+          reviewRefreshWarning={reviewRefreshWarning}
+          onSaveSummary={
+            displayState === "completed" && results?.meetingId === id && results?.jobId === (job?.id || meeting?.activeJobId)
+              ? handleSaveReviewedSummary
+              : undefined
+          }
+          onSummaryDraftChange={setReviewSummaryDirty}
+          onSaveTasks={
+            displayState === "completed" && results?.meetingId === id && results?.jobId === (job?.id || meeting?.activeJobId)
+              ? handleSaveReviewedTasks
+              : undefined
+          }
+          onTasksDraftChange={setReviewTasksDirty}
           onSaveSpeakers={
             displayState === "completed" && !speakerError
               ? handleSaveSpeakers
@@ -752,6 +881,20 @@ export default function MeetingDetailPage() {
         onClose={() => setIsExportModalOpen(false)}
         meeting={meeting || { id, fileName, title: fileName }}
         speakers={currentSpeakers}
+        speakerNameMap={Object.fromEntries(currentSpeakers.map((speaker) => [speaker.id, speaker.name]))}
+        summaryList={results?.summary?.executiveSummary
+          ? [{ heading: "Executive Summary", content: results.summary.executiveSummary }]
+          : []}
+        tasks={(results?.actionItems || []).map((task) => ({
+          id: task.id,
+          content: task.title,
+          assignee: task.assigneeName || "",
+          responsible: "",
+          deadline: task.dueDate || task.deadlineRaw || "",
+        }))}
+        ocrSlides={[]}
+        transcripts={results?.transcripts || []}
+        hasUnsavedReviewChanges={reviewSummaryDirty || reviewTasksDirty}
         defaultAuthorName={user?.name || ""}
       />
     </div>

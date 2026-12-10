@@ -22,6 +22,14 @@ function formatDateTime(value) {
   });
 }
 
+function formatMetric(value, digits = 0) {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  return Number(value).toLocaleString('vi-VN', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
 function UsageLogDetailModal({ log, onClose }) {
   useEffect(() => {
     if (!log) return undefined;
@@ -79,7 +87,7 @@ function UsageLogDetailModal({ log, onClose }) {
           <div className="rounded-xl bg-[#11182c] border border-[#1b2742] p-3">
             <div className="text-slate-400 text-[11px]">Runtime / Fallback</div>
             <div className="mt-0.5 font-semibold text-white">
-              {log.runtime === 'local' ? 'Local' : 'External API'}{' '}
+              {log.runtime === 'local' ? 'Local' : log.runtime === 'external_api' ? 'External API' : 'Unknown runtime'}{' '}
               {log.fallbackUsed && (
                 <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-500/40">
                   Fallback Used
@@ -91,9 +99,9 @@ function UsageLogDetailModal({ log, onClose }) {
           <div className="rounded-xl bg-[#11182c] border border-[#1b2742] p-3">
             <div className="text-slate-400 text-[11px]">Tokens (Input / Output)</div>
             <div className="font-mono text-white font-semibold mt-0.5">
-              {(log.totalTokens || 0).toLocaleString()}{' '}
+              {formatMetric(log.totalTokens)}{' '}
               <span className="text-slate-400 font-normal">
-                ({(log.inputTokens || 0).toLocaleString()} / {(log.outputTokens || 0).toLocaleString()})
+                ({formatMetric(log.inputTokens)} / {formatMetric(log.outputTokens)})
               </span>
             </div>
           </div>
@@ -101,14 +109,14 @@ function UsageLogDetailModal({ log, onClose }) {
           <div className="rounded-xl bg-[#11182c] border border-[#1b2742] p-3">
             <div className="text-slate-400 text-[11px]">Chi phí ước tính</div>
             <div className="font-mono text-amber-300 font-bold mt-0.5">
-              ${Number(log.estimatedCost || 0).toFixed(5)}
+              {log.estimatedCost == null ? 'Unavailable' : `$${Number(log.estimatedCost).toFixed(5)}`}
             </div>
           </div>
 
           <div className="rounded-xl bg-[#11182c] border border-[#1b2742] p-3">
             <div className="text-slate-400 text-[11px]">Thời gian xử lý</div>
             <div className="font-mono text-white font-semibold mt-0.5">
-              {Number(log.processingTime || 0).toFixed(2)}s
+              {log.processingTime == null ? '—' : `${Number(log.processingTime).toFixed(2)}s`}
             </div>
           </div>
 
@@ -138,7 +146,7 @@ function UsageLogDetailModal({ log, onClose }) {
 
 export default function AIUsageDashboard({
   usageData,
-  policy,
+  error,
   filters,
   loading = false,
   onFiltersChange,
@@ -149,6 +157,7 @@ export default function AIUsageDashboard({
   const summary = usageData?.summary || {};
   const logs = usageData?.logs || [];
   const availableModels = usageData?.availableModels || [];
+  const metricCount = (value) => (!usageData || error ? '—' : formatMetric(value));
 
   useEffect(() => {
     setPage(1);
@@ -158,19 +167,26 @@ export default function AIUsageDashboard({
   const safePage = Math.min(page, totalPages);
   const pagedLogs = logs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  const budgetUsd = Number(policy?.monthlyBudgetUsd) || 50;
-  const budgetPct = Math.min(100, Math.round(((summary.totalCost || 0) / budgetUsd) * 100));
-  const isNearBudget = budgetPct >= (Number(policy?.alertThresholdPct) || 80);
-
-  const tokenQuota = Number(policy?.monthlyTokenQuota) || 2000000;
-  const tokenPct = Math.min(100, Math.round(((summary.totalTokens || 0) / tokenQuota) * 100));
-
   const updateFilter = (patch) => {
     onFiltersChange?.({ ...filters, ...patch });
   };
 
   return (
     <div className="flex flex-col gap-5">
+      {error && (
+        <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-950/25 px-4 py-3 text-sm text-rose-200">
+          {error.status === 401
+            ? 'Phiên đăng nhập không hợp lệ. Đăng nhập lại để xem usage.'
+            : error.status === 403
+              ? 'Tài khoản hiện tại không có quyền xem AI Usage.'
+              : error.message || 'Không thể tải dữ liệu AI Usage từ Backend.'}
+        </p>
+      )}
+      {!loading && !error && logs.length === 0 && (
+        <p role="status" className="rounded-xl border border-[#1e2742] bg-[#0c101d] px-4 py-3 text-sm text-slate-300">
+          Backend chưa có bản ghi AI Usage cho workspace này.
+        </p>
+      )}
       {/* Filter Toolbar */}
       <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-4 flex flex-wrap items-center gap-3 text-xs">
         <div className="inline-flex rounded-xl bg-[#090f1d] border border-[#1d2b4a] p-1">
@@ -252,59 +268,24 @@ export default function AIUsageDashboard({
         <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-4 shadow-md">
           <div className="text-[11px] font-medium text-slate-400">Tổng Tokens Tiêu thụ</div>
           <div className="text-xl font-bold font-mono text-white mt-1.5">
-            {loading ? '...' : (summary.totalTokens || 0).toLocaleString()}
+            {loading ? '...' : formatMetric(summary.totalTokens)}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">
-            In: {(summary.inputTokens || 0).toLocaleString()} · Out:{' '}
-            {(summary.outputTokens || 0).toLocaleString()}
-          </div>
-          <div className="mt-2.5 w-full h-1.5 rounded-full bg-[#152037] overflow-hidden">
-            <div className="h-full bg-[#38bdf8]" style={{ width: `${Math.max(2, tokenPct)}%` }} />
+            In: {formatMetric(summary.inputTokens)} · Out: {formatMetric(summary.outputTokens)}
           </div>
           <div className="text-[10px] text-slate-500 mt-1">
-            {tokenPct}% / {tokenQuota.toLocaleString()} quota tháng
+            Số liệu lấy từ các bản ghi đã lưu trên Backend.
           </div>
         </div>
 
-        {/* KPI 2: Estimated Cost ($0 Local highlight) */}
-        <div
-          className={`rounded-2xl border p-4 shadow-md ${
-            isNearBudget
-              ? 'border-amber-500/50 bg-amber-950/15'
-              : (summary.totalCost || 0) === 0
-              ? 'border-emerald-500/40 bg-emerald-950/10'
-              : 'border-[#1b2640] bg-[#0c1324]'
-          }`}
-        >
+        {/* KPI 2: only display costs recorded by Backend */}
+        <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-4 shadow-md">
           <div className="text-[11px] font-medium text-slate-400">Chi phí Ước tính</div>
-          <div
-            className={`text-xl font-bold font-mono mt-1.5 ${
-              (summary.totalCost || 0) === 0 ? 'text-emerald-300' : 'text-amber-300'
-            }`}
-          >
-            {loading
-              ? '...'
-              : (summary.totalCost || 0) === 0
-              ? '$0.00 (Local)'
-              : `$${Number(summary.totalCost || 0).toFixed(4)}`}
+          <div className="text-xl font-bold font-mono text-amber-300 mt-1.5">
+            {loading ? '...' : summary.totalCost == null ? 'Unavailable' : `$${Number(summary.totalCost).toFixed(4)}`}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">
-            Ngân sách: ${budgetUsd}/tháng · Tiết kiệm ~${Number(summary.estimatedLocalSavingsUsd || 0).toFixed(4)}
-          </div>
-          <div className="mt-2.5 w-full h-1.5 rounded-full bg-[#152037] overflow-hidden">
-            <div
-              className={`h-full ${
-                isNearBudget
-                  ? 'bg-rose-400'
-                  : (summary.totalCost || 0) === 0
-                  ? 'bg-emerald-400'
-                  : 'bg-amber-400'
-              }`}
-              style={{ width: `${Math.max(2, budgetPct)}%` }}
-            />
-          </div>
-          <div className="text-[10px] text-slate-500 mt-1">
-            Đã dùng {budgetPct}% ngân sách
+            Chỉ tính khi mọi bản ghi có ước tính chi phí do Backend lưu.
           </div>
         </div>
 
@@ -312,13 +293,13 @@ export default function AIUsageDashboard({
         <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-4 shadow-md">
           <div className="text-[11px] font-medium text-slate-400">Tỷ lệ Cloud Fallback</div>
           <div className="text-xl font-bold font-mono text-[#38bdf8] mt-1.5">
-            {loading ? '...' : `${Number(summary.fallbackRate || 0).toFixed(1)}%`}
+            {loading ? '...' : summary.fallbackRate == null ? '—' : `${Number(summary.fallbackRate).toFixed(1)}%`}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">
-            {summary.fallbackCount || 0} / {summary.totalJobs || 0} jobs dùng fallback
+            {metricCount(summary.fallbackCount)} / {metricCount(summary.totalJobs)} jobs dùng fallback
           </div>
           <div className="text-[10px] text-emerald-400 mt-3">
-            {summary.localJobs || 0} jobs chạy nội bộ hoàn toàn
+            {metricCount(summary.localJobs)} local · {metricCount(summary.cloudJobs)} external · {metricCount(summary.unknownRuntimeJobs)} chưa rõ runtime
           </div>
         </div>
 
@@ -326,14 +307,14 @@ export default function AIUsageDashboard({
         <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-4 shadow-md">
           <div className="text-[11px] font-medium text-slate-400">Hiệu năng & Tài nguyên TB</div>
           <div className="text-xl font-bold font-mono text-white mt-1.5">
-            {loading ? '...' : `${Number(summary.avgProcessingTime || 0).toFixed(2)}s`}
+            {loading ? '...' : summary.avgProcessingTime == null ? '—' : `${Number(summary.avgProcessingTime).toFixed(2)}s`}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">
-            CPU: {Number(summary.avgCpuUsage || 0).toFixed(1)}% · RAM:{' '}
-            {Math.round(summary.avgRamUsage || 0)}MB
+            CPU: {summary.avgCpuUsage == null ? '—' : `${Number(summary.avgCpuUsage).toFixed(1)}%`} · RAM:{' '}
+            {summary.avgRamUsage == null ? '—' : `${Math.round(summary.avgRamUsage)}MB`}
           </div>
           <div className="text-[10px] text-sky-400 mt-3">
-            VRAM TB: {summary.avgVramUsage > 0 ? `${(summary.avgVramUsage / 1024).toFixed(2)} GB` : 'CPU Only'}
+            VRAM TB: {summary.avgVramUsage == null ? '—' : `${(summary.avgVramUsage / 1024).toFixed(2)} GB`}
           </div>
         </div>
 
@@ -341,13 +322,13 @@ export default function AIUsageDashboard({
         <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-4 shadow-md">
           <div className="text-[11px] font-medium text-slate-400">Độ ổn định Job AI</div>
           <div className="text-xl font-bold font-mono text-emerald-400 mt-1.5">
-            {loading ? '...' : `${Number(summary.successRate || 0).toFixed(1)}%`}
+            {loading ? '...' : summary.successRate == null ? '—' : `${Number(summary.successRate).toFixed(1)}%`}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">
-            {summary.successJobs || 0} thành công · {summary.failedJobs || 0} lỗi
+            {metricCount(summary.successJobs)} thành công · {metricCount(summary.failedJobs)} lỗi
           </div>
           <div className="text-[10px] text-slate-500 mt-3">
-            Tổng {summary.totalJobs || 0} lượt thực thi model
+            Tổng {metricCount(summary.totalJobs)} lượt thực thi model
           </div>
         </div>
       </div>
@@ -371,7 +352,7 @@ export default function AIUsageDashboard({
             </p>
           </div>
           <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#13223d] text-[#38bdf8] border border-[#233866]">
-            {logs.length} bản ghi
+            {error ? '—' : logs.length} bản ghi
           </span>
         </div>
 
@@ -394,7 +375,7 @@ export default function AIUsageDashboard({
               {pagedLogs.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-10 text-center text-slate-400">
-                    Không tìm thấy nhật ký AI Usage phù hợp với bộ lọc.
+                    {error ? 'Nhật ký không khả dụng do lỗi kết nối Backend.' : 'Không tìm thấy nhật ký AI Usage phù hợp với bộ lọc.'}
                   </td>
                 </tr>
               ) : (
@@ -430,32 +411,36 @@ export default function AIUsageDashboard({
                             ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
                             : log.runtime === 'local'
                             ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
-                            : 'border-sky-500/30 bg-sky-950/30 text-sky-300'
+                            : log.runtime === 'external_api'
+                              ? 'border-sky-500/30 bg-sky-950/30 text-sky-300'
+                              : 'border-slate-500/30 bg-slate-950/30 text-slate-300'
                         }`}
                       >
                         {log.fallbackUsed
                           ? 'Fallback Cloud'
                           : log.runtime === 'local'
                           ? 'Local'
-                          : 'Cloud API'}
+                          : log.runtime === 'external_api'
+                            ? 'External API'
+                            : 'Unknown runtime'}
                       </span>
                     </td>
 
                     <td className="py-3.5 px-3 text-right font-mono text-white whitespace-nowrap">
-                      {(log.totalTokens || 0).toLocaleString()}
+                      {formatMetric(log.totalTokens)}
                     </td>
 
                     <td className="py-3.5 px-3 text-right font-mono text-slate-300 whitespace-nowrap">
-                      {Number(log.processingTime || 0).toFixed(2)}s
+                      {log.processingTime == null ? '—' : `${Number(log.processingTime).toFixed(2)}s`}
                     </td>
 
                     <td className="py-3.5 px-3 text-right font-mono text-slate-300 whitespace-nowrap">
                       {log.cpuUsage != null ? `${log.cpuUsage}%` : '—'} /{' '}
-                      {log.vramUsage != null ? `${(log.vramUsage / 1024).toFixed(1)}G` : 'CPU'}
+                      {log.vramUsage != null ? `${(log.vramUsage / 1024).toFixed(1)}G` : '—'}
                     </td>
 
                     <td className="py-3.5 px-3 text-right font-mono text-amber-300 whitespace-nowrap">
-                      ${Number(log.estimatedCost || 0).toFixed(4)}
+                      {log.estimatedCost == null ? '—' : `$${Number(log.estimatedCost).toFixed(4)}`}
                     </td>
 
                     <td className="py-3.5 px-4 text-center whitespace-nowrap">
@@ -463,10 +448,12 @@ export default function AIUsageDashboard({
                         className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
                           log.status === 'failed'
                             ? 'bg-rose-950/40 border-rose-500/40 text-rose-300'
-                            : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                            : log.status === 'success'
+                              ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                              : 'bg-slate-950/40 border-slate-500/40 text-slate-300'
                         }`}
                       >
-                        {log.status === 'failed' ? 'Failed' : 'Success'}
+                        {log.status === 'failed' ? 'Failed' : log.status === 'success' ? 'Success' : 'Unknown'}
                       </span>
                     </td>
                   </tr>

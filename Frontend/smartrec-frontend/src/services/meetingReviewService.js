@@ -44,13 +44,27 @@ export function loadMeetingTasks(meetingId, fallbackTasks = []) {
   return Array.isArray(saved) ? saved : fallbackTasks;
 }
 
-/**
- * Persists edited task matrix rows for a meeting.
- * Designed as an async adapter so a backend PUT endpoint can replace localStorage later.
- */
+/** Saves an authenticated human review through the persist-and-audit Backend endpoint. */
+export async function saveMeetingReview(meetingId, jobId, { summary, actionItems = [] } = {}) {
+  if (!meetingId || !jobId) {
+    throw new Error('Thiếu Meeting ID hoặc Job ID để lưu review.');
+  }
+  if (typeof summary !== 'string' || !summary.trim()) {
+    throw new Error('Tóm tắt review không được để trống.');
+  }
+  return httpClient.post(`/meetings/${encodeURIComponent(meetingId)}/review-save`, {
+    jobId,
+    summary: { executiveSummary: summary.trim() },
+    actionItems,
+  });
+}
+
+/** Persists task edits as a local draft only; this is not Backend review persistence. */
 export async function saveMeetingTasks(meetingId, tasks) {
   const normalized = Array.isArray(tasks) ? tasks : [];
-  writeStorageJson(buildKey('tasks', meetingId), normalized);
+  if (!writeStorageJson(buildKey('tasks', meetingId), normalized)) {
+    throw new Error('Không thể lưu bản nháp công việc trên trình duyệt này.');
+  }
   return normalized;
 }
 
@@ -121,11 +135,12 @@ export function saveSpeakerNameOverrides(meetingId, nameMap) {
 /**
  * Calls the backend speaker rename endpoint for a persisted meeting.
  */
-export async function renameSpeakerApi(meetingId, { speakerLabel, newName }) {
+export async function renameSpeakerApi(meetingId, { speakerId, speakerLabel, newName }) {
   if (!meetingId) {
     throw new Error('Thiếu mã cuộc họp để đổi tên người nói.');
   }
   return httpClient.put(`/meetings/${meetingId}/speakers/rename`, {
+    ...(speakerId ? { speakerId } : {}),
     speakerLabel,
     newName,
   });

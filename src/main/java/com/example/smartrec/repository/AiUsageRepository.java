@@ -11,10 +11,28 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.example.smartrec.entity.AiUsage;
+import com.example.smartrec.model.dto.AiUsageDashboardEntry;
 
 public interface AiUsageRepository extends JpaRepository<AiUsage, UUID> {
 
     Optional<AiUsage> findFirstByJobIdOrderByCreatedAtAsc(UUID jobId);
+
+    /** Returns only telemetry attached to meetings owned by the authenticated workspace user. */
+    @Query("""
+            select new com.example.smartrec.model.dto.AiUsageDashboardEntry(
+                u.id, u.jobId, j.meetingId, m.title, u.modelName, u.modelVersion, u.provider, u.taskType,
+                u.inputTokens, u.outputTokens, u.totalTokens, u.processingTime,
+                u.cpuUsage, u.ramUsage, u.vramUsage, u.status, u.fallbackUsed,
+                u.estimatedCost, u.errorCode, u.createdAt)
+            from AiUsage u
+            join Job j on j.id = u.jobId
+            join Meeting m on m.id = j.meetingId
+            where m.workspace_id = :workspaceId
+              and (u.meetingId is null or u.meetingId = j.meetingId)
+            order by u.createdAt desc, u.id desc
+            """)
+    java.util.List<AiUsageDashboardEntry> findDashboardEntriesByWorkspaceId(
+            @Param("workspaceId") UUID workspaceId);
 
     /**
      * Projection cho một hàng kết quả SQL. Số lượt thành công là mốc để kiểm tra độ đầy đủ

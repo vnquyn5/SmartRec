@@ -19,6 +19,10 @@ export default function MeetingDetail({
   mediaRef: suppliedMediaRef,
   speakers = [],
   onSaveSpeakers,
+  onSaveSummary,
+  onSummaryDraftChange,
+  onSaveTasks,
+  onTasksDraftChange,
   aiStatus = 'processing',
   jobLoading,
   aiError,
@@ -32,6 +36,7 @@ export default function MeetingDetail({
   retrying,
   speakerError,
   speakerLoading,
+  reviewRefreshWarning = "",
   results,
   resultsLoading,
   resultsError
@@ -76,6 +81,11 @@ export default function MeetingDetail({
 
   return (
     <div className="w-full min-w-0 flex-1 min-h-0 flex flex-col gap-3">
+      {reviewRefreshWarning && (
+        <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-200">
+          {reviewRefreshWarning}
+        </p>
+      )}
       <div className="w-full flex items-center justify-between gap-4 shrink-0">
         <MeetingSearchBar
           transcripts={searchTranscripts}
@@ -105,11 +115,16 @@ export default function MeetingDetail({
         <div className="w-full min-w-0 min-h-[520px] xl:min-h-0 xl:h-full flex flex-col overflow-hidden">
           <MeetingTabs
             fileType={fileType}
+            meetingId={meeting?.id}
             speakers={speakers}
             mediaRef={mediaRef}
             onSeekSegment={seekToSegment}
             onEvidenceClick={navigateToEvidence}
             onSaveSpeakers={onSaveSpeakers}
+            onSaveSummary={onSaveSummary}
+            onSummaryDraftChange={onSummaryDraftChange}
+            onSaveTasks={onSaveTasks}
+            onTasksDraftChange={onTasksDraftChange}
             aiStatus={aiStatus}
             progressPercent={progressPercent}
             currentStage={currentStage}

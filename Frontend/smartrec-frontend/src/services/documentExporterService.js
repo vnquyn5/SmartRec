@@ -1,12 +1,4 @@
-import mockSummaryData from '../mocks/mock_summary.json';
-import mockSttData from '../mocks/mock_stt.json';
-import mockOcrData from '../mocks/mock_ocr.json';
-import {
-  loadMeetingTasks,
-  loadSpeakerNameOverrides,
-  loadTranscriptOverrides,
-} from './meetingReviewService.js';
-import { formatTimestamp, parseTimeToSeconds } from '../utils/timeFormat.js';
+import { formatTimestamp } from '../utils/timeFormat.js';
 
 export const EXPORT_TEMPLATES = [
   {
@@ -153,12 +145,6 @@ export function groupSpeakerSegments(segments = []) {
     }));
 }
 
-function makeUniqueChunkKey(baseKey, seenCounts) {
-  const count = (seenCounts.get(baseKey) || 0) + 1;
-  seenCounts.set(baseKey, count);
-  return count === 1 ? baseKey : `${baseKey}#${count}`;
-}
-
 function formatDurationLabel(seconds) {
   const value = Number(seconds);
   if (!Number.isFinite(value) || value <= 0) return '—';
@@ -192,70 +178,30 @@ function formatDateDisplay(value) {
   });
 }
 
-function buildResolvedTranscript({ meetingId, speakers = [], speakerNameMap = {} }) {
-  const overrides = loadTranscriptOverrides(meetingId);
-  const rawList = Array.isArray(mockSttData)
-    ? mockSttData
-    : mockSttData?.mock_stt || [];
-  const seenCounts = new Map();
-
-  if (Array.isArray(speakers) && speakers.length > 0) {
-    return speakers
-      .flatMap((spk) =>
-        (spk.segments || []).map((seg) => ({
-          speakerId: spk.id,
-          speakerName:
-            speakerNameMap[spk.id] || spk.name || spk.originalLabel || spk.id,
-          timeStart: seg.start || formatTimestamp(seg.startSeconds || 0),
-          timeEnd: seg.end || formatTimestamp(seg.endSeconds || 0),
-          seconds: Number(seg.startSeconds) || 0,
-          baseChunkKey: `${spk.id}-${seg.startSeconds}-${seg.endSeconds}`,
-          rawText: seg.text || '',
-        }))
-      )
-      .sort((a, b) => a.seconds - b.seconds)
-      .map((chunk, index) => {
-        const fallbackItem = rawList[index % Math.max(1, rawList.length)];
-        const chunkKey = makeUniqueChunkKey(chunk.baseChunkKey, seenCounts);
-        const originalText = chunk.rawText || fallbackItem?.text || '';
-        const text =
-          overrides[chunkKey] !== undefined ? overrides[chunkKey] : originalText;
-        return {
-          id: index + 1,
-          chunkKey,
-          speakerId: chunk.speakerId,
-          speakerName:
-            speakerNameMap[chunk.speakerId] ||
-            chunk.speakerName ||
-            fallbackItem?.speaker_name_temp ||
-            chunk.speakerId,
-          timeStart: chunk.timeStart,
-          timeEnd: chunk.timeEnd,
-          text: String(text || '').trim(),
-          edited: overrides[chunkKey] !== undefined,
-        };
-      });
-  }
-
-  return rawList.map((item, index) => {
-    const speakerId = item.speaker_id || `Speaker ${(index % 3) + 1}`;
-    const baseKey = `${item.speaker_id || index}-${item.timestamp_start}-${item.timestamp_end}`;
-    const chunkKey = makeUniqueChunkKey(baseKey, seenCounts);
-    const originalText = item.text || '';
-    const text = overrides[chunkKey] !== undefined ? overrides[chunkKey] : originalText;
-    return {
-      id: index + 1,
-      chunkKey,
-      speakerId,
-      speakerName:
-        speakerNameMap[speakerId] || item.speaker_name_temp || speakerId,
-      timeStart: item.timestamp_start || '00:00',
-      timeEnd: item.timestamp_end || '00:05',
-      seconds: parseTimeToSeconds(item.timestamp_start),
-      text: String(text || '').trim(),
-      edited: overrides[chunkKey] !== undefined,
-    };
-  });
+function buildResolvedTranscript({ transcripts = [], speakers = [], speakerNameMap = {} }) {
+  const names = new Map(speakers.map((speaker) => [String(speaker.id), speaker.name || speaker.originalLabel || '']));
+  return transcripts
+    .filter((segment) => segment?.id != null
+      && Number.isFinite(Number(segment.startTimeMs))
+      && Number.isFinite(Number(segment.endTimeMs))
+      && typeof segment.textContent === 'string')
+    .map((segment) => {
+      const speakerId = segment.speakerId == null ? null : String(segment.speakerId);
+      const startSeconds = Number(segment.startTimeMs) / 1000;
+      const endSeconds = Number(segment.endTimeMs) / 1000;
+      return {
+        id: segment.id,
+        speakerId,
+        speakerName: speakerNameMap[speakerId] || names.get(speakerId)
+          || segment.speakerLabel || 'Speaker chưa xác định',
+        timeStart: formatTimestamp(startSeconds),
+        timeEnd: formatTimestamp(endSeconds),
+        seconds: startSeconds,
+        text: segment.textContent.trim(),
+        edited: false,
+      };
+    })
+    .sort((left, right) => left.seconds - right.seconds);
 }
 
 export function buildExportDocumentModel({
@@ -265,12 +211,11 @@ export function buildExportDocumentModel({
   summaryList,
   tasks,
   ocrSlides,
+  transcripts = [],
   config = DEFAULT_EXPORT_CONFIG,
 } = {}) {
-  const meetingId = meeting?.id || 'demo-meeting';
-  const storedSpeakerMap = loadSpeakerNameOverrides(meetingId);
+  const meetingId = meeting?.id || 'meeting';
   const mergedSpeakerMap = {
-    ...storedSpeakerMap,
     ...(providedSpeakerMap || {}),
   };
 
@@ -278,24 +223,16 @@ export function buildExportDocumentModel({
     String(config.documentTitle || '').trim() ||
     meeting?.fileName ||
     meeting?.title ||
-    'Q4_Product_Roadmap_Review_Meeting';
+    'Biên bản cuộc họp';
 
-  const resolvedSummary = Array.isArray(summaryList)
-    ? summaryList
-    : mockSummaryData?.summary || [];
+  const resolvedSummary = Array.isArray(summaryList) ? summaryList : [];
 
-  const resolvedTasks = Array.isArray(tasks)
-    ? tasks
-    : loadMeetingTasks(meetingId, mockSummaryData?.task || []);
+  const resolvedTasks = Array.isArray(tasks) ? tasks : [];
 
-  const resolvedOcr = Array.isArray(ocrSlides)
-    ? ocrSlides
-    : Array.isArray(mockOcrData)
-      ? mockOcrData
-      : [];
+  const resolvedOcr = Array.isArray(ocrSlides) ? ocrSlides : [];
 
   const resolvedTranscript = buildResolvedTranscript({
-    meetingId,
+    transcripts: Array.isArray(transcripts) ? transcripts : [],
     speakers,
     speakerNameMap: mergedSpeakerMap,
   });
