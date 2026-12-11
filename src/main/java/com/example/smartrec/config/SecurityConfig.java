@@ -53,6 +53,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/jobs/dlq").authenticated()
                 .requestMatchers(HttpMethod.GET, "/jobs/*").permitAll()
                 .requestMatchers(HttpMethod.POST, "/meetings/*/slides/metadata").permitAll()
+                .requestMatchers(HttpMethod.GET, "/meetings/files/access").permitAll()
                 .requestMatchers("/meetings/upload").authenticated()
                 .requestMatchers("/meetings", "/meetings/**").authenticated()
                 .requestMatchers("/folders", "/folders/**").authenticated()

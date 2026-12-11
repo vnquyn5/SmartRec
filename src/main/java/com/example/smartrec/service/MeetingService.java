@@ -9,6 +9,7 @@ import com.example.smartrec.model.dto.MeetingFilterRequest;
 import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.model.dto.MeetingPlaybackResponse;
 import com.example.smartrec.model.dto.PageResponse;
+import com.example.smartrec.model.dto.PresignedAccessTokenResponse;
 import com.example.smartrec.model.dto.RenameFileRequest;
 
 public interface MeetingService {
@@ -17,6 +18,14 @@ public interface MeetingService {
             String mimeType,
             Long fileSizeBytes,
             InputStream inputStream) {
+    }
+
+    record MeetingAccessFile(
+            String fileName,
+            String mimeType,
+            Long fileSizeBytes,
+            InputStream inputStream,
+            boolean inline) {
     }
 
     PageResponse<MeetingResponseDTO> findMeetings(MeetingFilterRequest request);
@@ -30,6 +39,12 @@ public interface MeetingService {
     MeetingDownloadFile getDownloadFile(UUID meetingId);
 
     MeetingPlaybackResponse getPlaybackUrl(UUID meetingId);
+
+    MeetingPlaybackResponse getDownloadUrl(UUID meetingId, Integer ttlSeconds);
+
+    PresignedAccessTokenResponse createAccessToken(UUID meetingId, Integer ttlSeconds, String purpose);
+
+    MeetingAccessFile accessFileByToken(String token);
 
     void writeMeetingsZip(List<UUID> meetingIds, OutputStream outputStream);
 }

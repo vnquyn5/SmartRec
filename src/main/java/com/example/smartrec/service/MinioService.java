@@ -19,11 +19,15 @@ public interface MinioService {
 
     String presignGetObject(String bucketName, String objectKey);
 
+    String presignGetObject(String bucketName, String objectKey, int expirySeconds);
+
     void upLoad(MultipartFile file, String object_key) throws Exception;
 
     String presignPutObject(String objectKey, int expirySeconds) throws Exception;
 
     String presignGetObject(String objectKey, int expirySeconds) throws Exception;
+
+    String presignDownloadObject(String objectKey, int expirySeconds, String downloadFileName) throws Exception;
 
     long getObjectSize(String objectKey) throws Exception;
 

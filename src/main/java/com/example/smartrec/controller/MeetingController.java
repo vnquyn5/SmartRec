@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.example.smartrec.model.dto.MeetingFilterRequest;
@@ -25,11 +26,13 @@ import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.model.dto.MeetingPlaybackResponse;
 import com.example.smartrec.model.dto.JobResponse;
 import com.example.smartrec.model.dto.PageResponse;
+import com.example.smartrec.model.dto.PresignedAccessTokenResponse;
 import com.example.smartrec.model.dto.RenameFileRequest;
 import com.example.smartrec.model.dto.RenameSpeakerRequest;
 import com.example.smartrec.model.dto.SpeakerSegmentResponse;
 import com.example.smartrec.service.MeetingProcessingService;
 import com.example.smartrec.service.MeetingService;
+import com.example.smartrec.service.MeetingService.MeetingAccessFile;
 import com.example.smartrec.service.MeetingService.MeetingDownloadFile;
 import com.example.smartrec.service.MeetingSpeakerService;
 
@@ -82,6 +85,47 @@ public class MeetingController {
     })
     public ResponseEntity<MeetingPlaybackResponse> getMeetingPlaybackUrl(@PathVariable UUID id) {
         return ResponseEntity.ok(meetingService.getPlaybackUrl(id));
+    }
+
+    @GetMapping("/{id}/download-url")
+    @Operation(summary = "Create a short-lived presigned download URL for a meeting media file")
+    public ResponseEntity<MeetingPlaybackResponse> getMeetingDownloadUrl(
+            @PathVariable UUID id,
+            @RequestParam(value = "ttlSeconds", required = false) Integer ttlSeconds) {
+        return ResponseEntity.ok(meetingService.getDownloadUrl(id, ttlSeconds));
+    }
+
+    @PostMapping("/{id}/access-token")
+    @Operation(summary = "Issue a short-lived signed access token for a meeting media file")
+    public ResponseEntity<PresignedAccessTokenResponse> createMeetingAccessToken(
+            @PathVariable UUID id,
+            @RequestParam(value = "ttlSeconds", required = false) Integer ttlSeconds,
+            @RequestParam(value = "purpose", required = false, defaultValue = "DOWNLOAD") String purpose) {
+        return ResponseEntity.ok(meetingService.createAccessToken(id, ttlSeconds, purpose));
+    }
+
+    @GetMapping("/files/access")
+    @Operation(summary = "Access or download a meeting media file using a temporary signed token")
+    public ResponseEntity<InputStreamResource> accessMeetingFileByToken(
+            @RequestParam("token") String token) {
+        MeetingAccessFile file = meetingService.accessFileByToken(token);
+        ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(
+                        file.mimeType() == null || file.mimeType().isBlank()
+                                ? MediaType.APPLICATION_OCTET_STREAM_VALUE
+                                : file.mimeType()))
+                .header(HttpHeaders.CACHE_CONTROL, "no-store, private");
+        if (file.fileSizeBytes() != null) {
+            responseBuilder.contentLength(file.fileSizeBytes());
+        }
+        ContentDisposition disposition = (file.inline()
+                ? ContentDisposition.inline()
+                : ContentDisposition.attachment())
+                .filename(file.fileName() == null ? "meeting-file" : file.fileName())
+                .build();
+        return responseBuilder
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .body(new InputStreamResource(file.inputStream()));
     }
 
     @PostMapping("/{id}/process")

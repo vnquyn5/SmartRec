@@ -3,26 +3,49 @@ package com.example.smartrec.service.impl;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.example.smartrec.entity.Meeting;
 import com.example.smartrec.entity.MeetingSlide;
+import com.example.smartrec.entity.User;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.MeetingSlideMetadataRequest;
 import com.example.smartrec.model.dto.MeetingSlideResponse;
 import com.example.smartrec.repository.MeetingSlideRepository;
+import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.MeetingSlideService;
 
-import lombok.AllArgsConstructor;
-
 @Service
-@AllArgsConstructor
 public class MeetingSlideServiceImpl implements MeetingSlideService {
     private final MeetingSlideRepository meetingSlideRepository;
 
     private final com.example.smartrec.repository.JobRepository jobRepository;
     private final com.example.smartrec.repository.MeetingRepository meetingRepository;
+    private final UserRepository userRepository;
+
+    public MeetingSlideServiceImpl(
+            MeetingSlideRepository meetingSlideRepository,
+            com.example.smartrec.repository.JobRepository jobRepository,
+            com.example.smartrec.repository.MeetingRepository meetingRepository) {
+        this(meetingSlideRepository, jobRepository, meetingRepository, null);
+    }
+
+    @Autowired
+    public MeetingSlideServiceImpl(
+            MeetingSlideRepository meetingSlideRepository,
+            com.example.smartrec.repository.JobRepository jobRepository,
+            com.example.smartrec.repository.MeetingRepository meetingRepository,
+            UserRepository userRepository) {
+        this.meetingSlideRepository = meetingSlideRepository;
+        this.jobRepository = jobRepository;
+        this.meetingRepository = meetingRepository;
+        this.userRepository = userRepository;
+    }
 
     @Override
     @Transactional
@@ -87,6 +110,7 @@ public class MeetingSlideServiceImpl implements MeetingSlideService {
     @Override
     @Transactional(readOnly = true)
     public List<MeetingSlideResponse> getSlidesByMeeting(UUID meetingId) {
+        assertMeetingOwnership(meetingId);
         return  meetingSlideRepository.findByMeetingIdOrderByTimestampMsAsc(meetingId)
                                       .stream()
                                       .map(MeetingSlideResponse :: fromEntity)// Chuyển từng MeetingSlide thành MeetingSlideResponse
@@ -99,10 +123,33 @@ public class MeetingSlideServiceImpl implements MeetingSlideService {
         if(fromMs < 0 || fromMs>toMs){
             throw new BusinessException(HttpStatus.BAD_REQUEST, "ERR_INVALID_TIMES", "Khoảng thời gian không hợp lệ");
         }
+        assertMeetingOwnership(meetingId);
         return  meetingSlideRepository.findByMeetingIdAndTimestampMsGreaterThanEqualAndTimestampMsLessThanEqualOrderByTimestampMsAsc(meetingId, fromMs, toMs)
                                       .stream()
                                       .map(MeetingSlideResponse :: fromEntity)
                                       .toList();
+    }
+
+    private void assertMeetingOwnership(UUID meetingId) {
+        if (userRepository == null) {
+            return;
+        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Yêu cầu đăng nhập");
+        }
+        String identifier = authentication.getName();
+        User currentUser = userRepository.findByEmail(identifier)
+                .or(() -> userRepository.findByPhone(identifier))
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.UNAUTHORIZED, "USER_NOT_FOUND", "Không tìm thấy người dùng đăng nhập"));
+        Meeting meeting = meetingRepository.findById(meetingId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND, "MEETING_NOT_FOUND", "Không tìm thấy cuộc họp"));
+        if (meeting.getWorkspace_id() == null || !meeting.getWorkspace_id().equals(currentUser.getId())) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "MEETING_ACCESS_DENIED",
+                    "Bạn không có quyền truy cập cuộc họp này");
+        }
     }
 
 }

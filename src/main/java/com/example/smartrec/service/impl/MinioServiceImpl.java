@@ -1,14 +1,17 @@
 package com.example.smartrec.service.impl;
 
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -41,6 +44,9 @@ public class MinioServiceImpl implements MinioService {
 
     @Value("${minio.bucket-name}")
     private String bucket;
+
+    @Value("${minio.playback-url-expiry-seconds:900}")
+    private int defaultPresignExpirySeconds;
 
     public MinioServiceImpl(
             @Qualifier("minioClient") MinioClient minioClient,
@@ -106,6 +112,25 @@ public class MinioServiceImpl implements MinioService {
                         .bucket(bucket)
                         .object(objectKey)
                         .expiry(expirySeconds, TimeUnit.SECONDS)
+                        .build());
+    }
+
+    @Override
+    public String presignDownloadObject(String objectKey, int expirySeconds, String downloadFileName) throws Exception {
+        String safeName = (downloadFileName == null || downloadFileName.isBlank())
+                ? "meeting-file"
+                : downloadFileName.replaceAll("[\\r\\n\"]", "_");
+        String contentDisposition = ContentDisposition.attachment()
+                .filename(safeName, StandardCharsets.UTF_8)
+                .build()
+                .toString();
+        return playbackMinioClient.getPresignedObjectUrl(
+                GetPresignedObjectUrlArgs.builder()
+                        .method(Method.GET)
+                        .bucket(bucket)
+                        .object(objectKey)
+                        .expiry(expirySeconds, TimeUnit.SECONDS)
+                        .extraQueryParams(Map.of("response-content-disposition", contentDisposition))
                         .build());
     }
 
@@ -450,6 +475,12 @@ public class MinioServiceImpl implements MinioService {
 
     @Override
     public String presignGetObject(String bucketName, String objectKey) {
+        int ttl = defaultPresignExpirySeconds > 0 ? defaultPresignExpirySeconds : 900;
+        return presignGetObject(bucketName, objectKey, ttl);
+    }
+
+    @Override
+    public String presignGetObject(String bucketName, String objectKey, int expirySeconds) {
         try {
             // Gọi MinIO SDK để tạo URL có chữ ký cho phép đọc object
             return playbackMinioClient.getPresignedObjectUrl(
@@ -457,7 +488,7 @@ public class MinioServiceImpl implements MinioService {
                             .method(Method.GET)// Chỉ định HTTP GET: dùng để lấy nội dung ảnh
                             .bucket(bucketName)
                             .object(objectKey)
-                            .expiry(15 * 60)
+                            .expiry(expirySeconds, TimeUnit.SECONDS)
                             .build());
         } catch (Exception e) {
             throw new BusinessException(

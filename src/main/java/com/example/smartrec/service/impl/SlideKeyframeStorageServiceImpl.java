@@ -8,13 +8,19 @@ import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.example.smartrec.entity.Meeting;
 import com.example.smartrec.entity.SlideKeyframe;
+import com.example.smartrec.entity.User;
 import com.example.smartrec.exception.BusinessException;
+import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.SlideKeyframeRepository;
+import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.MinioService;
 import com.example.smartrec.service.SlideKeyframeStorageService;
 
@@ -32,6 +38,8 @@ public class SlideKeyframeStorageServiceImpl
 
     private final MinioService minioService;
     private final SlideKeyframeRepository slideKeyframeRepository;
+    private final MeetingRepository meetingRepository;
+    private final UserRepository userRepository;
 
     @Value("${minio.slide-bucket-name:smartrec-slides}")
     private String slideBucketName;
@@ -45,6 +53,7 @@ public class SlideKeyframeStorageServiceImpl
             MultipartFile file) {
 
         validateRequest(meetingId, timestampMs, file);
+        assertMeetingOwnership(meetingId);
 
         String contentType = file.getContentType();
 
@@ -134,9 +143,29 @@ public class SlideKeyframeStorageServiceImpl
                     "ERR_INVALID_MEETING_ID",
                     "Meeting ID không được để trống");
         }
+        assertMeetingOwnership(meetingId);
 
         return slideKeyframeRepository
                 .findByMeetingIdOrderByTimestampMsAsc(meetingId);
+    }
+
+    private void assertMeetingOwnership(UUID meetingId) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Yêu cầu đăng nhập");
+        }
+        String identifier = authentication.getName();
+        User currentUser = userRepository.findByEmail(identifier)
+                .or(() -> userRepository.findByPhone(identifier))
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.UNAUTHORIZED, "USER_NOT_FOUND", "Không tìm thấy người dùng đăng nhập"));
+        Meeting meeting = meetingRepository.findById(meetingId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND, "MEETING_NOT_FOUND", "Không tìm thấy cuộc họp"));
+        if (meeting.getWorkspace_id() == null || !meeting.getWorkspace_id().equals(currentUser.getId())) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "MEETING_ACCESS_DENIED",
+                    "Bạn không có quyền truy cập cuộc họp này");
+        }
     }
 
     private void validateRequest(
