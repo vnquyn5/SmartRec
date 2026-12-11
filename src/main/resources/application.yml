@@ -17,6 +17,9 @@ spring:
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
     password: ${SPRING_DATASOURCE_PASSWORD:123456}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      # Thời gian tối đa Hikari chờ mở kết nối DB, tính bằng mili giây.
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:5000}
   jpa:
     defer-datasource-initialization: true
     hibernate:
@@ -34,6 +37,9 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # Giới hạn thời gian kết nối và chờ phản hồi Redis để lần kiểm tra không chờ vô hạn.
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:3s}
+      timeout: ${REDIS_TIMEOUT:3s}
 
   # 3. Giới hạn upload file lớn (Chunked Upload support)
   servlet:
@@ -58,6 +64,11 @@ minio:
   bucket-name: ${MINIO_BUCKET:smartrec-media}
   slide-bucket-name: ${MINIO_SLIDE_BUCKET:smartrec-slides}
   playback-url-expiry-seconds: ${MINIO_PLAYBACK_URL_EXPIRY_SECONDS:900}
+  # Thời gian chờ của HTTP client dùng chung cho MinioClient nội bộ và playback.
+  http:
+    connect-timeout-ms: ${MINIO_CONNECT_TIMEOUT_MS:10000}
+    read-timeout-ms: ${MINIO_READ_TIMEOUT_MS:10000}
+    write-timeout-ms: ${MINIO_WRITE_TIMEOUT_MS:10000}
 
 # 6. WebSocket Configuration
 websocket:
@@ -99,6 +110,11 @@ smartrec:
     enabled: ${SMARTREC_LLM_ENABLED:true}
   ai-engine:
     base-url: ${AI_ENGINE_BASE_URL:http://localhost:8000}
+    # Kiểm tra AI Engine bằng GET /health theo hợp đồng giao tiếp hiện có.
+    health-path: ${AI_ENGINE_HEALTH_PATH:/health}
+    # Thời gian chờ riêng cho kiểm tra tình trạng; không dùng giới hạn dài của yêu cầu sinh nội dung AI.
+    health-connect-timeout: ${AI_ENGINE_HEALTH_CONNECT_TIMEOUT_MS:3000}
+    health-read-timeout: ${AI_ENGINE_HEALTH_READ_TIMEOUT_MS:3000}
     prepare-path: ${AI_ENGINE_PREPARE_PATH:/api/v1/internal/llm/prepare}
     generate-path: ${AI_ENGINE_GENERATE_PATH:/api/v1/internal/llm/generate}
     validate-path: ${AI_ENGINE_VALIDATE_PATH:/api/v1/internal/llm/validate}
@@ -135,5 +151,34 @@ smartrec:
 
 google:
   client-id: 341602707586-r5nt4c35p4jvgf1gii86b7459vfgkln0.apps.googleusercontent.com
+
+management:
+  # Actuator tự kiểm tra PostgreSQL qua DataSource và Redis qua RedisConnectionFactory.
+  # Kết hợp với context-path /api/v1, endpoint được gọi tại /api/v1/actuator/health.
+  endpoints:
+    web:
+      exposure:
+        # Chỉ bật endpoint health qua HTTP; không bật các endpoint Actuator khác.
+        include: health
+  endpoint:
+    health:
+      # Cho phép xem tên và trạng thái thành phần; ẩn chi tiết kỹ thuật khỏi phản hồi.
+      show-components: always
+      show-details: never
+      status:
+        # UNKNOWN phải làm trạng thái tổng hợp chưa sẵn sàng; DOWN có mức ưu tiên cao nhất.
+        order: down,out-of-service,unknown,up
+        http-mapping:
+          # Trạng thái chưa sẵn sàng hoặc chưa xác định đều trả 503 cho hệ thống giám sát.
+          down: 503
+          out-of-service: 503
+          unknown: 503
+          up: 200
+  health:
+    # Tắt các bộ kiểm tra mặc định không thuộc phạm vi Sprint này.
+    diskspace:
+      enabled: false
+    ping:
+      enabled: false
 
 
