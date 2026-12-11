@@ -35,6 +35,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.web.context.WebApplicationContext;
 
 import com.example.smartrec.config.SecurityConfig;
 import com.example.smartrec.entity.User;
@@ -73,7 +74,7 @@ class MeetingReviewSaveControllerTest {
     private static final String URL = "/api/v1/meetings/" + MEETING + "/review-save";
     private static final String EXPORT_URL = "/api/v1/meetings/" + MEETING + "/export-word";
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
     @Autowired JwtService jwtService;
     @Autowired ObjectMapper json;
     @MockBean UserRepository users;
@@ -88,10 +89,12 @@ class MeetingReviewSaveControllerTest {
     @MockBean MeetingProcessingService processing;
     @MockBean MeetingWordExportService wordExport;
 
+    private MockMvc mvc;
     private String bearer;
 
     @BeforeEach
     void authenticate() {
+        mvc = ControllerTestMvc.forNewClient(context);
         when(users.findByEmail(OWNER)).thenReturn(Optional.of(User.builder().email(OWNER).token_version(0L).build()));
         bearer = "Bearer " + Jwts.builder().setSubject(OWNER)
                 .signWith(Keys.hmacShaKeyFor(KEY.getBytes(StandardCharsets.UTF_8))).compact();

@@ -2,6 +2,8 @@ package com.example.smartrec.config;
 
 import java.util.List;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -9,6 +11,8 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -16,8 +20,12 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
 
 import com.example.smartrec.security.JwtAuthenticationFilter;
+import com.example.smartrec.security.RateLimitPolicy;
+import com.example.smartrec.security.RateLimitingFilter;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableWebSecurity
@@ -39,10 +47,21 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+            @Qualifier("corsConfigurationSource") CorsConfigurationSource corsConfigurationSource,
+            ObjectProvider<ObjectMapper> objectMappers, ObjectProvider<SttProperties> sttProperties,
+            @Value("${smartrec.internal-token:}") String workerToken,
+            @Value("${app.rate-limit.upload-per-minute:600}") int uploadCapacity,
+            @Value("${app.rate-limit.worker-per-minute:300}") int workerCapacity) throws Exception {
+        var policy = new RateLimitPolicy(jwtAuthenticationFilter, sttProperties.getIfAvailable(),
+                workerToken, uploadCapacity, workerCapacity);
+        // Tạo filter tại đây để chỉ đăng ký trong Spring Security chain.
+        var rateLimitingFilter = new RateLimitingFilter(
+                objectMappers.getIfAvailable(() -> Jackson2ObjectMapperBuilder.json().build()),
+                corsConfigurationSource, policy);
         http
             .csrf(csrf -> csrf.disable())
-            .cors(org.springframework.security.config.Customizer.withDefaults())
+            .cors(cors -> cors.configurationSource(corsConfigurationSource))
             .formLogin(form -> form.disable())
             .httpBasic(basic -> basic.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -79,6 +98,8 @@ public class SecurityConfig {
                 .requestMatchers("/api/user/me","/api/user/change-password").permitAll()
                 .anyRequest().authenticated()
             )
+            // Tính lượt ngay cả khi CORS trả preflight hoặc JWT và phân quyền từ chối request ở phía sau.
+            .addFilterBefore(rateLimitingFilter, CorsFilter.class)
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         
         return http.build();
@@ -92,10 +113,16 @@ public class SecurityConfig {
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         // Browser cần header này để gửi grant passcode sau khi verify thành công.
         configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Origin", "X-Request-Id", "X-Internal-Token", "X-Share-Access-Token"));
-        configuration.setExposedHeaders(List.of("Authorization"));
+        // Cho frontend khác origin đọc thời điểm có thể thử lại sau 429.
+        configuration.setExposedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.RETRY_AFTER));
         configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        CorsConfiguration uploadConfiguration = new CorsConfiguration(configuration);
+        // Trình duyệt có thể dùng lại kết quả preflight trong 60 giây khi gửi nhiều chunk.
+        uploadConfiguration.setMaxAge(60L);
+        source.registerCorsConfiguration("/upload/**", uploadConfiguration);
+        source.registerCorsConfiguration("/meetings/upload", uploadConfiguration);
         source.registerCorsConfiguration("/**", configuration);
         return source;
     }

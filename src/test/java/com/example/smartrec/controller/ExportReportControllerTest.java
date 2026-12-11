@@ -27,6 +27,7 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -35,6 +36,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.example.smartrec.config.SecurityConfig;
@@ -83,7 +85,7 @@ class ExportReportControllerTest {
     private static final String REVIEW_EVENT = "HUMAN_REVIEW_SAVE";
     private static final String CSV_TYPE = "text/csv;charset=UTF-8";
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
     @Autowired JwtService jwtService;
     @MockBean UserRepository users;
     @MockBean MeetingRepository meetings;
@@ -91,6 +93,13 @@ class ExportReportControllerTest {
     @MockBean MeetingAuditLogRepository audits;
     @MockBean SummaryRepository summaries;
     @MockBean ActionItemRepository items;
+
+    private MockMvc mvc;
+
+    @BeforeEach
+    void createClient() {
+        mvc = ControllerTestMvc.forNewClient(context);
+    }
 
     @Test
     void downloadsPaginatedVietnamesePdfFromTheReviewedJob() throws Exception {

@@ -1,5 +1,11 @@
 server:
   port: 8082
+  # Mặc định lấy IP của kết nối trực tiếp và bỏ qua các header chuyển tiếp.
+  forward-headers-strategy: none
+  tomcat:
+    remoteip:
+      # (?!) không khớp IP nào. Khi bật chế độ native, khai báo chính xác IP các proxy tin cậy.
+      internal-proxies: '(?!)'
   servlet:
     context-path: /api/v1
 
@@ -84,6 +90,10 @@ websocket:
     - http://localhost:5173
 
 app:
+  rate-limit:
+    # Hai quota riêng tính theo IP trong mỗi JVM. Request chưa xác minh dùng quota chung 10/phút.
+    upload-per-minute: ${RATE_LIMIT_UPLOAD_PER_MINUTE:600}
+    worker-per-minute: ${RATE_LIMIT_WORKER_PER_MINUTE:300}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
 

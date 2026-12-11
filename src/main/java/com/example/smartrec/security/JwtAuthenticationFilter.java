@@ -25,6 +25,7 @@ import java.util.UUID;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String PREPARED_DECISION = JwtAuthenticationFilter.class.getName() + ".decision";
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
@@ -49,23 +50,55 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
-        String authorizationHeader = request.getHeader(HttpHeaders.AUTHORIZATION); // Đọc Bearer token từ request.
-
-        if (authorizationHeader == null || !authorizationHeader.startsWith(BEARER_PREFIX)) {
+        // Với upload, rate limiter có thể đã xác minh JWT để chọn quota. Dùng lại kết quả trên request này.
+        JwtDecision decision = request.getAttribute(PREPARED_DECISION) instanceof JwtDecision prepared
+                ? prepared : evaluate(request);
+        if (decision.rejectionStatus() != 0) {
+            SecurityContextHolder.clearContext();
+            response.setStatus(decision.rejectionStatus());
+            return;
+        }
+        if (decision.authentication() != null) {
+            // Gắn danh tính vào Security Context tại vị trí JWT filter trong chain.
+            SecurityContextHolder.getContext().setAuthentication(decision.authentication());
+        }
+        if (!decision.guest()) {
             filterChain.doFilter(request, response);
             return;
         }
-
-        String token = authorizationHeader.substring(BEARER_PREFIX.length()); // Bỏ tiền tố để còn chuỗi JWT.
         try {
-            if (SecurityContextHolder.getContext().getAuthentication() == null
-                    && jwtService.isTokenValid(token)) {
+            filterChain.doFilter(request, response);
+        } catch (RuntimeException ex) {
+            SecurityContextHolder.clearContext();
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        }
+    }
+
+    /**
+     * Xác minh JWT để phân nhóm upload. Kết quả chỉ lưu trên request hiện tại.
+     * Việc đặt Security Context hoặc trả lỗi được thực hiện khi request đi đến JWT filter.
+     */
+    boolean prepareVerifiedOwner(HttpServletRequest request) {
+        JwtDecision decision = evaluate(request);
+        request.setAttribute(PREPARED_DECISION, decision);
+        return decision.authentication() != null && !decision.guest();
+    }
+
+    private JwtDecision evaluate(HttpServletRequest request) {
+        String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
+        if (authHeader == null || !authHeader.startsWith(BEARER_PREFIX)
+                || SecurityContextHolder.getContext().getAuthentication() != null) {
+            return JwtDecision.UNCHANGED;
+        }
+
+        String token = authHeader.substring(BEARER_PREFIX.length());
+        try {
+            if (jwtService.isTokenValid(token)) {
                 Claims claims = jwtService.parseClaims(token); // Chữ ký và cấu trúc JWT đã được kiểm tra.
                 if ("GUEST".equals(claims.get("type", String.class))) {
                     // Không cho Guest dùng JWT này ở API Owner hoặc API nội bộ.
                     if (!request.getServletPath().startsWith("/public/share/")) {
-                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                        return;
+                        return new JwtDecision(null, HttpServletResponse.SC_FORBIDDEN, false);
                     }
                     UUID shareLinkId = UUID.fromString(claims.get("shareLinkId", String.class)); // Đọc link ID đã ký trong token.
                     UUID meetingId = UUID.fromString(claims.get("meetingId", String.class)); // Đọc meeting ID đã ký trong token.
@@ -81,9 +114,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                             java.util.List.of(new SimpleGrantedAuthority("ROLE_GUEST"),
                                     new SimpleGrantedAuthority("SCOPE_meeting:read"))); // Authority chỉ đọc.
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request)); // Gắn thông tin HTTP cho Security context.
-                    SecurityContextHolder.getContext().setAuthentication(authentication); // Đánh dấu request là Guest đã xác thực.
-                    filterChain.doFilter(request, response); // Tiếp tục xử lý public-share controller.
-                    return; // Không chạy tiếp nhánh Owner bên dưới.
+                    return new JwtDecision(authentication, 0, true);
                 }
                 String email = claims.getSubject();
 
@@ -94,12 +125,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 long tokenVersion =
                         jwtService.extractTokenVersion(claims);
 
+                // JWT đã ký vẫn mất hiệu lực khi phiên bản lưu trên tài khoản thay đổi.
                 if (tokenVersion != user.getToken_version()) {
-
-                    SecurityContextHolder.clearContext();
-
-                    filterChain.doFilter(request, response);
-                    return;
+                    return JwtDecision.UNCHANGED;
                 }
                 var authorities = jwtService.extractRoles(claims).stream()
                         .map(SimpleGrantedAuthority::new)
@@ -109,14 +137,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         null,
                         authorities);
                 authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                SecurityContextHolder.getContext().setAuthentication(authentication);
+                return new JwtDecision(authentication, 0, false);
             }
         } catch (RuntimeException ex) {
-            SecurityContextHolder.clearContext();
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            return;
+            return new JwtDecision(null, HttpServletResponse.SC_UNAUTHORIZED, false);
         }
+        return JwtDecision.UNCHANGED;
+    }
 
-        filterChain.doFilter(request, response);
+    private record JwtDecision(UsernamePasswordAuthenticationToken authentication, int rejectionStatus, boolean guest) {
+        private static final JwtDecision UNCHANGED = new JwtDecision(null, 0, false);
     }
 }

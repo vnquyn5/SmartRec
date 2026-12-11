@@ -116,6 +116,19 @@
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
+        <!-- Bucket4j cung cấp token bucket trong bộ nhớ cho Java 17. -->
+        <dependency>
+            <groupId>com.bucket4j</groupId>
+            <artifactId>bucket4j_jdk17-core</artifactId>
+            <version>8.14.0</version>
+        </dependency>
+        <!-- Khai báo trực tiếp Guava để chuẩn hóa IP, giữ cùng phiên bản dự án đã dùng qua MinIO. -->
+        <dependency>
+            <groupId>com.google.guava</groupId>
+            <artifactId>guava</artifactId>
+            <version>32.1.3-jre</version>
+        </dependency>
+
         <!-- 6. Thư viện Custom JWT (Thay thế cho OAuth2 Resource Server) -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
