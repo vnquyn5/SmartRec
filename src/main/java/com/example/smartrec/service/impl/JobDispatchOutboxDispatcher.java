@@ -10,6 +10,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClientResponseException;
 
 import com.example.smartrec.entity.Job;
 import com.example.smartrec.entity.JobDispatchOutbox;
@@ -48,15 +49,19 @@ public class JobDispatchOutboxDispatcher {
                 jobQueueService.enqueueJob(job.getId());
                 record.setDispatchedAt(Instant.now());
                 record.setLastError(null);
+                log.info("ai_job_enqueue_accepted jobId={} attempt={}",
+                        job.getId(), record.getAttemptCount() + 1);
             } catch (RuntimeException exception) {
+                // Exception HTTP có thể mang response body; chỉ lưu loại lỗi/status, giữ nguyên lịch retry.
                 int attempts = record.getAttemptCount() + 1;
                 record.setAttemptCount(attempts);
                 long retrySeconds = Math.min(60, 1L << Math.min(attempts, 6));
                 record.setAvailableAt(Instant.now().plusSeconds(retrySeconds));
-                record.setLastError(exception.getMessage() == null ? exception.getClass().getSimpleName()
-                        : exception.getMessage().substring(0, Math.min(1000, exception.getMessage().length())));
-                log.warn("Job {} enqueue attempt {} failed; retry scheduled in {}s",
-                        job.getId(), attempts, retrySeconds);
+                String errorType = safeFailureType(exception);
+                String httpStatus = safeHttpStatus(exception);
+                record.setLastError("type=" + errorType + ("none".equals(httpStatus) ? "" : ", httpStatus=" + httpStatus));
+                log.error("ai_job_enqueue_failed jobId={} attempt={} retryInSeconds={} errorType={} httpStatus={}",
+                        job.getId(), attempts, retrySeconds, errorType, httpStatus);
             }
             outboxRepository.save(record);
         }
@@ -89,7 +94,27 @@ public class JobDispatchOutboxDispatcher {
                     .build());
             job.setUpdatedAt(now);
             jobRepository.save(job);
-            log.warn("Re-enqueued orphaned queued Job {} after dispatch/claim timeout", job.getId());
+            log.warn("job_dispatch_reconciled jobId={} reason=orphaned_queued_job", job.getId());
         }
+    }
+
+    private String safeFailureType(Throwable exception) {
+        // Lấy loại exception gốc để phân biệt timeout/kết nối mà không ghi message có thể chứa payload.
+        Throwable cause = exception;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause.getClass().getSimpleName();
+    }
+
+    private String safeHttpStatus(Throwable exception) {
+        Throwable cause = exception;
+        while (cause != null) {
+            if (cause instanceof RestClientResponseException responseException) {
+                return Integer.toString(responseException.getStatusCode().value());
+            }
+            cause = cause.getCause();
+        }
+        return "none";
     }
 }

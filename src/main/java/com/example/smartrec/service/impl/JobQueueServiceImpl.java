@@ -14,10 +14,7 @@ import org.springframework.web.client.RestTemplate;
 
 import com.example.smartrec.service.JobQueueService;
 
-import lombok.extern.slf4j.Slf4j;
-
 @Service
-@Slf4j
 public class JobQueueServiceImpl implements JobQueueService {
 
     private final RestTemplate restTemplate;
@@ -49,21 +46,13 @@ public class JobQueueServiceImpl implements JobQueueService {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Internal-Token", internalToken);
 
-        try {
-            restTemplate.exchange(
-                    "/internal/jobs/{jobId}/enqueue",
-                    HttpMethod.POST,
-                    new HttpEntity<>(headers),
-                    Map.class,
-                    jobId
-            );
-        } catch (RuntimeException e) {
-            log.error(
-                    "Failed to enqueue AI job {} through AI Engine",
-                    jobId,
-                    e
-            );
-            throw e;
-        }
+        // Giữ nguyên endpoint/header của contract; lỗi được dispatcher bắt để retry và ghi log an toàn.
+        restTemplate.exchange(
+                "/internal/jobs/{jobId}/enqueue",
+                HttpMethod.POST,
+                new HttpEntity<>(headers),
+                Map.class,
+                jobId
+        );
     }
 }

@@ -1,18 +1,25 @@
 package com.example.smartrec.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -352,14 +359,31 @@ class JobServiceImplSpeakerCallbackTest {
                 .status(JobStageStatus.PROCESSING).retryCount(0).createdAt(java.time.Instant.now()).build();
         when(jobStageRepository.findByJobIdAndStage(jobId, PipelineStage.PYANNOTE)).thenReturn(Optional.of(pyannote));
 
-        jobService.handleWorkerCallback(jobId, WorkerCallbackRequest.builder()
+        // Worker message giả lập có dữ liệu nhạy cảm; chỉ Job ID và trạng thái được phép xuất hiện trong log.
+        String sensitiveMessage = "transcript=private meeting content token=private-token";
+        Logger logger = (Logger) LoggerFactory.getLogger(JobServiceImpl.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            jobService.handleWorkerCallback(jobId, WorkerCallbackRequest.builder()
                 .executionId(executionId).stage(PipelineStage.PYANNOTE).status(JobStageStatus.FAILED)
-                .errorCode("RETRYABLE_PROCESSING_ERROR").errorMessage("timeout").build());
+                .errorCode("RETRYABLE_PROCESSING_ERROR").errorMessage(sensitiveMessage).build());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
 
         assertEquals(JobStatus.RETRYING, job.getStatus());
         assertEquals(JobStageStatus.RETRYING, pyannote.getStatus());
         assertEquals(1, job.getRetryCount());
         assertEquals(1, pyannote.getRetryCount());
+        String logged = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .collect(Collectors.joining("\n"));
+        assertTrue(logged.contains(jobId.toString()));
+        assertTrue(logged.contains("reason=worker_reported_failure"));
+        assertFalse(logged.contains("RETRYABLE_PROCESSING_ERROR"));
+        assertFalse(logged.contains(sensitiveMessage));
     }
 
     @Test

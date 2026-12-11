@@ -42,9 +42,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class JobServiceImpl implements JobService {
     private static final Set<String> AI_ENRICHMENT_OUTCOMES = Set.of(
             "AI_ENRICHMENT_FAILED", "AI_ENRICHMENT_DISABLED");
@@ -77,10 +79,13 @@ public class JobServiceImpl implements JobService {
 
         var existingJob = jobRepository.findFirstByMediaFileIdOrderByCreatedAtDesc(request.getMediaFileId());
         if (existingJob.isPresent()) {
+            Job job = existingJob.get();
             meetingRepository.findByMediaFileId(request.getMediaFileId()).ifPresent(meeting -> {
-                syncMeetingStatus(meeting, existingJob.get());
+                syncMeetingStatus(meeting, job);
             });
-            return toResponse(existingJob.get());
+            log.info("job_create_reused_existing jobId={} status={} stage={}",
+                    job.getId(), job.getStatus(), job.getCurrentStage());
+            return toResponse(job);
         }
 
         Meeting meeting = meetingRepository.findByMediaFileId(request.getMediaFileId())
@@ -122,6 +127,8 @@ public class JobServiceImpl implements JobService {
         // cap nhat job sang queue
         stateMachine.transition(job, JobStatus.QUEUED);
         jobRepository.save(job);
+        // Dùng ID do JPA sinh; đây cũng là ID được lưu vào outbox và gửi sang AI Engine.
+        log.info("job_created jobId={} status={} stage={}", job.getId(), job.getStatus(), job.getCurrentStage());
         enqueueJob(job.getId());
         // Phát event khởi tạo trong cùng transaction với Job/stage/outbox; listener chỉ gửi sau khi toàn bộ commit.
         jobProgressService.publishProgress(job.getId());
@@ -191,17 +198,17 @@ public class JobServiceImpl implements JobService {
     public void processJob(UUID jobId) {
         Job job = findJob(jobId);
         if (job.getStatus() == JobStatus.DLQ) { // Kiem tra job hien tai co phai la DLQ khong
-            System.out.println("Job đang ở DLQ, không tự động retry: " + job.getId());
+            log.warn("job_processing_skipped jobId={} reason=DLQ", job.getId());
             return;
         }
 
         if (job.getStatus() == JobStatus.COMPLETED) {
-            System.out.println("Job đã COMPLETED: " + job.getId());
+            log.info("job_processing_skipped jobId={} reason=already_completed", job.getId());
             return;
         }
         // Job đã có stage hiện tại
         if (job.getCurrentStage() == null) {
-            System.out.println("Job chưa có currentStage: " + job.getId());
+            log.warn("job_processing_skipped jobId={} reason=missing_current_stage", job.getId());
             return;
         }
         // Lưu trạng thái cũ để lệnh processJob lặp lại không tạo event trùng nếu Job đã PROCESSING.
@@ -209,6 +216,10 @@ public class JobServiceImpl implements JobService {
         stateMachine.transition(job, JobStatus.PROCESSING);
         jobRepository.save(job);
         markMeetingProcessing(job);
+        if (previousStatus != job.getStatus()) {
+            log.info("job_status_changed jobId={} previousStatus={} status={} stage={}",
+                    job.getId(), previousStatus, job.getStatus(), job.getCurrentStage());
+        }
         // Chỉ phát khi lệnh này thực sự đổi status; heartbeat/call retry lặp không làm sequence nhảy vô ích.
         if (previousStatus != job.getStatus()) jobProgressService.publishProgress(job.getId());
 
@@ -282,11 +293,8 @@ public class JobServiceImpl implements JobService {
         // Event chỉ ra broker sau khi transaction lưu Job/stage/outbox commit thành công.
         jobProgressService.publishProgress(job.getId());
 
-        System.out.println(
-                "Manual retry Job: "
-                        + job.getId()
-                        + " - Stage: "
-                        + failedStage.getStage());
+        log.info("job_manual_retry_requested jobId={} stage={} retryCount={}",
+                job.getId(), failedStage.getStage(), job.getRetryCount());
     }
 
     @Override
@@ -324,6 +332,7 @@ public class JobServiceImpl implements JobService {
         }
         jobRepository.save(job);
         // Báo cả hai nhánh: PAUSE_REQUESTED khi worker cần phản hồi, hoặc PAUSED tức thời khi chưa có lease sống.
+        log.info("job_pause_requested jobId={} status={}", job.getId(), job.getStatus());
         jobProgressService.publishProgress(job.getId());
     }
 
@@ -349,6 +358,7 @@ public class JobServiceImpl implements JobService {
         }
         jobRepository.save(job);
         // Báo CANCEL_REQUESTED để worker/client biết lệnh đang chờ, hoặc CANCELLED nếu có thể chốt ngay.
+        log.info("job_cancel_requested jobId={} status={}", job.getId(), job.getStatus());
         jobProgressService.publishProgress(job.getId());
     }
 
@@ -376,6 +386,7 @@ public class JobServiceImpl implements JobService {
         jobRepository.save(job);
         updateMeetingLifecycle(job, MeetingStatus.PENDING);
         enqueueJob(jobId);
+        log.info("job_resumed jobId={} status={} stage={}", job.getId(), job.getStatus(), job.getCurrentStage());
         // Resume reset stage hiện tại và enqueue lại Job; sequence mới giúp client vượt qua snapshot PAUSED cũ.
         jobProgressService.publishProgress(jobId);
     }
@@ -504,6 +515,8 @@ public class JobServiceImpl implements JobService {
                 markMeetingFailed(job);
             }
             jobRepository.save(job);
+            log.warn("job_worker_lease_expired jobId={} status={} stage={}",
+                    job.getId(), job.getStatus(), job.getCurrentStage());
             // Watchdog đã chốt PAUSED/CANCELLED/FAILED sau lease timeout; client cần event dù worker không callback.
             jobProgressService.publishProgress(job.getId());
         }
@@ -777,6 +790,16 @@ public class JobServiceImpl implements JobService {
         if (previousStatus != job.getStatus()
                 || previousStage != job.getCurrentStage()
                 || previousStageStatus != jobStage.getStatus()) {
+            // errorMessage từ Worker có thể chứa nội dung đầu vào; log chỉ giữ ID, stage và trạng thái.
+            if (request.getStatus() == JobStageStatus.FAILED) {
+                log.warn("job_callback_failed jobId={} stage={} callbackStatus={} stageStatus={} jobStatus={} reason=worker_reported_failure",
+                        job.getId(), request.getStage(), request.getStatus(), jobStage.getStatus(),
+                        job.getStatus());
+            } else {
+                log.info("job_callback_applied jobId={} stage={} callbackStatus={} stageStatus={} jobStatus={}",
+                        job.getId(), request.getStage(), request.getStatus(), jobStage.getStatus(),
+                        job.getStatus());
+            }
             jobProgressService.publishProgress(job.getId());
         }
 
@@ -784,12 +807,14 @@ public class JobServiceImpl implements JobService {
 
     private void enqueueJob(UUID jobId) {
         Instant now = Instant.now();
+        // Outbox phát cùng Job ID sau khi transaction commit; DEBUG hỗ trợ lần theo lần enqueue.
         outboxRepository.save(JobDispatchOutbox.builder()
                 .jobId(jobId)
                 .attemptCount(0)
                 .availableAt(now)
                 .createdAt(now)
                 .build());
+        log.debug("job_dispatch_recorded jobId={}", jobId);
     }
 
     private boolean ownsExecution(Job job, UUID executionId) {

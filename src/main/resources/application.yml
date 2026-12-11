@@ -83,6 +83,7 @@ trash:
 logging:
   level:
     org.hibernate.SQL: DEBUG
+    # TRACE có thể ghi giá trị bind; cần rà soát dữ liệu trước khi dùng log ở môi trường thật.
     org.hibernate.orm.jdbc.bind: TRACE
 
 media:
