@@ -32,6 +32,7 @@ import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.model.dto.TranscriptResponse;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.AiUsageRepository;
+import com.example.smartrec.repository.MeetingAuditLogRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.repository.SpeakerRepository;
 import com.example.smartrec.repository.SpeakerSegmentRepository;
@@ -59,6 +60,8 @@ class MeetingResultsControllerTest {
     private ActionItemRepository actionItemRepository;
     @Mock
     private AiUsageRepository aiUsageRepository;
+    @Mock
+    private MeetingAuditLogRepository auditLogRepository;
     @Mock
     private SpeakerRepository speakerRepository;
     @Mock

@@ -33,6 +33,67 @@ function EvidenceList({ title, items, emptyMessage, transcripts, onEvidenceClick
   );
 }
 
+function ExplainabilityPanel({ summary, transcripts, onEvidenceClick }) {
+  const assessment = summary?.explainability;
+  const originalItems = summary?.originalActionItems || [];
+  const assessedItems = Array.isArray(assessment?.actionItems) ? assessment.actionItems : [];
+  return (
+    <section className="rounded-xl border border-[#1b2742] bg-[#0d1526] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-xs font-bold uppercase tracking-wide text-[#38bdf8]">AI evidence assessment</h4>
+        <span className="text-[10px] text-slate-500">Original AI output</span>
+      </div>
+      <p className="mt-2 text-xs text-slate-400">
+        Evidence status is not a calibrated accuracy probability. Human corrections do not inherit an AI confidence score.
+      </p>
+      {(summary?.promptVersion || summary?.modelConfigVersion) && (
+        <p className="mt-2 text-[10px] text-slate-500">
+          Pinned prompt: {summary.promptVersion || 'unavailable'} · model config: {summary.modelConfigVersion || 'unavailable'}
+        </p>
+      )}
+      {!assessment ? (
+        <p className="mt-3 text-xs text-slate-500">Explainability assessment unavailable for this result.</p>
+      ) : (
+        <>
+          <p className="mt-2 text-[10px] text-slate-500">
+            Status: {assessment.status || 'UNKNOWN'} · calibration: {assessment.calibrationStatus || 'unavailable'}
+          </p>
+          {originalItems.length === 0 ? (
+            <p className="mt-3 text-xs text-slate-500">No original AI action items were assessed.</p>
+          ) : (
+            <ul className="mt-3 space-y-3">
+              {originalItems.map((item, index) => {
+                const explanation = assessedItems.find((entry) => entry.actionIndex === index);
+                const fields = explanation?.fields && typeof explanation.fields === 'object'
+                  ? Object.entries(explanation.fields) : [];
+                return (
+                  <li key={`${item.title || 'item'}-${index}`} className="rounded-lg border border-[#202e49] p-3">
+                    <p className="text-xs font-medium text-slate-200">{item.title || `Action item ${index + 1}`}</p>
+                    {fields.length ? (
+                      <ul className="mt-2 flex flex-wrap gap-2">
+                        {fields.map(([name, value]) => (
+                          <li key={name} className="rounded border border-[#2b3b59] px-2 py-1 text-[10px] text-slate-300">
+                            {name}: {value?.status || 'UNKNOWN'}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="mt-2 text-[10px] text-slate-500">Field assessment unavailable.</p>}
+                    <EvidenceReferences
+                      references={explanation?.resolvedSourceRefs || explanation?.sourceRefs || item.source_refs}
+                      transcripts={transcripts}
+                      onNavigate={onEvidenceClick}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function MeetingSummaryTab({
   summary,
   llmProvider = null,
@@ -130,6 +191,7 @@ export default function MeetingSummaryTab({
             {saveError && <p role="alert" className="mt-2 text-xs text-rose-300">{saveError}</p>}
             <EvidenceReferences references={summary.executiveSummaryRefs} transcripts={transcripts} onNavigate={onEvidenceClick} />
           </section>
+          <ExplainabilityPanel summary={summary} transcripts={transcripts} onEvidenceClick={onEvidenceClick} />
           <div className="grid grid-cols-1 gap-3">
             {sections.map(([title, key, emptyMessage]) => (
               <EvidenceList key={key} title={title} items={summary[key] || []} emptyMessage={emptyMessage} transcripts={transcripts} onEvidenceClick={onEvidenceClick} />

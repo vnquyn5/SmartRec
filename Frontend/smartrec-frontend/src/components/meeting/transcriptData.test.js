@@ -376,9 +376,9 @@ test('meeting layout puts the compact player in the header and transcript beside
   assert.match(speakerPanel, /onSeekSegment\?\.\(Number\(seg\.startSeconds\)\)/);
 });
 
-test('transcript rows are keyboard buttons with a visible focus style and accessible seek label', () => {
+test('transcript rows expose a keyboard seek button with a visible focus style and accessible label', () => {
   const panel = readFileSync(new URL('./TranscriptPanel.jsx', import.meta.url), 'utf8');
-  assert.match(panel, /<button\s+key=\{segment\.id\}/);
+  assert.match(panel, /<article[\s\S]*?<button type="button" onClick=\{\(\) => handleSegmentClick\(segment\)\}/);
   assert.match(panel, /focus-visible:outline/);
   assert.match(panel, /aria-label=\{`Seek to/);
   assert.match(panel, /onClick=\{\(\) => handleSegmentClick\(segment\)\}/);

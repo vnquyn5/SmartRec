@@ -306,6 +306,16 @@ def test_generate_returns_validated_local_output_and_provider_token_metadata(mon
     assert result["result"]["executive_summary_refs"] == ["TRANSCRIPT:" + SOURCE_ID]
     assert result["tokenMetadata"]["inputTokens"] == 72
     assert result["tokenMetadata"]["outputTokens"] == 31
+    assert result["explainability"]["calibrationStatus"] == "NOT_AVAILABLE"
+    assert result["explainability"]["status"] == "UNKNOWN"
+
+
+def test_optional_explainability_degrades_when_assessment_is_unavailable(monkeypatch):
+    def unavailable(*_args, **_kwargs):
+        raise ValueError("fixture assessment unavailable")
+
+    monkeypatch.setattr(internal_llm_routes, "normalize_validate_and_explain_local_summary", unavailable)
+    assert internal_llm_routes._optional_explainability("{}", [], []) is None
 
 
 def test_generate_preserves_configured_7b_model_identifier(monkeypatch):
@@ -720,6 +730,7 @@ def test_validate_fallback_output_uses_the_same_python_schema(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["result"]["executive_summary_refs"] == ["TRANSCRIPT:" + SOURCE_ID]
+    assert response.json()["explainability"]["calibrationStatus"] == "NOT_AVAILABLE"
 
 
 def test_validate_fallback_removes_unsupported_action_item(monkeypatch):

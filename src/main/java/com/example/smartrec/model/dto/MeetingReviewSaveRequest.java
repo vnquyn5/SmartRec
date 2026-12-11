@@ -34,6 +34,15 @@ public class MeetingReviewSaveRequest {
     @NotNull
     private List<@NotNull @Valid TaskDraft> actionItems;
 
+    /** Action Item do người review thêm; backend tự sinh ID và không nhận evidence từ client. */
+    private List<@NotNull @Valid NewTaskDraft> newActionItems;
+
+    /** Các AI Action Item bị loại khỏi reviewed result nhưng vẫn được giữ làm dữ liệu gốc. */
+    private List<@NotNull UUID> removedActionItemIds;
+
+    /** Transcript corrections gắn với ID segment AI hiện có. */
+    private List<@NotNull @Valid TranscriptCorrection> transcriptCorrections;
+
     /** DTO chỉ nhận các field trong contract review-save. */
     @JsonAnySetter
     void rejectUnknown(String name, JsonNode value) {
@@ -84,6 +93,46 @@ public class MeetingReviewSaveRequest {
         private JsonNode deadlineRaw;
 
         /** Ngăn client cập nhật nhầm field hệ thống như status, sourceRefs hoặc speakerId. */
+        @JsonAnySetter
+        void rejectUnknown(String name, JsonNode value) {
+            throw unknownField(name);
+        }
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    public static class NewTaskDraft {
+        @NotBlank
+        @JsonDeserialize(using = JsonText.class)
+        private String title;
+
+        @Schema(type = "string", maxLength = 255, nullable = true)
+        private JsonNode assigneeName;
+
+        @Schema(description = "ISO-8601 with an offset", type = "string", format = "date-time", nullable = true)
+        private JsonNode dueDate;
+
+        @Schema(type = "string", nullable = true)
+        private JsonNode deadlineRaw;
+
+        @JsonAnySetter
+        void rejectUnknown(String name, JsonNode value) {
+            throw unknownField(name);
+        }
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    public static class TranscriptCorrection {
+        @NotNull
+        private UUID id;
+
+        @NotBlank
+        @JsonDeserialize(using = JsonText.class)
+        private String textContent;
+
         @JsonAnySetter
         void rejectUnknown(String name, JsonNode value) {
             throw unknownField(name);

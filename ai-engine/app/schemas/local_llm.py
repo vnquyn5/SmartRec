@@ -1,6 +1,6 @@
 """Versioned internal contract for local LLM inference."""
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
@@ -128,6 +128,7 @@ class LocalInferenceResponse(ContractModel):
     processing_time_ms: int = Field(alias="processingTimeMs", ge=0)
     prompt_version: StrictStr = Field(alias="promptVersion")
     model_config_version: StrictStr = Field(alias="modelConfigVersion")
+    explainability: dict[str, Any] | None = None
 
 
 class ValidatedInferenceResponse(ContractModel):
@@ -137,6 +138,7 @@ class ValidatedInferenceResponse(ContractModel):
     meeting_id: UUID = Field(alias="meetingId")
     task_type: Literal["MEETING_ANALYSIS"] = Field(alias="taskType")
     result: MeetingSummary
+    explainability: dict[str, Any] | None = None
 
 
 class ModelConfigReloadRequest(ContractModel):

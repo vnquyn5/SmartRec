@@ -45,7 +45,13 @@ export function loadMeetingTasks(meetingId, fallbackTasks = []) {
 }
 
 /** Saves an authenticated human review through the persist-and-audit Backend endpoint. */
-export async function saveMeetingReview(meetingId, jobId, { summary, actionItems = [] } = {}) {
+export async function saveMeetingReview(meetingId, jobId, {
+  summary,
+  actionItems = [],
+  newActionItems,
+  removedActionItemIds,
+  transcriptCorrections,
+} = {}) {
   if (!meetingId || !jobId) {
     throw new Error('Thiếu Meeting ID hoặc Job ID để lưu review.');
   }
@@ -56,7 +62,15 @@ export async function saveMeetingReview(meetingId, jobId, { summary, actionItems
     jobId,
     summary: { executiveSummary: summary.trim() },
     actionItems,
+    ...(newActionItems ? { newActionItems } : {}),
+    ...(removedActionItemIds ? { removedActionItemIds } : {}),
+    ...(transcriptCorrections ? { transcriptCorrections } : {}),
   });
+}
+
+export async function getMeetingReviewHistory(meetingId) {
+  if (!meetingId) throw new Error('Thiếu Meeting ID để tải lịch sử review.');
+  return httpClient.get(`/meetings/${encodeURIComponent(meetingId)}/review-history`);
 }
 
 /** Persists task edits as a local draft only; this is not Backend review persistence. */

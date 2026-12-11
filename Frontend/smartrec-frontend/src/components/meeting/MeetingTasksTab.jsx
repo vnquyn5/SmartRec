@@ -42,8 +42,11 @@ export default function MeetingTasksTab({
   loading = false,
   error = '',
 }) {
-  const viewState = getTasksViewState({ tasks, hasSummary, aiStatus, loading, error });
-  const editorTasks = useMemo(() => toEditorTasks(tasks, transcripts), [tasks, transcripts]);
+  const includedTasks = useMemo(
+    () => tasks.filter((task) => task.reviewDisposition !== 'EXCLUDED'), [tasks],
+  );
+  const viewState = getTasksViewState({ tasks: includedTasks, hasSummary, aiStatus, loading, error });
+  const editorTasks = useMemo(() => toEditorTasks(includedTasks, transcripts), [includedTasks, transcripts]);
 
   return (
     <div className="w-full min-w-0 flex flex-col gap-4">
@@ -53,7 +56,7 @@ export default function MeetingTasksTab({
           <p className="mt-1 text-xs text-slate-400">Nhiệm vụ được trích xuất từ kết quả AI của cuộc họp.</p>
         </div>
         <span className="shrink-0 rounded-full border border-[#233863] bg-[#182642] px-2.5 py-1 text-xs font-semibold text-[#38bdf8]">
-          {tasks.length}
+          {includedTasks.length}
         </span>
       </header>
 
@@ -61,7 +64,7 @@ export default function MeetingTasksTab({
         <p role="alert" className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-5 text-sm text-amber-200">{error}</p>
       ) : viewState === 'loading' ? (
         <p role="status" className="rounded-xl border border-[#1e2742] bg-[#0c101d] px-4 py-5 text-sm text-slate-400">Đang tải nhiệm vụ…</p>
-      ) : viewState === 'success' ? (
+      ) : viewState === 'success' || (viewState === 'empty' && onSaveTasks) ? (
         <TaskTableEditor
           meetingId={meetingId}
           initialTasks={editorTasks}

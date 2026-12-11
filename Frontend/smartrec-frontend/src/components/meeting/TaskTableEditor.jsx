@@ -80,6 +80,8 @@ function normalizeTask(task, index) {
   return {
     _uid: task?._uid || `task-${safeIndex}-${index}`,
     id: task?.id ?? null,
+    createdByReview: task?.createdByReview === true,
+    reviewDisposition: task?.reviewDisposition ?? 'INCLUDED',
     assigneeSpeakerId: task?.assigneeSpeakerId ?? null,
     assigneeUserId: task?.assigneeUserId ?? null,
     dueDate,
@@ -382,6 +384,7 @@ function TaskTableRow({
           onQuickSave={(val) => onQuickSaveContent(task._uid, val)}
           onCancel={onCancelEditCell}
         />
+        {task.createdByReview && <span className="mt-1 pl-1 text-[10px] font-semibold text-emerald-300">Human added</span>}
         <EvidenceReferences references={evidenceRefs} transcripts={transcripts} onNavigate={onEvidenceClick} />
       </td>
 
@@ -521,11 +524,13 @@ function TaskTableRow({
 
       {/* Delete Row */}
       <td className="py-3.5 px-3 text-center whitespace-nowrap align-top">
-        {!serverBacked && <button
+        <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onDelete(task._uid)}
-          title="Xóa công việc này"
+          title={serverBacked
+            ? 'Loại khỏi reviewed result; Action Item AI gốc vẫn được giữ.'
+            : 'Xóa công việc này'}
           aria-label={`Xóa công việc ${index + 1}`}
           className="opacity-40 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-950/40 transition"
         >
@@ -541,7 +546,7 @@ function TaskTableRow({
           >
             <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" />
           </svg>
-        </button>}
+        </button>
       </td>
     </tr>
   );
@@ -739,7 +744,7 @@ export default function TaskTableEditor({
       {
         _uid: newUid,
         task_index: tasks.length + 1,
-        timestamp: formatTimestamp(currentTime),
+        timestamp: serverBacked ? '' : formatTimestamp(currentTime),
         content: '',
         assignee: '',
         responsible: '',
@@ -835,14 +840,14 @@ export default function TaskTableEditor({
               Khôi phục gốc AI
             </button>
           )}
-          {!serverBacked && <button
+          <button
             type="button"
             onClick={handleAddTask}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#142340] hover:bg-[#1c3259] text-[#38bdf8] hover:text-white border border-[#243d70] text-xs font-semibold transition"
           >
             <span className="text-sm leading-none">+</span>
             <span>Thêm công việc</span>
-          </button>}
+          </button>
         </div>
       </div>
 

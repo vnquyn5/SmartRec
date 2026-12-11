@@ -45,6 +45,10 @@ export function mapMeetingResults(payload) {
     summary: summary ? {
       executiveSummary: summary.executiveSummary ?? details.executive_summary ?? null,
       executiveSummaryRefs: arrayOrEmpty(details.executive_summary_refs),
+      originalActionItems: arrayOrEmpty(details.action_items),
+      explainability: details.explainability ?? null,
+      promptVersion: details.promptVersion ?? null,
+      modelConfigVersion: details.modelConfigVersion ?? null,
       decisions: arrayOrEmpty(details.decisions),
       keyPoints: arrayOrEmpty(details.key_points),
       openIssues: arrayOrEmpty(details.open_issues),
@@ -61,6 +65,8 @@ export function mapMeetingResults(payload) {
       deadlineRaw: item?.deadlineRaw ?? null,
       sourceTranscriptId: item?.sourceTranscriptId ?? null,
       sourceRefs: arrayOrEmpty(item?.sourceRefs),
+      reviewDisposition: item?.reviewDisposition ?? 'INCLUDED',
+      createdByReview: item?.createdByReview === true,
     })),
   };
 }

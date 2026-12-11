@@ -4,9 +4,11 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -19,9 +21,12 @@ import com.example.smartrec.entity.Meeting;
 import com.example.smartrec.enums.JobStatus;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.MeetingReviewSaveRequest;
+import com.example.smartrec.model.dto.MeetingReviewSaveRequest.NewTaskDraft;
 import com.example.smartrec.model.dto.MeetingReviewSaveRequest.TaskDraft;
+import com.example.smartrec.model.dto.MeetingReviewSaveRequest.TranscriptCorrection;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.SummaryRepository;
+import com.example.smartrec.repository.TranscriptRepository;
 import com.example.smartrec.service.MeetingAuditLogService;
 import com.example.smartrec.service.MeetingReviewService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +41,7 @@ public class MeetingReviewServiceImpl implements MeetingReviewService {
     private final MeetingAuditLogService auditService;
     private final SummaryRepository summaries;
     private final ActionItemRepository actionItems;
+    private final TranscriptRepository transcripts;
     private final EntityManager entityManager;
 
     @Override
@@ -44,21 +50,107 @@ public class MeetingReviewServiceImpl implements MeetingReviewService {
         UUID jobId = request.getJobId();
         // Chuẩn hóa field và phát hiện ID lặp trước khi mở callback lưu cùng audit.
         Map<UUID, TaskUpdate> tasks = indexTasks(request.getActionItems());
+        List<CreatedTask> newTasks = indexNewTasks(request.getNewActionItems());
+        Set<UUID> removedIds = uniqueIds(request.getRemovedActionItemIds(), "removedActionItemIds");
+        Map<UUID, String> transcriptUpdates = indexTranscriptCorrections(request.getTranscriptCorrections());
+        if (!java.util.Collections.disjoint(tasks.keySet(), removedIds)) {
+            throw invalidTask("actionItems: không thể vừa cập nhật vừa loại bỏ cùng một ID");
+        }
+        Set<UUID> createdIds = newTasks.stream().map(CreatedTask::id)
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
 
         // Audit xác minh actor, quyền Meeting và phạm vi record, rồi chụp giá trị cũ trước callback.
         // Nếu lưu hoặc ghi audit lỗi, transaction hiện tại rollback cả hai phần.
-        auditService.auditReviewSave(meetingId, jobId, tasks.keySet(), () -> {
+        auditService.auditReviewSave(meetingId, jobId, tasks.keySet(), transcriptUpdates.keySet(),
+                createdIds, removedIds, () -> {
             requireCompletedActiveJob(meetingId, jobId);
             summaries.findByProcessingJobId(jobId).orElseThrow()
                     .setExecutiveSummary(request.getSummary().getExecutiveSummary());
             // Chỉ tải và cập nhật các task được gửi. Những task vắng mặt được giữ nguyên.
             actionItems.findAllById(tasks.keySet()).forEach(item -> applyTask(item, tasks.get(item.getId())));
+            if (!newTasks.isEmpty()) {
+                List<ActionItem> createdItems = newTasks.stream().map(task -> {
+                    ActionItem item = new ActionItem();
+                    item.setId(task.id());
+                    item.setMeetingId(meetingId);
+                    item.setProcessingJobId(jobId);
+                    item.setTaskName(task.title());
+                    item.setAssigneeName(task.assigneeName());
+                    item.setDueDate(task.dueDate());
+                    item.setDeadlineRaw(task.deadlineRaw());
+                    item.setStatus("OPEN");
+                    item.setVerified(false);
+                    // Human-created items have no AI transcript/source evidence or confidence.
+                    item.setSourceTranscriptId(null);
+                    item.setSourceRefs(null);
+                    return item;
+                }).toList();
+                actionItems.saveAll(createdItems);
+            }
+            if (!transcriptUpdates.isEmpty()) {
+                List<com.example.smartrec.entity.Transcript> corrected = transcripts.findAllById(transcriptUpdates.keySet());
+                if (corrected.size() != transcriptUpdates.size()) {
+                    throw new BusinessException(HttpStatus.CONFLICT, "MEETING_RESULT_SCOPE_MISMATCH",
+                            "Một hoặc nhiều Transcript không còn tồn tại");
+                }
+                corrected.forEach(item -> item.setTextContent(transcriptUpdates.get(item.getId())));
+            }
         });
+    }
+
+    private List<CreatedTask> indexNewTasks(List<NewTaskDraft> drafts) {
+        if (drafts == null || drafts.isEmpty()) return List.of();
+        return drafts.stream().map(this::parseNewTask).toList();
+    }
+
+    private CreatedTask parseNewTask(NewTaskDraft draft) {
+        String title = draft.getTitle() == null ? null : draft.getTitle().trim();
+        if (title == null || title.isBlank()) throw invalidTask("newActionItems.title: không được để trống");
+        String assignee = blankToNull(optionalText(draft.getAssigneeName(), "newActionItems.assigneeName"));
+        if (assignee != null && assignee.length() > 255) {
+            throw invalidTask("newActionItems.assigneeName: tối đa 255 ký tự");
+        }
+        String dueDateText = optionalText(draft.getDueDate(), "newActionItems.dueDate");
+        Instant dueDate;
+        try {
+            dueDate = dueDateText == null ? null : OffsetDateTime.parse(dueDateText).toInstant();
+        } catch (DateTimeParseException ex) {
+            throw invalidTask("newActionItems.dueDate: ngày giờ phải theo ISO-8601 và có offset");
+        }
+        String deadlineRaw = blankToNull(optionalText(draft.getDeadlineRaw(), "newActionItems.deadlineRaw"));
+        return new CreatedTask(UUID.randomUUID(), title, assignee, dueDate, deadlineRaw);
+    }
+
+    private Map<UUID, String> indexTranscriptCorrections(List<TranscriptCorrection> corrections) {
+        Map<UUID, String> indexed = new LinkedHashMap<>();
+        if (corrections == null) return indexed;
+        for (TranscriptCorrection correction : corrections) {
+            if (correction == null || correction.getId() == null) {
+                throw invalidTask("transcriptCorrections.id: không được để trống");
+            }
+            String text = correction.getTextContent() == null ? null : correction.getTextContent().trim();
+            if (text == null || text.isBlank()) throw invalidTask("transcriptCorrections.textContent: không được để trống");
+            if (indexed.putIfAbsent(correction.getId(), text) != null) {
+                throw invalidTask("transcriptCorrections: ID Transcript bị lặp");
+            }
+        }
+        return indexed;
+    }
+
+    private Set<UUID> uniqueIds(List<UUID> ids, String field) {
+        if (ids == null || ids.isEmpty()) return Set.of();
+        Set<UUID> unique = new LinkedHashSet<>(ids);
+        if (unique.size() != ids.size()) throw invalidTask(field + ": ID bị lặp");
+        return unique;
     }
 
     private Map<UUID, TaskUpdate> indexTasks(List<TaskDraft> drafts) {
         Map<UUID, TaskUpdate> tasks = new LinkedHashMap<>();
+        if (drafts == null) return tasks;
         for (TaskDraft draft : drafts) {
+            if (draft == null || draft.getId() == null) {
+                throw invalidTask("actionItems.id: không được để trống");
+            }
             TaskUpdate task = parseTask(draft);
             // Không cho cùng một bản ghi nhận hai bộ giá trị khác nhau trong một request.
             if (tasks.putIfAbsent(draft.getId(), task) != null) {
@@ -140,4 +232,6 @@ public class MeetingReviewServiceImpl implements MeetingReviewService {
     }
 
     private record TaskUpdate(TaskDraft draft, String assigneeName, Instant dueDate, String deadlineRaw) {}
+
+    private record CreatedTask(UUID id, String title, String assigneeName, Instant dueDate, String deadlineRaw) {}
 }

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import MeetingTasksTab from "./MeetingTasksTab";
 import MeetingSummaryTab from "./MeetingSummaryTab";
+import ReviewHistoryTab from "./ReviewHistoryTab";
 import SpeakerManagementPanel from "./SpeakerManagementPanel";
 import SlideGallery from "./SlideGallery";
 import AiUsageBadge from "./AiUsageBadge";
@@ -153,6 +154,7 @@ function JobProcessingNotice({
 export default function MeetingTabs({
   fileType = "video",
   meetingId,
+  enableReviewHistory = false,
   speakers = [],
   mediaRef,
   onSaveSpeakers,
@@ -208,7 +210,7 @@ export default function MeetingTabs({
     {
       id: "task",
       label: "Task",
-      count: results?.actionItems?.length,
+      count: results?.actionItems?.filter((item) => item.reviewDisposition !== 'EXCLUDED').length,
       icon: (
         <svg
           width="15"
@@ -240,6 +242,11 @@ export default function MeetingTabs({
         </svg>
       ),
     },
+    ...(enableReviewHistory ? [{
+      id: "history",
+      label: "Review history",
+      icon: <span aria-hidden="true">◷</span>,
+    }] : []),
     ...(fileType === "video"
       ? [
           {
@@ -430,6 +437,7 @@ export default function MeetingTabs({
             )}
           </div>
         )}
+        {activeTab === "history" && enableReviewHistory && <ReviewHistoryTab meetingId={meetingId} />}
         {activeTab === "slide" && <SlideGallery onSeekSegment={onSeekSegment} />}
       </div>
 

@@ -108,7 +108,16 @@ public final class InternalLLMContracts {
             TokenMetadata tokenMetadata,
             Long processingTimeMs,
             String promptVersion,
-            String modelConfigVersion) {}
+            String modelConfigVersion,
+            JsonNode explainability) {
+        public GenerateResponse(String contractVersion, UUID requestId, UUID jobId, UUID meetingId,
+                String taskType, String provider, String modelIdentifier, String status, JsonNode result,
+                TokenMetadata tokenMetadata, Long processingTimeMs, String promptVersion,
+                String modelConfigVersion) {
+            this(contractVersion, requestId, jobId, meetingId, taskType, provider, modelIdentifier,
+                    status, result, tokenMetadata, processingTimeMs, promptVersion, modelConfigVersion, null);
+        }
+    }
 
     public record ValidateRequest(
             String contractVersion,
@@ -127,7 +136,13 @@ public final class InternalLLMContracts {
             UUID jobId,
             UUID meetingId,
             String taskType,
-            JsonNode result) {}
+            JsonNode result,
+            JsonNode explainability) {
+        public ValidateResponse(String contractVersion, UUID requestId, UUID jobId, UUID meetingId,
+                String taskType, JsonNode result) {
+            this(contractVersion, requestId, jobId, meetingId, taskType, result, null);
+        }
+    }
 
     public record ModelConfigReloadRequest(
             String configurationVersion,

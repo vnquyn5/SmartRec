@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.example.smartrec.model.dto.MeetingFilterRequest;
 import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.model.dto.MeetingPlaybackResponse;
+import com.example.smartrec.model.dto.MeetingReviewHistoryEntry;
 import com.example.smartrec.model.dto.MeetingReviewSaveRequest;
 import com.example.smartrec.model.dto.JobResponse;
 import com.example.smartrec.model.dto.PageResponse;
@@ -31,6 +32,7 @@ import com.example.smartrec.model.dto.RenameSpeakerRequest;
 import com.example.smartrec.model.dto.SpeakerSegmentResponse;
 import com.example.smartrec.service.MeetingProcessingService;
 import com.example.smartrec.service.MeetingReviewService;
+import com.example.smartrec.service.MeetingAuditLogService;
 import com.example.smartrec.service.MeetingService;
 import com.example.smartrec.service.MeetingService.MeetingDownloadFile;
 import com.example.smartrec.service.MeetingSpeakerService;
@@ -57,6 +59,7 @@ public class MeetingController {
     private final MeetingSpeakerService meetingSpeakerService;
     private final MeetingProcessingService meetingProcessingService;
     private final MeetingReviewService meetingReviewService;
+    private final MeetingAuditLogService meetingAuditLogService;
     private final MeetingWordExportService meetingWordExportService;
 
     @GetMapping
@@ -102,6 +105,12 @@ public class MeetingController {
             @PathVariable UUID id, @Valid @RequestBody MeetingReviewSaveRequest request) {
         meetingReviewService.saveReview(id, request);
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{id}/review-history")
+    @Operation(summary = "Get owner-scoped human review and speaker rename history")
+    public ResponseEntity<List<MeetingReviewHistoryEntry>> getReviewHistory(@PathVariable UUID id) {
+        return ResponseEntity.ok(meetingAuditLogService.getReviewHistory(id));
     }
 
     @DeleteMapping("/{id}")

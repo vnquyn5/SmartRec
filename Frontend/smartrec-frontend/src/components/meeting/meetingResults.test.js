@@ -67,13 +67,16 @@ test("keeps default speaker assignees and unresolved tasks distinct in the task 
     { id: "unresolved", title: "Review progress", assigneeName: null, assigneeSpeakerId: null },
   ] });
   const tasks = readFileSync(new URL("MeetingTasksTab.jsx", new URL("./", import.meta.url)), "utf8");
+  const taskEditor = readFileSync(new URL("TaskTableEditor.jsx", new URL("./", import.meta.url)), "utf8");
 
   assert.equal(result.actionItems[0].assigneeName, "Speaker 1");
   assert.equal(result.actionItems[0].assigneeSpeakerId, "speaker-uuid");
   assert.equal(result.actionItems[1].assigneeName, null);
   assert.equal(result.actionItems[1].assigneeSpeakerId, null);
-  assert.match(tasks, /task\.assigneeName\s*\|\|\s*'Chưa xác định'/);
-  assert.match(tasks, /Cam kết được liên kết với người nói trong transcript/);
+  assert.match(tasks, /assignee:\s*task\.assigneeName\s*\|\|\s*''/);
+  assert.match(taskEditor, /-- Chưa gán --/);
+  assert.match(taskEditor, /task\.assigneeSpeakerId\s*\|\|\s*task\.assigneeUserId/);
+  assert.match(taskEditor, /đang liên kết với Speaker hoặc User/);
 });
 
 test("maps missing AI sections to empty states without inventing content", () => {
@@ -113,7 +116,9 @@ test("Summary and Tasks use the same accessible evidence navigation component", 
   const transcript = readFileSync(new URL("TranscriptPanel.jsx", folder), "utf8");
 
   assert.match(summary, /import EvidenceReferences/);
-  assert.match(tasks, /import EvidenceReferences/);
+  const taskEditor = readFileSync(new URL("TaskTableEditor.jsx", folder), "utf8");
+  assert.match(tasks, /import TaskTableEditor/);
+  assert.match(taskEditor, /import EvidenceReferences/);
   assert.match(evidence, /onClick=\{\(\) => onNavigate\?\.\(reference\.transcriptId\)\}/);
   assert.match(evidence, /focus-visible:outline/);
   assert.match(evidence, /aria-label=\{`Open transcript evidence at/);

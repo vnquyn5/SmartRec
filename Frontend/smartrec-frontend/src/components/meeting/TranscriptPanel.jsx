@@ -12,7 +12,7 @@ import {
 
 const ACTIVE = new Set(['PENDING', 'QUEUED', 'RUNNING', 'PROCESSING', 'RETRYING', 'PAUSE_REQUESTED', 'CANCEL_REQUESTED']);
 
-const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, jobStatus, mediaRef, onSeek, onEvidenceSeek, results, resultsLoading = false, resultsError = '' }, ref) {
+const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, jobStatus, mediaRef, onSeek, onEvidenceSeek, results, resultsLoading = false, resultsError = '', onSaveTranscriptCorrection, onTranscriptDraftChange }, ref) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedSpeaker, setSelectedSpeaker] = useState('All');
   const segments = useMemo(() => mapTranscriptResults(results || { transcripts: [] }), [results]);
@@ -23,12 +23,44 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
   const [evidenceNavigationVersion, setEvidenceNavigationVersion] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [autoFollow, setAutoFollow] = useState(true);
+  const [transcriptDrafts, setTranscriptDrafts] = useState({});
+  const [transcriptSaveErrors, setTranscriptSaveErrors] = useState({});
+  const [savingTranscriptId, setSavingTranscriptId] = useState(null);
+  const [originalOpen, setOriginalOpen] = useState({});
   const scrollContainerRef = useRef(null);
   const segmentNodesRef = useRef(new Map());
   const lastAutoScrolledSegmentIdRef = useRef(null);
   const isPlayingRef = useRef(false);
   const status = String(jobStatus || '').toUpperCase();
   const effectiveStatus = status;
+  const canEditTranscript = typeof onSaveTranscriptCorrection === 'function'
+    && ['COMPLETED', 'SUCCESS', 'SUCCEEDED'].includes(status);
+
+  const dirtyTranscriptIds = useMemo(() => segments
+    .filter((segment) => Object.hasOwn(transcriptDrafts, String(segment.id))
+      && transcriptDrafts[String(segment.id)] !== segment.text)
+    .map((segment) => segment.id), [segments, transcriptDrafts]);
+
+  useEffect(() => {
+    onTranscriptDraftChange?.(dirtyTranscriptIds.length > 0);
+  }, [dirtyTranscriptIds, onTranscriptDraftChange]);
+
+  useEffect(() => {
+    setTranscriptDrafts({});
+    setTranscriptSaveErrors({});
+    setOriginalOpen({});
+  }, [meetingId, jobId]);
+
+  useEffect(() => {
+    setTranscriptDrafts((current) => {
+      const next = { ...current };
+      const segmentById = new Map(segments.map((segment) => [String(segment.id), segment]));
+      Object.entries(next).forEach(([id, value]) => {
+        if (segmentById.get(id)?.text === value) delete next[id];
+      });
+      return next;
+    });
+  }, [segments]);
 
   useEffect(() => {
     setActiveSegmentId(null);
@@ -152,6 +184,29 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
     window.setTimeout(() => setCopyFeedback(''), 2000);
   };
 
+  const saveTranscriptCorrection = async (segment) => {
+    const id = String(segment.id);
+    const textContent = String(transcriptDrafts[id] ?? segment.text).trim();
+    if (!textContent || textContent === segment.text || savingTranscriptId) return;
+    setSavingTranscriptId(id);
+    setTranscriptSaveErrors((current) => ({ ...current, [id]: '' }));
+    try {
+      await onSaveTranscriptCorrection([{ id: segment.id, textContent }]);
+      setTranscriptDrafts((current) => {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+    } catch (saveError) {
+      setTranscriptSaveErrors((current) => ({
+        ...current,
+        [id]: saveError?.message || 'Không thể lưu chỉnh sửa transcript lên Backend.',
+      }));
+    } finally {
+      setSavingTranscriptId(null);
+    }
+  };
+
   return (
     <section aria-label="Transcript" className="w-full min-h-[240px] xl:min-h-0 xl:flex-1 xl:h-auto bg-[#090f1d] border border-[#1b2640] rounded-2xl flex flex-col overflow-hidden shadow-xl">
       <div className="px-5 py-3.5 border-b border-[#18233c] flex items-center justify-between gap-3">
@@ -219,23 +274,22 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
           const isActive = activeSegmentId === segment.id;
           const timestamp = formatTranscriptTime(segment.startTimeMs);
           return (
-            <button
+            <article
               key={segment.id}
               ref={(node) => {
                 if (node) segmentNodesRef.current.set(segment.id, node);
                 else segmentNodesRef.current.delete(segment.id);
               }}
-              type="button"
-              onClick={() => handleSegmentClick(segment)}
-              aria-current={isActive ? 'true' : undefined}
-              aria-label={`Seek to ${timestamp}. ${segment.speaker}: ${segment.text}`}
-              className={`w-full text-left p-3 rounded-xl border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#38bdf8] ${
+              className={`w-full text-left p-3 rounded-xl border transition ${
                 isActive
                   ? 'bg-[#101b33] border-[#2563eb] shadow-md'
                   : 'hover:bg-[#0e162a] border-transparent'
               }`}
             >
-              <span className="flex items-center gap-2 mb-1.5">
+              <button type="button" onClick={() => handleSegmentClick(segment)}
+                aria-current={isActive ? 'true' : undefined}
+                aria-label={`Seek to ${timestamp}. ${segment.speaker}: ${segment.text}`}
+                className="flex w-full items-center gap-2 mb-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#38bdf8]">
                 <span className="font-mono font-semibold text-[#38bdf8] text-[11px]">{timestamp}</span>
                 <span className="font-bold text-slate-200 text-xs">{segment.speaker}</span>
                 {segment.attributionStatus === 'CROSS_SPEAKER_BOUNDARY' && (
@@ -251,9 +305,63 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
                 )}
                 {isActive && isPlaying && <span className="text-[10px] font-semibold text-sky-300">▶ Đang phát</span>}
                 {isActive && !isPlaying && <span className="text-[10px] font-semibold text-sky-300">Đang chọn</span>}
-              </span>
-              <span className="block text-slate-300 text-[12px] leading-relaxed pl-1">{segment.text}</span>
-            </button>
+              </button>
+              {canEditTranscript && Object.hasOwn(transcriptDrafts, String(segment.id)) ? (
+                <textarea
+                  value={transcriptDrafts[String(segment.id)]}
+                  onChange={(event) => setTranscriptDrafts((current) => ({
+                    ...current, [String(segment.id)]: event.target.value,
+                  }))}
+                  rows={3}
+                  aria-label={`Chỉnh sửa transcript ${timestamp}`}
+                  className="w-full rounded-lg border border-[#31517e] bg-[#080e1d] p-2 text-xs leading-relaxed text-slate-200 focus:outline-none focus:border-[#38bdf8]"
+                />
+              ) : (
+                <p className="whitespace-pre-wrap text-slate-300 text-[12px] leading-relaxed pl-1">{segment.text}</p>
+              )}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-1">
+                <span className="text-[10px] text-slate-500">
+                  {segment.confidenceScore == null ? 'Transcription confidence unavailable' : `Transcription confidence score: ${segment.confidenceScore}`}
+                  {segment.humanCorrected ? ' · Human corrected' : ''}
+                </span>
+                <div className="flex items-center gap-2">
+                  {segment.humanCorrected && segment.originalAiText != null && (
+                    <button type="button" onClick={() => setOriginalOpen((current) => ({
+                      ...current, [String(segment.id)]: !current[String(segment.id)],
+                    }))} className="text-[10px] text-sky-300 hover:text-white">
+                      {originalOpen[String(segment.id)] ? 'Hide original AI text' : 'Show original AI text'}
+                    </button>
+                  )}
+                  {canEditTranscript && !Object.hasOwn(transcriptDrafts, String(segment.id)) && (
+                    <button type="button" onClick={() => setTranscriptDrafts((current) => ({
+                      ...current, [String(segment.id)]: segment.text,
+                    }))} className="text-[10px] text-sky-300 hover:text-white">Edit transcript</button>
+                  )}
+                  {canEditTranscript && Object.hasOwn(transcriptDrafts, String(segment.id)) && (
+                    <>
+                      <button type="button" onClick={() => setTranscriptDrafts((current) => {
+                        const next = { ...current }; delete next[String(segment.id)]; return next;
+                      })} disabled={savingTranscriptId === String(segment.id)} className="text-[10px] text-slate-400 hover:text-white">Cancel</button>
+                      <button type="button" onClick={() => saveTranscriptCorrection(segment)}
+                        disabled={savingTranscriptId === String(segment.id)
+                          || !String(transcriptDrafts[String(segment.id)] || '').trim()
+                          || transcriptDrafts[String(segment.id)] === segment.text}
+                        className="rounded bg-blue-600 px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-50">
+                        {savingTranscriptId === String(segment.id) ? 'Saving…' : 'Save correction'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {originalOpen[String(segment.id)] && (
+                <p className="mt-2 rounded border border-[#263653] bg-[#080e1d] p-2 text-[11px] text-slate-400">
+                  Original AI transcript: {segment.originalAiText}
+                </p>
+              )}
+              {transcriptSaveErrors[String(segment.id)] && (
+                <p role="alert" className="mt-2 text-[11px] text-rose-300">{transcriptSaveErrors[String(segment.id)]}</p>
+              )}
+            </article>
           );
         })}
       </div>

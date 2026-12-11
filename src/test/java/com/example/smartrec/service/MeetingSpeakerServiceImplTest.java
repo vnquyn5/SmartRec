@@ -23,6 +23,7 @@ import com.example.smartrec.entity.Speaker;
 import com.example.smartrec.entity.SpeakerSegment;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.RenameSpeakerRequest;
+import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.repository.SpeakerRepository;
 import com.example.smartrec.repository.SpeakerSegmentRepository;
 import com.example.smartrec.service.impl.MeetingSpeakerIdentityService;
@@ -37,11 +38,13 @@ class MeetingSpeakerServiceImplTest {
     @Mock private SpeakerRepository speakerRepository;
     @Mock private MeetingSpeakerIdentityService speakerIdentityService;
     @Mock private MeetingService meetingService;
+    @Mock private MeetingAuditLogService auditLogService;
     @InjectMocks private MeetingSpeakerServiceImpl service;
 
     @Test
     void renameUpdatesOnlyCanonicalDisplayNameAndKeepsImmutableSpeakerId() {
         Speaker speaker = speaker(MEETING_ID);
+        when(meetingService.getMeeting(MEETING_ID)).thenReturn(meetingResponse());
         when(speakerRepository.findById(SPEAKER_ID)).thenReturn(Optional.of(speaker));
         RenameSpeakerRequest request = new RenameSpeakerRequest();
         request.setSpeakerId(SPEAKER_ID);
@@ -52,6 +55,7 @@ class MeetingSpeakerServiceImplTest {
         assertEquals(SPEAKER_ID, speaker.getId());
         assertEquals("Minh", speaker.getRealName());
         verify(speakerRepository).save(speaker);
+        verify(auditLogService).auditSpeakerRename(MEETING_ID, null, SPEAKER_ID, null, "Minh");
         verify(speakerSegmentRepository, never()).saveAll(any());
         verifyNoInteractions(speakerSegmentRepository);
     }
@@ -60,6 +64,7 @@ class MeetingSpeakerServiceImplTest {
     void renameBackToDefaultClearsCustomNameWithoutChangingSpeakerIdentity() {
         Speaker speaker = speaker(MEETING_ID);
         speaker.setRealName("Văn Quyền");
+        when(meetingService.getMeeting(MEETING_ID)).thenReturn(meetingResponse());
         when(speakerRepository.findById(SPEAKER_ID)).thenReturn(Optional.of(speaker));
         RenameSpeakerRequest request = new RenameSpeakerRequest();
         request.setSpeakerId(SPEAKER_ID);
@@ -71,6 +76,7 @@ class MeetingSpeakerServiceImplTest {
         assertEquals("SPEAKER 1", speaker.getAiLabel());
         assertNull(speaker.getRealName());
         verify(speakerRepository).save(speaker);
+        verify(auditLogService).auditSpeakerRename(MEETING_ID, null, SPEAKER_ID, "Văn Quyền", null);
         verifyNoInteractions(speakerSegmentRepository);
     }
 
@@ -92,5 +98,10 @@ class MeetingSpeakerServiceImplTest {
         speaker.setMeetingId(meetingId);
         speaker.setAiLabel("SPEAKER 1");
         return speaker;
+    }
+
+    private MeetingResponseDTO meetingResponse() {
+        return new MeetingResponseDTO(MEETING_ID, "Meeting", null, null, null, null, null,
+                null, null, null, null);
     }
 }

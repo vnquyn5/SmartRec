@@ -20,6 +20,8 @@ export default function MeetingDetail({
   speakers = [],
   onSaveSpeakers,
   onSaveSummary,
+  onSaveTranscriptCorrection,
+  onTranscriptDraftChange,
   onSummaryDraftChange,
   onSaveTasks,
   onTasksDraftChange,
@@ -66,7 +68,7 @@ export default function MeetingDetail({
   );
   const searchTasks = useMemo(() => {
     const transcriptById = new Map(searchTranscripts.map((item) => [String(item.id), item]));
-    return (results?.actionItems || []).flatMap((task) => {
+    return (results?.actionItems || []).filter((task) => task.reviewDisposition !== 'EXCLUDED').flatMap((task) => {
       const transcript = transcriptById.get(String(task.sourceTranscriptId));
       if (!transcript) return [];
       return [{
@@ -109,6 +111,8 @@ export default function MeetingDetail({
             results={results}
             resultsLoading={resultsLoading}
             resultsError={resultsError}
+            onSaveTranscriptCorrection={onSaveTranscriptCorrection}
+            onTranscriptDraftChange={onTranscriptDraftChange}
           />
         </div>
 
@@ -116,6 +120,7 @@ export default function MeetingDetail({
           <MeetingTabs
             fileType={fileType}
             meetingId={meeting?.id}
+            enableReviewHistory
             speakers={speakers}
             mediaRef={mediaRef}
             onSeekSegment={seekToSegment}

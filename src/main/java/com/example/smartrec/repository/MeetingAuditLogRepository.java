@@ -17,4 +17,9 @@ public interface MeetingAuditLogRepository extends JpaRepository<MeetingAuditLog
     /** Lấy các field change thuộc chính xác Meeting và Processing Job đã review. */
     List<MeetingAuditLog> findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDesc(
             UUID meetingId, UUID jobId, String eventType);
+
+    List<MeetingAuditLog> findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDescIdDesc(
+            UUID meetingId, UUID jobId, String eventType);
+
+    List<MeetingAuditLog> findByMeetingIdOrderByCreatedAtDescIdDesc(UUID meetingId);
 }

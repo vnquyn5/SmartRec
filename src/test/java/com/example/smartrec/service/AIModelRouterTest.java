@@ -125,6 +125,19 @@ class AIModelRouterTest {
                   "conflicts": []
                 }
                 """);
+        var explainability = objectMapper.readTree("""
+                {
+                  "schemaVersion":"smartrec.ai.explainability.v1",
+                  "status":"AVAILABLE",
+                  "calibrationStatus":"NOT_AVAILABLE",
+                  "actionItems":[{
+                    "actionIndex":0,
+                    "sourceRefs":["TRANSCRIPT:44444444-4444-4444-8444-444444444444"],
+                    "resolvedSourceRefs":["TRANSCRIPT:44444444-4444-4444-8444-444444444444"],
+                    "fields":{"title":{"status":"SUPPORTED","score":null,"diagnosticTypes":[]}}
+                  }]
+                }
+                """);
         when(localClient.generate(any())).thenReturn(new InternalLLMContracts.GenerateResponse(
                 InternalLLMContracts.VERSION,
                 stableRequestId(),
@@ -136,7 +149,7 @@ class AIModelRouterTest {
                 "SUCCESS",
                 summary,
                 new InternalLLMContracts.TokenMetadata(10L, 20L, 30L, "ollama_metadata"),
-                250L, PROMPT_VERSION, MODEL_CONFIG_VERSION));
+                250L, PROMPT_VERSION, MODEL_CONFIG_VERSION, explainability));
 
         AIResponse response = router.generate(JOB_ID, EXECUTION_ID);
 
@@ -153,6 +166,10 @@ class AIModelRouterTest {
         assertEquals(SOURCE_REF,
                 response.getResult().path("actionItems").path(0).path("sourceRefs").path(0).asText());
         assertEquals(summary, response.getResult().path("meetingSummary"));
+        assertEquals("SUPPORTED", response.getResult().path("explainability")
+                .path("actionItems").path(0).path("fields").path("title").path("status").asText());
+        assertEquals(PROMPT_VERSION, response.getResult().path("promptVersion").asText());
+        assertEquals(MODEL_CONFIG_VERSION, response.getResult().path("modelConfigVersion").asText());
         var request = org.mockito.ArgumentCaptor.forClass(InternalLLMContracts.GenerateRequest.class);
         verify(localClient).generate(request.capture());
         assertEquals(List.of("S1"), request.getValue().allowedSourceRefs());

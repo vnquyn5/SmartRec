@@ -155,11 +155,13 @@ public class AIModelRouter {
                 requireLiveExecution(jobId, meetingId, executionId);
                 verifyGeneration(generated, requestId, jobId, meetingId, prepared);
                 validateSourceReferences(generated.result(), originalSourceRefs(evidence));
+                JsonNode explainability = verifiedExplainability(
+                        generated.explainability(), generated.result(), originalSourceRefs(evidence));
                 AIResponse response = toBackendResponse(
                         jobId, meetingId, requestId, generated.provider(), generated.modelIdentifier(),
                         false, null, attempt - 1, generated.processingTimeMs(),
                         generated.tokenMetadata(), prepared.promptVersion(),
-                        prepared.modelConfigVersion(), generated.result());
+                        prepared.modelConfigVersion(), generated.result(), explainability);
                 responseValidator.validate(response);
                 recordLocalSuccess();
                 log.info("Local meeting summary succeeded: attempts={}, processingMs={}, inputTokens={}, outputTokens={}",
@@ -255,6 +257,8 @@ public class AIModelRouter {
                     prepared.promptVersion()));
             verifyValidation(validated, requestId, jobId, meetingId);
             validateSourceReferences(validated.result(), originalSourceRefs(evidence));
+            JsonNode explainability = verifiedExplainability(
+                    validated.explainability(), validated.result(), originalSourceRefs(evidence));
             TokenMetadata metadata = new TokenMetadata(
                     generated.inputTokens(),
                     generated.outputTokens(),
@@ -271,7 +275,7 @@ public class AIModelRouter {
                     metadata,
                     prepared.promptVersion(),
                     prepared.modelConfigVersion(),
-                    validated.result());
+                    validated.result(), explainability);
             responseValidator.validate(response);
             return response;
         } catch (GeminiFallbackService.GeminiFallbackDeniedException ex) {
@@ -429,7 +433,8 @@ public class AIModelRouter {
         if (node.isObject()) {
             node.fields().forEachRemaining(entry -> {
                 JsonNode value = entry.getValue();
-                if ("source_refs".equals(entry.getKey()) || "executive_summary_refs".equals(entry.getKey())) {
+                if ("source_refs".equals(entry.getKey()) || "executive_summary_refs".equals(entry.getKey())
+                        || "sourceRefs".equals(entry.getKey()) || "resolvedSourceRefs".equals(entry.getKey())) {
                     if (!value.isArray()) {
                         throw new BusinessException(
                                 HttpStatus.BAD_GATEWAY, "AI_SOURCE_REFERENCES_INVALID",
@@ -470,7 +475,8 @@ public class AIModelRouter {
             TokenMetadata metadata,
             String promptVersion,
             String modelConfigVersion,
-            JsonNode meetingSummary) {
+            JsonNode meetingSummary,
+            JsonNode explainability) {
         String executiveSummary = meetingSummary.path("executive_summary").asText(null);
         if (executiveSummary == null || executiveSummary.isBlank()) {
             throw new BusinessException(
@@ -487,6 +493,9 @@ public class AIModelRouter {
         ObjectNode result = objectMapper.createObjectNode();
         result.put("executiveSummary", executiveSummary);
         result.set("meetingSummary", meetingSummary.deepCopy());
+        if (explainability != null) result.set("explainability", explainability.deepCopy());
+        result.put("promptVersion", promptVersion);
+        result.put("modelConfigVersion", modelConfigVersion);
         ArrayNode actionItems = result.putArray("actionItems");
         for (JsonNode sourceItem : sourceItems) {
             String title = sourceItem.path("title").asText(null);
@@ -537,6 +546,65 @@ public class AIModelRouter {
                         ? "unavailable" : metadata.source())
                 .estimatedCost(null)
                 .build();
+    }
+
+    private JsonNode verifiedExplainability(JsonNode candidate, JsonNode summary, List<String> allowedRefs) {
+        if (candidate == null || !candidate.isObject()
+                || !"smartrec.ai.explainability.v1".equals(candidate.path("schemaVersion").asText())
+                || !"NOT_AVAILABLE".equals(candidate.path("calibrationStatus").asText())
+                || !("AVAILABLE".equals(candidate.path("status").asText())
+                        || "UNKNOWN".equals(candidate.path("status").asText()))) {
+            return null;
+        }
+        JsonNode explanations = candidate.path("actionItems");
+        JsonNode summaryItems = summary == null ? null : summary.path("action_items");
+        if (!explanations.isArray() || !summaryItems.isArray()
+                || explanations.size() != summaryItems.size()) return null;
+        Set<String> statuses = Set.of("SUPPORTED", "UNSUPPORTED", "CONFLICTED", "UNKNOWN");
+        for (int index = 0; index < explanations.size(); index++) {
+            JsonNode item = explanations.get(index);
+            JsonNode fields = item.path("fields");
+            List<String> expectedRefs = textValues(summaryItems.get(index).path("source_refs"));
+            List<String> itemRefs = textValues(item.path("sourceRefs"));
+            List<String> resolvedRefs = textValues(item.path("resolvedSourceRefs"));
+            if (item.path("actionIndex").asInt(-1) != index || !fields.isObject()
+                    || !isStringArray(item.path("sourceRefs"))
+                    || !isStringArray(item.path("resolvedSourceRefs"))
+                    || !expectedRefs.equals(itemRefs)
+                    || !expectedRefs.containsAll(resolvedRefs)) return null;
+            var names = fields.fieldNames();
+            while (names.hasNext()) {
+                JsonNode assessment = fields.path(names.next());
+                if (!statuses.contains(assessment.path("status").asText())
+                        || assessment.hasNonNull("score")
+                        || ("SUPPORTED".equals(assessment.path("status").asText())
+                                && resolvedRefs.isEmpty())) return null;
+            }
+        }
+        try {
+            validateSourceReferences(candidate, allowedRefs);
+        } catch (BusinessException invalid) {
+            return null;
+        }
+        return candidate.deepCopy();
+    }
+
+    private boolean isStringArray(JsonNode node) {
+        if (!node.isArray()) return false;
+        for (JsonNode value : node) {
+            if (!value.isTextual() || value.asText().isBlank()) return false;
+        }
+        return true;
+    }
+
+    private List<String> textValues(JsonNode node) {
+        if (node == null || !node.isArray()) return List.of();
+        List<String> values = new ArrayList<>();
+        for (JsonNode value : node) {
+            if (!value.isTextual()) return List.of();
+            values.add(value.asText());
+        }
+        return values;
     }
 
     private void setNullableText(ObjectNode target, String field, JsonNode value) {

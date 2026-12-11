@@ -17,6 +17,7 @@ import com.example.smartrec.model.dto.SpeakerSegmentResponse;
 import com.example.smartrec.repository.SpeakerRepository;
 import com.example.smartrec.service.MeetingSpeakerService;
 import com.example.smartrec.service.MeetingService;
+import com.example.smartrec.service.MeetingAuditLogService;
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 
@@ -26,6 +27,7 @@ public class MeetingSpeakerServiceImpl implements MeetingSpeakerService {
     private final SpeakerRepository speakerRepository;
     private final MeetingSpeakerIdentityService speakerIdentityService;
     private final MeetingService meetingService;
+    private final MeetingAuditLogService auditLogService;
     private static final Pattern GENERIC_SPEAKER_LABEL = Pattern.compile("(?i)^speaker[\\s-]*(\\d+)$");
     private static final Pattern RAW_SPEAKER_LABEL = Pattern.compile("(?i)^speaker_(\\d+)$");
 
@@ -44,18 +46,22 @@ public class MeetingSpeakerServiceImpl implements MeetingSpeakerService {
                         .toList();
     }
 
-    @Override 
+    @Override
+    @Transactional
     public void renameSpeaker(UUID meetingId, RenameSpeakerRequest request){
-        meetingService.getMeeting(meetingId);
+        var meeting = meetingService.getMeeting(meetingId);
         Speaker speaker = request.getSpeakerId() == null
                 ? findLegacySpeaker(meetingId, request.getSpeakerLabel())
                 : speakerRepository.findById(request.getSpeakerId()).filter(item -> meetingId.equals(item.getMeetingId())).orElse(null);
         if (speaker == null) {
             throw new BusinessException(HttpStatus.NOT_FOUND,"SPEAKER_NOT_FOUND", "Không tìm thấy người nói");
         }
+        String oldName = speaker.getRealName();
         String newName = request.getNewName().trim();
         speaker.setRealName(isDefaultName(newName, speaker.getAiLabel()) ? null : newName);
         speakerRepository.save(speaker);
+        auditLogService.auditSpeakerRename(meetingId, meeting.getActiveJobId(), speaker.getId(),
+                oldName, speaker.getRealName());
     }
 
     private Speaker findLegacySpeaker(UUID meetingId, String speakerLabel) {

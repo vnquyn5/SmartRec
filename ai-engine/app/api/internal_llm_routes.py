@@ -41,6 +41,7 @@ from app.services.prompt_registry import (
 )
 from app.services.local_llm_debug import capture_local_llm_failure
 from app.services.meeting_summary_pipeline import normalize_and_validate_local_summary
+from app.services.explainability_service import normalize_validate_and_explain_local_summary
 from app.services.meeting_summary_references import (
     EvidenceReferenceError,
     build_evidence_reference_map,
@@ -52,6 +53,18 @@ logger = logging.getLogger("smartrec.internal_llm")
 router = APIRouter(prefix="/internal/llm", tags=["Internal LLM"])
 local_llm_client = LocalLLMClient()
 MAX_LOCAL_OUTPUT_ATTEMPTS = 2
+
+
+def _optional_explainability(raw_output: str, allowed_source_refs: list[str], evidence: list):
+    try:
+        _, metadata = normalize_validate_and_explain_local_summary(
+            raw_output, allowed_source_refs, evidence
+        )
+        return metadata
+    except Exception as exc:
+        # Explainability is optional metadata; the already validated summary remains usable.
+        logger.warning("Explainability unavailable: errorType=%s", type(exc).__name__)
+        return None
 
 
 def _authenticate(x_internal_token: str | None) -> None:
@@ -434,6 +447,9 @@ def generate_local(
             detail={"code": detail.get("code", failure_code), "origin": "MODEL_OUTPUT"},
         ) from exc
     assert generated is not None
+    explainability = _optional_explainability(
+        generated["text"], request.allowed_source_refs, request.evidence
+    )
     return LocalInferenceResponse(
         contractVersion="smartrec.local-llm.v1",
         requestId=request.request_id,
@@ -453,6 +469,7 @@ def generate_local(
         else generated["processing_time_ms"],
         promptVersion=prompt_version,
         modelConfigVersion=model_configuration.configuration_version,
+        explainability=explainability,
     )
 
 
@@ -471,6 +488,9 @@ def validate_fallback_output(
     summary = _validated_summary(
         request.raw_output, request.allowed_source_refs, request.evidence
     )
+    explainability = _optional_explainability(
+        request.raw_output, request.allowed_source_refs, request.evidence
+    )
     return ValidatedInferenceResponse(
         contractVersion="smartrec.local-llm.v1",
         requestId=request.request_id,
@@ -478,4 +498,5 @@ def validate_fallback_output(
         meetingId=request.meeting_id,
         taskType=request.task_type,
         result=summary,
+        explainability=explainability,
     )

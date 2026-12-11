@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -39,7 +40,8 @@ public class ReviewedMeetingReportReader {
     private static final String REVIEW_SAVE_EVENT = "HUMAN_REVIEW_SAVE";
     private static final String SUMMARY_ENTITY = "SUMMARY";
     private static final String ACTION_ITEM_ENTITY = "ACTION_ITEM";
-    private static final Set<String> ACTION_ITEM_FIELDS = Set.of("title", "assigneeName", "dueDate", "deadlineRaw");
+    private static final Set<String> ACTION_ITEM_FIELDS = Set.of(
+            "title", "assigneeName", "dueDate", "deadlineRaw", "reviewDisposition", "reviewOrigin");
 
     private final MeetingService meetingService;
     private final JobRepository jobRepository;
@@ -100,6 +102,9 @@ public class ReviewedMeetingReportReader {
         Map<UUID, Map<String, MeetingAuditLog>> itemChanges = latestActionItemChanges(reviewChanges);
         List<ReviewedActionItem> tasks = actionItems.stream()
                 .sorted(Comparator.comparing(ActionItem::getId))
+                .filter(item -> !"EXCLUDED".equals(Optional.ofNullable(itemChanges.get(item.getId()))
+                        .map(fields -> fields.get("reviewDisposition"))
+                        .map(MeetingAuditLog::getNewValue).orElse(null)))
                 .map(item -> reviewedActionItem(item, itemChanges.get(item.getId()), errorPrefix))
                 .toList();
         return new ReviewedMeetingReport(meetingId, Objects.toString(meeting.getTitle(), ""), meeting.getCreatedAt(),

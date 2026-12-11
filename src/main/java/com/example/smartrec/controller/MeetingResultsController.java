@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.example.smartrec.entity.ActionItem;
+import com.example.smartrec.entity.MeetingAuditLog;
 import com.example.smartrec.entity.Summary;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.JobResponse;
@@ -28,9 +29,9 @@ import com.example.smartrec.model.dto.MeetingResultsResponse.TranscriptResult;
 import com.example.smartrec.model.dto.TranscriptResponse;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.AiUsageRepository;
+import com.example.smartrec.repository.MeetingAuditLogRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.repository.SpeakerRepository;
-import com.example.smartrec.repository.SpeakerSegmentRepository;
 import com.example.smartrec.repository.SpeakerSegmentRepository;
 import com.example.smartrec.service.JobService;
 import com.example.smartrec.service.MeetingService;
@@ -52,6 +53,7 @@ public class MeetingResultsController {
     private final SummaryRepository summaryRepository;
     private final ActionItemRepository actionItemRepository;
     private final AiUsageRepository aiUsageRepository;
+    private final MeetingAuditLogRepository auditLogRepository;
     private final SpeakerRepository speakerRepository;
     private final SpeakerSegmentRepository speakerSegmentRepository;
 
@@ -101,14 +103,21 @@ public class MeetingResultsController {
                 .toList();
         MeetingSpeakerIdentityService.Mapping identities = MeetingSpeakerIdentityService.resolve(
                 meetingId, meetingSpeakers, speakerTimeline, identityEvidence);
+        List<MeetingAuditLog> reviewAudit = auditLogRepository
+                .findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDescIdDesc(
+                        meetingId, jobId, "HUMAN_REVIEW_SAVE");
+        Map<UUID, TranscriptReviewMetadata> transcriptReview = transcriptReviewMetadata(reviewAudit);
         List<TranscriptResult> transcripts = persistedTranscripts.stream()
-                .map(item -> toTranscriptResult(item, identities))
+                .map(item -> toTranscriptResult(item, identities,
+                        transcriptReview.getOrDefault(item.getId(), new TranscriptReviewMetadata(null, false))))
                 .toList();
 
         Summary summaryEntity = summaryRepository.findByProcessingJobId(jobId).orElse(null);
         SummaryResult summary = summaryEntity == null ? null : toSummary(meetingId, summaryEntity);
+        Map<UUID, Map<String, String>> reviewMetadata = latestReviewMetadata(reviewAudit);
         List<ActionItemResult> actionItems = actionItemRepository.findByProcessingJobId(jobId).stream()
-                .map(item -> toActionItem(meetingId, jobId, item, identities, persistedTranscripts))
+                .map(item -> toActionItem(meetingId, jobId, item, identities, persistedTranscripts,
+                        reviewMetadata.getOrDefault(item.getId(), Map.of())))
                 .toList();
 
         String llmStatus = summaryEntity != null ? "SUCCESS"
@@ -139,7 +148,8 @@ public class MeetingResultsController {
 
     private TranscriptResult toTranscriptResult(
             TranscriptResponse item,
-            MeetingSpeakerIdentityService.Mapping identities) {
+            MeetingSpeakerIdentityService.Mapping identities,
+            TranscriptReviewMetadata reviewMetadata) {
         String storedStatus = item.getAttributionStatus() == null ? "ATTRIBUTED" : item.getAttributionStatus();
         UUID speakerId = item.getSpeakerId();
         MeetingSpeakerIdentityService.Identity identity = identities.forId(speakerId);
@@ -170,7 +180,8 @@ public class MeetingResultsController {
 
         return new TranscriptResult(item.getId(), speakerId, speakerLabel, attributionStatus,
                 item.getStartTimeMs(), item.getEndTimeMs(), item.getTextContent(),
-                item.getConfidenceScore(), item.getMeetingId(), item.getProcessingJobId());
+                item.getConfidenceScore(), item.getMeetingId(), item.getProcessingJobId(),
+                reviewMetadata.originalAiText(), reviewMetadata.humanCorrected());
     }
 
     private TimelineAttribution findTimelineAttribution(
@@ -227,7 +238,14 @@ public class MeetingResultsController {
             throw inconsistentData();
         }
         JsonNode raw = summary.getRawLlmResponse();
-        JsonNode details = raw == null ? null : raw.path("meetingSummary");
+        JsonNode rawDetails = raw == null ? null : raw.path("meetingSummary");
+        if (rawDetails == null || !rawDetails.isObject()) {
+            return new SummaryResult(summary.getExecutiveSummary(), rawDetails);
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode details = rawDetails.deepCopy();
+        if (raw.has("explainability")) details.set("explainability", raw.path("explainability").deepCopy());
+        if (raw.has("promptVersion")) details.set("promptVersion", raw.path("promptVersion").deepCopy());
+        if (raw.has("modelConfigVersion")) details.set("modelConfigVersion", raw.path("modelConfigVersion").deepCopy());
         return new SummaryResult(summary.getExecutiveSummary(), details);
     }
 
@@ -236,7 +254,8 @@ public class MeetingResultsController {
             UUID jobId,
             ActionItem item,
             MeetingSpeakerIdentityService.Mapping identities,
-            List<TranscriptResponse> transcripts) {
+            List<TranscriptResponse> transcripts,
+            Map<String, String> reviewMetadata) {
         if (!meetingId.equals(item.getMeetingId())) {
             throw inconsistentData();
         }
@@ -265,8 +284,34 @@ public class MeetingResultsController {
                 item.getDueDate(),
                 item.getDeadlineRaw(),
                 item.getSourceTranscriptId(),
-                item.getSourceRefs() == null ? List.of() : List.copyOf(item.getSourceRefs()));
+                item.getSourceRefs() == null ? List.of() : List.copyOf(item.getSourceRefs()),
+                reviewMetadata.getOrDefault("reviewDisposition", "INCLUDED"),
+                "HUMAN_REVIEW".equals(reviewMetadata.get("reviewOrigin")));
     }
+
+    private Map<UUID, Map<String, String>> latestReviewMetadata(List<MeetingAuditLog> reviewAudit) {
+        Map<UUID, Map<String, String>> metadata = new HashMap<>();
+        reviewAudit.stream()
+                .filter(item -> "ACTION_ITEM".equals(item.getEntityType())
+                        && item.getEntityId() != null && item.getFieldName() != null
+                        && ("reviewDisposition".equals(item.getFieldName())
+                                || "reviewOrigin".equals(item.getFieldName())))
+                .forEach(item -> metadata.computeIfAbsent(item.getEntityId(), ignored -> new HashMap<>())
+                        .putIfAbsent(item.getFieldName(), item.getNewValue()));
+        return metadata;
+    }
+
+    private Map<UUID, TranscriptReviewMetadata> transcriptReviewMetadata(List<MeetingAuditLog> reviewAudit) {
+        Map<UUID, TranscriptReviewMetadata> metadata = new HashMap<>();
+        reviewAudit.stream()
+                .filter(item -> "TRANSCRIPT".equals(item.getEntityType())
+                        && item.getEntityId() != null && "textContent".equals(item.getFieldName()))
+                .forEach(item -> metadata.put(item.getEntityId(),
+                        new TranscriptReviewMetadata(item.getOldValue(), true)));
+        return metadata;
+    }
+
+    private record TranscriptReviewMetadata(String originalAiText, boolean humanCorrected) {}
 
     private UUID resolveFirstPersonAssignee(
             UUID meetingId,
