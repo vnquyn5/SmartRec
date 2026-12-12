@@ -47,6 +47,11 @@ from app.services.meeting_summary_references import (
     build_evidence_reference_map,
     verify_short_reference_allowlist,
 )
+from app.services.prompt_guardrail import (
+    PromptGuardrailAssessment,
+    assess_prompt_injection,
+    failed_assessment,
+)
 
 
 logger = logging.getLogger("smartrec.internal_llm")
@@ -71,6 +76,35 @@ def _authenticate(x_internal_token: str | None) -> None:
     configured = settings.smartrec_internal_token
     if not configured or not x_internal_token or not hmac.compare_digest(configured, x_internal_token):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail={"code": "INVALID_INTERNAL_TOKEN"})
+
+
+def _assess_untrusted_evidence(evidence: list) -> PromptGuardrailAssessment:
+    """Assess evidence before rendering or inference; log only safe metadata."""
+    try:
+        assessment = assess_prompt_injection([item.text for item in evidence])
+    except Exception:
+        assessment = failed_assessment("ASSESSMENT_EXECUTION_FAILED")
+    if not isinstance(assessment, PromptGuardrailAssessment):
+        assessment = failed_assessment("INVALID_ASSESSMENT_RESULT")
+
+    metadata = assessment.to_metadata()
+    logger.info(
+        "Prompt guardrail assessment: status=%s decision=%s riskCategories=%s "
+        "policyVersion=%s reasonCode=%s evidenceCount=%d",
+        metadata["assessment_status"],
+        metadata["decision"],
+        ",".join(metadata["risk_categories"]),
+        metadata["policy_version"],
+        metadata["reason_code"],
+        metadata["evidence_count"],
+    )
+    if (assessment.assessment_status != "ASSESSED"
+            or assessment.decision != "PROCESS_AS_UNTRUSTED_DATA"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "PROMPT_GUARDRAIL_ASSESSMENT_FAILED"},
+        )
+    return assessment
 
 
 def _require_llm_enabled() -> None:
@@ -266,6 +300,8 @@ def prepare_inference(
             detail={"code": "INVALID_CONTEXT"},
         ) from exc
 
+    _assess_untrusted_evidence(list(reference_map.ordered_evidence))
+
     try:
         prompt, prompt_manifest = _render_request_prompt(request, reference_map)
     except PromptRegistryError as exc:
@@ -308,6 +344,7 @@ def test_prompt_contract(
     _authenticate(x_internal_token)
     try:
         reference_map = build_evidence_reference_map(request.evidence)
+        _assess_untrusted_evidence(list(reference_map.ordered_evidence))
         rendered, manifest = _render_request_prompt(request, reference_map)
     except (EvidenceReferenceError, PromptRegistryError) as exc:
         code = exc.code if isinstance(exc, PromptRegistryError) else "INVALID_CONTEXT"
@@ -352,6 +389,12 @@ def generate_local(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "PROMPT_VERSION_INVALID"},
         )
+    if request.system_prompt != SYSTEM_PROMPT:
+        logger.warning("Local LLM request rejected: code=TRUSTED_SYSTEM_PROMPT_MISMATCH")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "TRUSTED_SYSTEM_PROMPT_MISMATCH"},
+        )
     model_configuration = _resolve_model_config(
         request.model_identifier,
         request.model_config_version,
@@ -367,6 +410,7 @@ def generate_local(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail={"code": SummaryErrorCode.SOURCE_REFERENCE_ERROR.value},
         ) from exc
+    _assess_untrusted_evidence(request.evidence)
     generated_attempts: list[dict] = []
     generated = None
     summary = None
