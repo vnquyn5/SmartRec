@@ -3,6 +3,7 @@
 import hmac
 import logging
 import re
+import time
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, status
@@ -39,6 +40,12 @@ from app.services.prompt_registry import (
     PromptRegistryError,
     render_prompt,
 )
+from app.services.prepared_context_cache import (
+    CacheLookup,
+    PreparedContext,
+    PreparedContextCache,
+    build_prepared_context_identity,
+)
 from app.services.local_llm_debug import capture_local_llm_failure
 from app.services.meeting_summary_pipeline import normalize_and_validate_local_summary
 from app.services.explainability_service import normalize_validate_and_explain_local_summary
@@ -57,6 +64,7 @@ from app.services.prompt_guardrail import (
 logger = logging.getLogger("smartrec.internal_llm")
 router = APIRouter(prefix="/internal/llm", tags=["Internal LLM"])
 local_llm_client = LocalLLMClient()
+prepared_context_cache = PreparedContextCache()
 MAX_LOCAL_OUTPUT_ATTEMPTS = 2
 
 
@@ -142,6 +150,18 @@ def _evidence_blocks(reference_map) -> list[dict]:
     ]
 
 
+def _cache_evidence_identity(reference_map) -> list[dict]:
+    """Include stable original source refs as well as the rendered evidence values."""
+    return [
+        {
+            "source_ref": item.source_ref,
+            "source_type": item.source_type,
+            "text": item.text,
+        }
+        for item in reference_map.ordered_evidence
+    ]
+
+
 def _render_request_prompt(request, reference_map):
     return render_prompt(
         request.prompt_version,
@@ -151,6 +171,106 @@ def _render_request_prompt(request, reference_map):
         prompt_template=request.prompt_template,
         prompt_variables=request.prompt_variables,
     )
+
+
+def _cache_event(event: str, *, reason: str | None = None, elapsed_ms: float | None = None) -> None:
+    """Emit bounded-cardinality cache telemetry without request or context data."""
+    logger.info(
+        "Prepared context cache event=%s reason=%s elapsed_ms=%s",
+        event,
+        reason or "none",
+        f"{elapsed_ms:.3f}" if elapsed_ms is not None else "not-measured",
+    )
+
+
+def _render_prepared_context(request, reference_map):
+    """Use cached rendered context when compatible; always leave validation to caller."""
+    started = time.perf_counter()
+    try:
+        identity, bypass_reason = build_prepared_context_identity(
+            meeting_id=request.meeting_id,
+            job_id=request.job_id,
+            task_type=request.task_type,
+            evidence_blocks=_cache_evidence_identity(reference_map),
+            prompt_identifier=request.prompt_identifier,
+            prompt_version=request.prompt_version,
+            prompt_template=request.prompt_template,
+            prompt_variables=request.prompt_variables,
+            schema_version=request.prompt_schema_version or SCHEMA_VERSION,
+            default_prompt_identifier=MEETING_SUMMARY_MANIFEST.identifier,
+            default_prompt_version=MEETING_SUMMARY_MANIFEST.version,
+        )
+    except Exception as exc:
+        identity, bypass_reason = None, "identity_failure"
+        _cache_event("failure", reason=type(exc).__name__)
+
+    if identity is None:
+        _cache_event(
+            "bypass",
+            reason=bypass_reason,
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+        )
+        return _render_request_prompt(request, reference_map)
+
+    try:
+        lookup = prepared_context_cache.lookup(identity)
+        if not isinstance(lookup, CacheLookup):
+            _cache_event("invalid", reason="lookup_contract")
+            lookup = None
+        elif lookup.status == "hit":
+            value = lookup.value
+            manifest = value.manifest if isinstance(value, PreparedContext) else None
+            if (
+                isinstance(value, PreparedContext)
+                and isinstance(value.prompt, str)
+                and manifest is not None
+                and manifest.identifier == identity.prompt_identifier
+                and manifest.version == identity.prompt_version
+                and manifest.schema_version == identity.schema_version
+                and manifest.required_variables == ("evidence_blocks",)
+                and manifest.published is True
+            ):
+                _cache_event("hit", elapsed_ms=(time.perf_counter() - started) * 1000)
+                return value.prompt, manifest
+            lookup = CacheLookup("invalid")
+    except Exception as exc:
+        _cache_event(
+            "failure",
+            reason=type(exc).__name__,
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+        )
+        lookup = None
+
+    if lookup is not None:
+        event = {
+            "miss": "miss",
+            "expired": "expired",
+            "invalid": "invalid",
+            "disabled": "bypass",
+        }.get(lookup.status, "failure")
+        _cache_event(event, reason="disabled" if lookup.status == "disabled" else None,
+                     elapsed_ms=(time.perf_counter() - started) * 1000)
+
+    render_started = time.perf_counter()
+    rendered, manifest = _render_request_prompt(request, reference_map)
+    render_elapsed = (time.perf_counter() - render_started) * 1000
+    _cache_event("render", elapsed_ms=render_elapsed)
+    store_started = time.perf_counter()
+    try:
+        stored = prepared_context_cache.store(identity, rendered, manifest)
+        _cache_event("store", reason=stored.status,
+                     elapsed_ms=(time.perf_counter() - store_started) * 1000)
+        if stored.status == "oversized":
+            _cache_event("bypass", reason="oversized_entry")
+        elif stored.status == "invalid":
+            _cache_event("invalid", reason="render_manifest")
+        elif stored.status == "stored" and stored.evicted:
+            _cache_event("eviction", reason="lru")
+    except Exception as exc:
+        # Cache is optional: preserve the established prompt rendering result.
+        _cache_event("failure", reason=type(exc).__name__,
+                     elapsed_ms=(time.perf_counter() - store_started) * 1000)
+    return rendered, manifest
 
 
 def _validate_prompt_version(version: str) -> bool:
@@ -303,7 +423,7 @@ def prepare_inference(
     _assess_untrusted_evidence(list(reference_map.ordered_evidence))
 
     try:
-        prompt, prompt_manifest = _render_request_prompt(request, reference_map)
+        prompt, prompt_manifest = _render_prepared_context(request, reference_map)
     except PromptRegistryError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

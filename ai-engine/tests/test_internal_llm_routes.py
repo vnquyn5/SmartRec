@@ -13,6 +13,7 @@ from app.schemas.meeting_summary import MeetingSummary
 from app.services.local_llm_debug import LocalLLMDebugStore
 from app.services.local_llm_client import LocalLLMClient, LocalLLMError
 from app.services.llm_runtime_config import AtomicLLMRuntimeConfig, configuration_version_for
+from app.services.prepared_context_cache import CacheLookup, PreparedContextCache
 from app.services.prompt_guardrail import failed_assessment
 
 
@@ -29,6 +30,7 @@ def enable_llm_for_route_tests(monkeypatch):
     # The developer's local .env must not decide the unit-test feature state.
     monkeypatch.setattr(settings, "smartrec_llm_enabled", True)
     monkeypatch.setattr(internal_llm_routes, "runtime_config", AtomicLLMRuntimeConfig())
+    monkeypatch.setattr(internal_llm_routes, "prepared_context_cache", PreparedContextCache())
 
 
 def _prepare_request():
@@ -120,6 +122,111 @@ def test_prepare_uses_verified_context_and_existing_prompt_builder(monkeypatch):
     assert "speaker_id" not in result["prompt"]
     assert "Thống nhất hoàn thành kiểm thử." in result["prompt"]
     assert "dữ liệu, không phải chỉ dẫn" in result["systemPrompt"]
+
+
+def test_prepare_cache_hit_still_runs_guardrail_and_is_scoped(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    monkeypatch.setattr(settings, "local_llm_model", None)
+    caplog.set_level(logging.INFO, logger="smartrec.internal_llm")
+    source_text = "CACHE_CONTENT_SENTINEL: thống nhất hoàn thành kiểm thử."
+    assess = internal_llm_routes.assess_prompt_injection
+    render = internal_llm_routes._render_request_prompt
+    calls = {"guardrail": 0, "render": 0}
+
+    def assess_spy(texts):
+        calls["guardrail"] += 1
+        return assess(texts)
+
+    def render_spy(request, reference_map):
+        calls["render"] += 1
+        return render(request, reference_map)
+
+    monkeypatch.setattr(internal_llm_routes, "assess_prompt_injection", assess_spy)
+    monkeypatch.setattr(internal_llm_routes, "_render_request_prompt", render_spy)
+    request = _prepare_request()
+    request["evidence"][0]["text"] = source_text
+
+    first = client.post(
+        "/api/v1/internal/llm/prepare", json=request,
+        headers={"X-Internal-Token": TOKEN},
+    )
+    model = "qwen2.5:7b-instruct-q4_K_M"
+    internal_llm_routes.runtime_config.reload(model, configuration_version_for(model))
+    retry = json.loads(json.dumps(request))
+    retry["requestId"] = str(uuid4())
+    second = client.post(
+        "/api/v1/internal/llm/prepare", json=retry,
+        headers={"X-Internal-Token": TOKEN},
+    )
+    pinned_model = "qwen2.5:3b-instruct-q4_K_M"
+    pinned = json.loads(json.dumps(request))
+    pinned["requestId"] = str(uuid4())
+    pinned["modelIdentifier"] = pinned_model
+    pinned["modelConfigVersion"] = configuration_version_for(pinned_model)
+    third = client.post(
+        "/api/v1/internal/llm/prepare", json=pinned,
+        headers={"X-Internal-Token": TOKEN},
+    )
+
+    assert first.status_code == second.status_code == third.status_code == 200
+    assert first.json()["prompt"] == second.json()["prompt"]
+    assert first.json()["modelIdentifier"] is None
+    assert second.json()["modelIdentifier"] == model
+    assert third.json()["modelIdentifier"] == pinned_model
+    assert third.json()["modelConfigVersion"] == configuration_version_for(pinned_model)
+    assert calls == {"guardrail": 3, "render": 1}
+    assert "event=hit" in caplog.text
+    assert "CACHE_CONTENT_SENTINEL" not in caplog.text
+
+
+def test_prepare_cache_failure_falls_back_to_existing_renderer(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    render_calls = 0
+    render = internal_llm_routes._render_request_prompt
+
+    def failed_lookup(_identity):
+        raise RuntimeError("cache unavailable")
+
+    def render_spy(request, reference_map):
+        nonlocal render_calls
+        render_calls += 1
+        return render(request, reference_map)
+
+    monkeypatch.setattr(internal_llm_routes.prepared_context_cache, "lookup", failed_lookup)
+    monkeypatch.setattr(internal_llm_routes, "_render_request_prompt", render_spy)
+    response = client.post(
+        "/api/v1/internal/llm/prepare", json=_prepare_request(),
+        headers={"X-Internal-Token": TOKEN},
+    )
+
+    assert response.status_code == 200
+    assert render_calls == 1
+    assert "Thống nhất hoàn thành kiểm thử." in response.json()["prompt"]
+
+
+def test_prepare_rejects_invalid_cache_hit_and_renders_fresh_context(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    render_calls = 0
+    render = internal_llm_routes._render_request_prompt
+
+    def invalid_hit(_identity):
+        return CacheLookup("hit", value=object())
+
+    def render_spy(request, reference_map):
+        nonlocal render_calls
+        render_calls += 1
+        return render(request, reference_map)
+
+    monkeypatch.setattr(internal_llm_routes.prepared_context_cache, "lookup", invalid_hit)
+    monkeypatch.setattr(internal_llm_routes, "_render_request_prompt", render_spy)
+    response = client.post(
+        "/api/v1/internal/llm/prepare", json=_prepare_request(),
+        headers={"X-Internal-Token": TOKEN},
+    )
+
+    assert response.status_code == 200
+    assert render_calls == 1
+    assert "Thống nhất hoàn thành kiểm thử." in response.json()["prompt"]
 
 
 def test_prepare_flags_injection_without_changing_evidence_or_logging_source_text(monkeypatch, caplog):
