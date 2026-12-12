@@ -5,7 +5,9 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import logging
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -13,6 +15,7 @@ from app.tracking.contracts import AIUsageRecord
 from app.tracking.collector import ResourceCollector
 from app.tracking.storage import AIUsageRepository
 from app.tracking.tracker import ResourceTracker, _PeakMemoryMonitor
+from app.tracking import tracker as tracker_module
 
 
 # ======================================================================
@@ -48,6 +51,71 @@ def test_successful_job_tracking():
         assert saved_records[0].ram_usage is None
     finally:
         repo.close()
+
+
+def test_resource_observation_is_scoped_safe_and_preserves_missing_values(caplog):
+    class RecordingRepository:
+        def __init__(self):
+            self.records = []
+
+        def save(self, record):
+            self.records.append(record)
+            return True
+
+    class FixedCollector:
+        def start_snapshot(self, pid=None):
+            return 10.0, None, 1.0, None, None
+
+        def collect_metrics(self, snapshot, observed_peak_ram_mb=None, scope="thread", pid=None):
+            return 0.125, 20.0, None, None
+
+    repo = RecordingRepository()
+    with caplog.at_level(logging.INFO, logger="smartrec.tracking.tracker"):
+        with ResourceTracker(
+            "PRIVATE_JOB_SENTINEL",
+            "model-name",
+            "version-1",
+            repository=repo,
+            collector=FixedCollector(),
+        ) as tracker:
+            pass
+
+    assert tracker.record is not None
+    assert len(repo.records) == 1
+    assert "metric_event name=ai_resource_sample" in caplog.text
+    assert "scope=thread outcome=success device=cpu duration_ms=125.0" in caplog.text
+    assert "cpu_usage_percent=20.0 ram_peak_delta_mb=None torch_vram_peak_mb=None" in caplog.text
+    assert "PRIVATE_JOB_SENTINEL" not in caplog.text
+    assert "model-name" not in caplog.text
+
+
+def test_resource_metric_logging_failure_does_not_change_usage_result(monkeypatch):
+    class RecordingRepository:
+        def __init__(self):
+            self.records = []
+
+        def save(self, record):
+            self.records.append(record)
+            return True
+
+    repo = RecordingRepository()
+    monkeypatch.setattr(tracker_module.logger, "info", Mock(side_effect=RuntimeError("log sink unavailable")))
+    collector = type("FixedCollector", (), {
+        "start_snapshot": lambda self, pid=None: (10.0, None, 1.0, None, None),
+        "collect_metrics": lambda self, *args, **kwargs: (0.125, 20.0, None, None),
+    })()
+    with ResourceTracker(
+        "JOB-METRIC-FAILSAFE",
+        "model-name",
+        "version-1",
+        repository=repo,
+        collector=collector,
+    ) as tracker:
+        pass
+
+    assert tracker.record is not None
+    assert tracker.record.status == "success"
+    assert len(repo.records) == 1
 
 
 def test_invalid_tracker_arguments():

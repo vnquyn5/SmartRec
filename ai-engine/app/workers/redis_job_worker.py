@@ -214,6 +214,83 @@ def require_stage_callback(job_id: str, stage: str, status: str, segments=None, 
         raise RetryableProcessingError(f"Backend callback failed for {job_id} {stage} {status}")
 
 
+class _StageAttemptTelemetry:
+    """Emit one bounded stage-duration event per execution attempt boundary."""
+
+    _STAGES = {"FFMPEG", "WEBRTC", "PYANNOTE", "OUTPUT"}
+    _OUTCOMES = {
+        "SUCCESS": "success",
+        "FAILED": "failure",
+        "CANCELLED": "cancelled",
+        "PAUSED": "paused",
+    }
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._stage = None
+        self._started = None
+
+    @classmethod
+    def _stage_label(cls, stage: str) -> str:
+        normalized = str(stage).upper()
+        return normalized if normalized in cls._STAGES else "OTHER"
+
+    def start(self, stage: str) -> None:
+        if self._started is not None:
+            self.finish_active("interrupted")
+        try:
+            self._stage = self._stage_label(stage)
+            self._started = self._clock()
+        except Exception:
+            self._stage = None
+            self._started = None
+
+    def finish(self, stage: str, status: str) -> None:
+        outcome = self._OUTCOMES.get(str(status).upper(), "other")
+        label = self._stage_label(stage)
+        if self._stage is not None and label != self._stage:
+            outcome = "boundary_mismatch"
+        self._emit(outcome)
+
+    def finish_active(self, outcome: str) -> None:
+        safe_outcomes = {"lease_lost", "interrupted", "boundary_mismatch"}
+        self._emit(outcome if outcome in safe_outcomes else "other")
+
+    def _emit(self, outcome: str) -> None:
+        if self._stage is None or self._started is None:
+            return
+        stage, started = self._stage, self._started
+        self._stage = None
+        self._started = None
+        try:
+            duration_ms = max(0, int((self._clock() - started) * 1000))
+            logger.info(
+                "metric_event name=worker_stage_duration component=celery_worker "
+                "scope=worker_process stage=%s outcome=%s duration_ms=%d",
+                stage,
+                outcome,
+                duration_ms,
+            )
+        except Exception:
+            # A failed observation must not affect stage callback or retry flow.
+            pass
+
+
+def _observed_stage_callback(
+    job_id: str,
+    stage: str,
+    status: str,
+    observation: _StageAttemptTelemetry,
+    **kwargs,
+):
+    if status == "PROCESSING":
+        result = require_stage_callback(job_id, stage, status, **kwargs)
+        observation.start(stage)
+        return result
+    observation.finish(stage, status)
+    return require_stage_callback(job_id, stage, status, **kwargs)
+
+
 def _validate_ai_result_response(ai_result: Dict[str, Any], job_id: str, meeting_id: str) -> None:
     from uuid import UUID
 
@@ -731,6 +808,7 @@ def process_job(job_id: str):
     execution_id = str(uuid4())
     workspace_dir = os.path.join(str(get_workspace_root()), job_id)
     current_stage = "FFMPEG"
+    stage_observation = _StageAttemptTelemetry()
     heartbeat = None
     # Until the execution lease is granted, this delivery does not own the
     # shared job workspace (including terminal/duplicate deliveries).
@@ -758,6 +836,19 @@ def process_job(job_id: str):
         preserve_workspace = False
         current_stage = str(heartbeat_state.get("currentStage") or current_stage)
         successful_stages = set(heartbeat_state.get("successfulStages") or [])
+        resumed_stage_count = len(
+            {str(stage).upper() for stage in successful_stages}
+            & _StageAttemptTelemetry._STAGES
+        )
+        if resumed_stage_count:
+            try:
+                logger.info(
+                    "metric_event name=worker_checkpoint_resume component=celery_worker "
+                    "scope=worker_process outcome=resumed stage_count=%d",
+                    resumed_stage_count,
+                )
+            except Exception:
+                pass
         if not meeting_id:
             raise NonRetryableProcessingError("VALIDATION_ERROR", f"Job {job_id} thiếu meetingId từ Backend.")
         if not object_key:
@@ -800,7 +891,9 @@ def process_job(job_id: str):
             normalized_wav = os.path.join(workspace_dir, "01_normalized_16k.wav")
             if "FFMPEG" not in successful_stages or not os.path.exists(normalized_wav):
                 heartbeat.checkpoint()
-                require_stage_callback(job_id, current_stage, "PROCESSING", execution_id=execution_id)
+                _observed_stage_callback(
+                    job_id, current_stage, "PROCESSING", stage_observation, execution_id=execution_id
+                )
                 logger.info(f"[{job_id}] >>> Thực thi Stage 1: FFMPEG...")
                 validate_safe_write_path(normalized_wav)
                 try:
@@ -811,7 +904,9 @@ def process_job(job_id: str):
                 except InvalidMediaError as e:
                     raise NonRetryableProcessingError(e.error_code, str(e)) from e
                 heartbeat.checkpoint()
-                require_stage_callback(job_id, current_stage, "SUCCESS", execution_id=execution_id)
+                _observed_stage_callback(
+                    job_id, current_stage, "SUCCESS", stage_observation, execution_id=execution_id
+                )
                 successful_stages.add(current_stage)
             # -------------------------------------------------------------
             # STAGE 2: WEBRTC (Khử ồn ANS + Lọc vang AEC + Quality Gate)
@@ -822,7 +917,9 @@ def process_job(job_id: str):
                 clean_wav = stable_clean_wav
             else:
                 heartbeat.checkpoint()
-                require_stage_callback(job_id, current_stage, "PROCESSING", execution_id=execution_id)
+                _observed_stage_callback(
+                    job_id, current_stage, "PROCESSING", stage_observation, execution_id=execution_id
+                )
                 logger.info(f"[{job_id}] >>> Thực thi Stage 2: WEBRTC...")
                 pipe_req = AudioPipelineRequest(
                     job_id=job_id, input_path=normalized_wav, reference_path=None,
@@ -835,7 +932,9 @@ def process_job(job_id: str):
                 if clean_wav and os.path.abspath(clean_wav) != os.path.abspath(stable_clean_wav):
                     shutil.copy2(clean_wav, stable_clean_wav)
                 heartbeat.checkpoint()
-                require_stage_callback(job_id, current_stage, "SUCCESS", execution_id=execution_id)
+                _observed_stage_callback(
+                    job_id, current_stage, "SUCCESS", stage_observation, execution_id=execution_id
+                )
                 successful_stages.add(current_stage)
             clean_wav = stable_clean_wav
             # -------------------------------------------------------------
@@ -858,7 +957,9 @@ def process_job(job_id: str):
                     )
             if diar_payload is None:
                 heartbeat.checkpoint()
-                require_stage_callback(job_id, current_stage, "PROCESSING", execution_id=execution_id)
+                _observed_stage_callback(
+                    job_id, current_stage, "PROCESSING", stage_observation, execution_id=execution_id
+                )
                 logger.info(f"[{job_id}] >>> Thực thi Stage 3: PYANNOTE...")
                 validate_safe_write_path(diar_json_path)
                 # Kiểm tra phân đoạn audio nếu thời lượng > 15 phút (900s)
@@ -899,7 +1000,9 @@ def process_job(job_id: str):
                         raise NonRetryableProcessingError(error_code, error_message)
                     raise RetryableProcessingError(error_message)
                 heartbeat.checkpoint()
-                require_stage_callback(job_id, current_stage, "SUCCESS", execution_id=execution_id)
+                _observed_stage_callback(
+                    job_id, current_stage, "SUCCESS", stage_observation, execution_id=execution_id
+                )
                 successful_stages.add(current_stage)
             # Do not keep the shared diarization model resident while loading
             # Large-v3-Turbo STT or PaddleOCR for the same job.
@@ -909,7 +1012,9 @@ def process_job(job_id: str):
             # -------------------------------------------------------------
             current_stage = "OUTPUT"
             heartbeat.checkpoint()
-            require_stage_callback(job_id, current_stage, "PROCESSING", execution_id=execution_id)
+            _observed_stage_callback(
+                job_id, current_stage, "PROCESSING", stage_observation, execution_id=execution_id
+            )
             logger.info(f"[{job_id}] >>> Bắt đầu Stage 4: OUTPUT...")
             diar_dict = diar_payload.model_dump()
             raw_segments = diar_dict.get("timeline") or diar_dict.get("segments") or []
@@ -1017,10 +1122,11 @@ def process_job(job_id: str):
             else:
                 logger.info("[%s] LLM enrichment disabled; completing Core OUTPUT without AI Router", job_id)
                 ai_enrichment_error_code = "AI_ENRICHMENT_DISABLED"
-            require_stage_callback(
+            _observed_stage_callback(
                 job_id,
                 current_stage,
                 "SUCCESS",
+                stage_observation,
                 segments=formatted_segments,
                 error_code=ai_enrichment_error_code,
                 error_msg=ai_enrichment_failure_detail,
@@ -1028,6 +1134,7 @@ def process_job(job_id: str):
                 ai_result=ai_result,
             )
     except _ExecutionLost:
+        stage_observation.finish_active("lease_lost")
         preserve_workspace = True
         logger.info("[%s] Bỏ qua task vì execution lease đã thuộc worker khác hoặc Job terminal", job_id)
         return {"status": "SKIPPED", "reason": "EXECUTION_LEASE_LOST"}
@@ -1035,7 +1142,9 @@ def process_job(job_id: str):
         control = heartbeat._send() if heartbeat else {}
         current_stage = control.get("currentStage") or current_stage
         preserve_workspace = True
-        require_stage_callback(job_id, current_stage, "PAUSED", execution_id=execution_id)
+        _observed_stage_callback(
+            job_id, current_stage, "PAUSED", stage_observation, execution_id=execution_id
+        )
         logger.info("[%s] Job paused safely at stage boundary %s", job_id, current_stage)
         return {"status": "PAUSED", "stage": current_stage}
     except _CancelAtBoundary as exc:
@@ -1045,7 +1154,9 @@ def process_job(job_id: str):
         control = heartbeat._send() if heartbeat else {}
         current_stage = control.get("currentStage") or current_stage
         try:
-            require_stage_callback(job_id, current_stage, "CANCELLED", execution_id=execution_id)
+            _observed_stage_callback(
+                job_id, current_stage, "CANCELLED", stage_observation, execution_id=execution_id
+            )
         except BaseException:
             # Leave the prior decision intact if reporting cancellation fails;
             # unresolved OCR cleanup still forces retention in that case.
@@ -1069,7 +1180,9 @@ def process_job(job_id: str):
             preserve_workspace = True
         logger.error(f"[{job_id}] Lỗi xử lý Job tại stage {current_stage}: {e}", exc_info=True)
         try:
-            require_stage_callback(job_id, current_stage, "FAILED", error_msg=str(e), error_code=e.error_code,
+            _observed_stage_callback(
+                job_id, current_stage, "FAILED", stage_observation,
+                error_msg=str(e), error_code=e.error_code,
                 execution_id=execution_id)
         except Exception:
             logger.exception(
@@ -1089,13 +1202,15 @@ def process_job(job_id: str):
             return {"status": "SKIPPED", "reason": "EXECUTION_LEASE_LOST"}
         logger.error(f"[{job_id}] Lỗi xử lý Job tại stage {current_stage}: {e}", exc_info=True)
         try:
-            require_stage_callback(job_id, current_stage, "FAILED", error_msg=str(e),
+            _observed_stage_callback(
+                job_id, current_stage, "FAILED", stage_observation, error_msg=str(e),
                 error_code=getattr(e, "error_code", None) or "RETRYABLE_PROCESSING_ERROR",
                 execution_id=execution_id)
         except RetryableProcessingError:
             logger.exception("Failed to report worker failure to Backend")
         raise RetryableProcessingError(str(e)) from e
     finally:
+        stage_observation.finish_active("interrupted")
         _release_diarization_model(job_id)
         if heartbeat:
             heartbeat.stop()

@@ -70,16 +70,20 @@ class LocalLLMClient:
             response.raise_for_status()
             body = response.json()
         except requests.exceptions.JSONDecodeError as exc:
+            self._record_inference_metric(started, "invalid_response", "invalid_json")
             raise LocalLLMError("LOCAL_MODEL_INVALID_RESPONSE") from exc
         except requests.HTTPError as exc:
             status_code = exc.response.status_code if exc.response is not None else None
             if status_code == 429 or (status_code is not None and status_code >= 500):
+                self._record_inference_metric(started, "failure", "provider_unavailable")
                 logger.warning("Local inference service returned HTTP %s", status_code)
                 raise LocalLLMError("LOCAL_MODEL_UNAVAILABLE") from exc
+            self._record_inference_metric(started, "failure", "request_rejected")
             logger.warning("Local inference request was rejected with HTTP %s", status_code)
             raise LocalLLMError("LOCAL_MODEL_REQUEST_REJECTED") from exc
         except requests.Timeout as exc:
             elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+            self._record_inference_metric(started, "timeout", "timeout")
             logger.warning(
                 "Local inference timed out after %dms (configured timeout=%ss)",
                 elapsed_ms,
@@ -87,15 +91,25 @@ class LocalLLMClient:
             )
             raise LocalLLMError("LOCAL_MODEL_TIMEOUT") from exc
         except requests.RequestException as exc:
+            self._record_inference_metric(started, "failure", "transport")
             logger.warning("Local inference transport failed: %s", type(exc).__name__)
             raise LocalLLMError("LOCAL_MODEL_UNAVAILABLE") from exc
         except ValueError as exc:
+            self._record_inference_metric(started, "invalid_response", "invalid_json")
             raise LocalLLMError("LOCAL_MODEL_INVALID_RESPONSE") from exc
 
         if not isinstance(body, dict) or body.get("error"):
+            self._record_inference_metric(started, "failure", "provider_response")
             raise LocalLLMError("LOCAL_MODEL_UNAVAILABLE")
         done_reason = body.get("done_reason")
         if done_reason == "length":
+            self._record_inference_metric(
+                started,
+                "truncated",
+                "token_limit",
+                input_tokens=self._token_count(body.get("prompt_eval_count")),
+                output_tokens=self._token_count(body.get("eval_count")),
+            )
             logger.warning(
                 "Local model output reached token limit (input_tokens=%s output_tokens=%s done_reason=%s)",
                 self._token_count(body.get("prompt_eval_count")),
@@ -105,11 +119,18 @@ class LocalLLMClient:
             raise LocalLLMError("LOCAL_MODEL_TRUNCATED")
         text = body.get("response")
         if not isinstance(text, str) or not text.strip():
+            self._record_inference_metric(started, "invalid_response", "empty_output")
             raise LocalLLMError("LOCAL_MODEL_INVALID_RESPONSE")
 
         prompt_tokens = self._token_count(body.get("prompt_eval_count"))
         output_tokens = self._token_count(body.get("eval_count"))
         processing_time_ms = max(0, int((time.monotonic() - started) * 1000))
+        self._record_inference_metric(
+            started,
+            "success",
+            input_tokens=prompt_tokens,
+            output_tokens=output_tokens,
+        )
         logger.info(
             "Local inference complete (input_tokens=%s output_tokens=%s duration_ms=%d done_reason=%s)",
             prompt_tokens,
@@ -135,6 +156,37 @@ class LocalLLMClient:
             "processing_time_ms": processing_time_ms,
             "done_reason": done_reason,
         }
+
+    @staticmethod
+    def _record_inference_metric(
+        started: float,
+        outcome: str,
+        error_category: str = "none",
+        *,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> None:
+        """Log one bounded, inference-only observation without model/prompt identity."""
+        try:
+            duration_ms = max(0, int((time.monotonic() - started) * 1000))
+            token_metadata = (
+                "available" if input_tokens is not None or output_tokens is not None else "unavailable"
+            )
+            logger.info(
+                "metric_event name=ai_inference_request component=local_llm "
+                "scope=fastapi_process provider=ollama task=meeting_summary "
+                "outcome=%s error_category=%s duration_ms=%d input_tokens=%s "
+                "output_tokens=%s token_metadata=%s",
+                outcome,
+                error_category,
+                duration_ms,
+                input_tokens,
+                output_tokens,
+                token_metadata,
+            )
+        except Exception:
+            # Observation failures must not change inference result semantics.
+            pass
 
     def _validated_endpoint(self) -> str:
         if not self.endpoint:

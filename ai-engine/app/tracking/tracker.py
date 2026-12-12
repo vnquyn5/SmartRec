@@ -221,6 +221,28 @@ class ResourceTracker:
             )
 
             self.repository.save(self._record)
+            device_kind = (
+                "gpu" if self.device.startswith("cuda") or self.device in ("gpu", "mps")
+                else "cpu" if self.device == "cpu"
+                else "other"
+            )
+            try:
+                logger.info(
+                    "metric_event name=ai_resource_sample component=ai_worker "
+                    "scope=%s outcome=%s device=%s duration_ms=%s "
+                    "cpu_usage_percent=%s ram_peak_delta_mb=%s "
+                    "torch_vram_peak_mb=%s",
+                    self.scope,
+                    status,
+                    device_kind,
+                    round(proc_time * 1000, 2) if self._snapshot is not None else None,
+                    cpu,
+                    ram,
+                    vram,
+                )
+            except Exception:
+                # Resource telemetry is optional and must not affect pipeline outcome.
+                pass
         except Exception as e:
             logger.error(f"[{self.job_id}] Lỗi nội bộ trong ResourceTracker.__exit__: {e}", exc_info=True)
         finally:

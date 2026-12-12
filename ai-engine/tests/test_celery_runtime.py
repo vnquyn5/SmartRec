@@ -1,3 +1,5 @@
+import logging
+
 from app.celery_app import celery_app
 from app.tasks import audio_job_task
 
@@ -10,6 +12,18 @@ def test_audio_job_task_is_registered_and_delegates_to_processor(monkeypatch):
     audio_job_task.process_audio_job.run("job-123")
 
     assert calls == ["job-123"]
+
+
+def test_task_attempt_metrics_are_bounded_and_do_not_log_job_identity(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="smartrec.worker_telemetry")
+    monkeypatch.setattr(audio_job_task, "_process_job", lambda _job_id: {"status": "FAILED"})
+
+    result = audio_job_task.process_audio_job.run("PRIVATE_JOB_SENTINEL")
+
+    assert result == {"status": "FAILED"}
+    assert "metric_event name=worker_task_attempt" in caplog.text
+    assert "outcome=failure" in caplog.text
+    assert "PRIVATE_JOB_SENTINEL" not in caplog.text
 
 
 def test_lost_worker_child_is_acked_instead_of_redelivered():

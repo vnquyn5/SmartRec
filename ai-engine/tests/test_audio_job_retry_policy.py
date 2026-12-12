@@ -159,7 +159,10 @@ def test_worker_stops_at_checkpoint_when_backend_denies_execution(monkeypatch):
     assert len(sends) == 1
 
 
-def test_retryable_processing_error_still_requests_celery_retry(monkeypatch):
+def test_retryable_processing_error_still_requests_celery_retry(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="smartrec.worker_telemetry")
     retry_requests = []
 
     def fail_transiently(job_id):
@@ -178,6 +181,52 @@ def test_retryable_processing_error_still_requests_celery_retry(monkeypatch):
 
     assert len(retry_requests) == 1
     assert isinstance(retry_requests[0]["exc"], RetryableProcessingError)
+    assert "metric_event name=worker_task_attempt" in caplog.text
+    assert "outcome=retryable_failure" in caplog.text
+    assert "job-transient" not in caplog.text
+
+
+def test_stage_duration_observation_uses_monotonic_bounded_labels(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="smartrec.worker")
+    current = [100.0]
+    calls = []
+    telemetry = redis_job_worker._StageAttemptTelemetry(clock=lambda: current[0])
+    monkeypatch.setattr(
+        redis_job_worker,
+        "require_stage_callback",
+        lambda job_id, stage, status, **kwargs: calls.append((stage, status)),
+    )
+
+    redis_job_worker._observed_stage_callback(
+        "PRIVATE_JOB_SENTINEL", "PYANNOTE", "PROCESSING", telemetry
+    )
+    current[0] = 100.375
+    redis_job_worker._observed_stage_callback(
+        "PRIVATE_JOB_SENTINEL", "PYANNOTE", "SUCCESS", telemetry
+    )
+
+    assert calls == [("PYANNOTE", "PROCESSING"), ("PYANNOTE", "SUCCESS")]
+    assert "metric_event name=worker_stage_duration" in caplog.text
+    assert "stage=PYANNOTE outcome=success duration_ms=375" in caplog.text
+    assert "PRIVATE_JOB_SENTINEL" not in caplog.text
+
+
+def test_stage_duration_unknown_name_is_bounded(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="smartrec.worker")
+    current = [1.0]
+    telemetry = redis_job_worker._StageAttemptTelemetry(clock=lambda: current[0])
+    monkeypatch.setattr(redis_job_worker, "require_stage_callback", lambda *args, **kwargs: None)
+
+    redis_job_worker._observed_stage_callback("job-id", "CUSTOM_STAGE_SECRET", "PROCESSING", telemetry)
+    current[0] = 1.1
+    redis_job_worker._observed_stage_callback("job-id", "CUSTOM_STAGE_SECRET", "SUCCESS", telemetry)
+
+    assert "stage=OTHER outcome=success" in caplog.text
+    assert "CUSTOM_STAGE_SECRET" not in caplog.text
 
 
 def test_lost_execution_before_processing_exception_does_not_report_or_retry(tmp_path, monkeypatch):

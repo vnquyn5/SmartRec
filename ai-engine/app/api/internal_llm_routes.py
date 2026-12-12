@@ -68,6 +68,14 @@ prepared_context_cache = PreparedContextCache()
 MAX_LOCAL_OUTPUT_ATTEMPTS = 2
 
 
+def _metric_info(message: str, *args) -> None:
+    try:
+        logger.info(message, *args)
+    except Exception:
+        # Observability failures must never change request validation or inference.
+        pass
+
+
 def _optional_explainability(raw_output: str, allowed_source_refs: list[str], evidence: list):
     try:
         _, metadata = normalize_validate_and_explain_local_summary(
@@ -88,6 +96,7 @@ def _authenticate(x_internal_token: str | None) -> None:
 
 def _assess_untrusted_evidence(evidence: list) -> PromptGuardrailAssessment:
     """Assess evidence before rendering or inference; log only safe metadata."""
+    started = time.monotonic()
     try:
         assessment = assess_prompt_injection([item.text for item in evidence])
     except Exception:
@@ -96,15 +105,26 @@ def _assess_untrusted_evidence(evidence: list) -> PromptGuardrailAssessment:
         assessment = failed_assessment("INVALID_ASSESSMENT_RESULT")
 
     metadata = assessment.to_metadata()
-    logger.info(
-        "Prompt guardrail assessment: status=%s decision=%s riskCategories=%s "
-        "policyVersion=%s reasonCode=%s evidenceCount=%d",
+    reason_category = metadata["reason_code"]
+    if reason_category not in {
+        "NO_KNOWN_RULE_MATCH",
+        "RISK_SIGNAL_PRESENT",
+        "INVALID_UNTRUSTED_CONTEXT",
+        "ASSESSMENT_EXECUTION_FAILED",
+        "INVALID_ASSESSMENT_RESULT",
+    }:
+        reason_category = "OTHER"
+    _metric_info(
+        "metric_event name=prompt_guardrail_assessment component=fastapi "
+        "scope=fastapi_process status=%s decision=%s risk_categories=%s "
+        "policy_version=%s reason_category=%s evidence_count=%d duration_ms=%d",
         metadata["assessment_status"],
         metadata["decision"],
         ",".join(metadata["risk_categories"]),
         metadata["policy_version"],
-        metadata["reason_code"],
+        reason_category,
         metadata["evidence_count"],
+        max(0, int((time.monotonic() - started) * 1000)),
     )
     if (assessment.assessment_status != "ASSESSED"
             or assessment.decision != "PROCESS_AS_UNTRUSTED_DATA"):
@@ -175,8 +195,9 @@ def _render_request_prompt(request, reference_map):
 
 def _cache_event(event: str, *, reason: str | None = None, elapsed_ms: float | None = None) -> None:
     """Emit bounded-cardinality cache telemetry without request or context data."""
-    logger.info(
-        "Prepared context cache event=%s reason=%s elapsed_ms=%s",
+    _metric_info(
+        "metric_event name=prepared_context_cache component=fastapi "
+        "scope=fastapi_process event=%s reason=%s elapsed_ms=%s",
         event,
         reason or "none",
         f"{elapsed_ms:.3f}" if elapsed_ms is not None else "not-measured",
@@ -304,10 +325,20 @@ def reload_model_configuration(
     )
 
 
-def _validated_summary(raw_output: str, refs: list[str], evidence=None) -> MeetingSummary:
+def _validated_summary(
+    raw_output: str,
+    refs: list[str],
+    evidence=None,
+    *,
+    observation_source: str = "internal",
+) -> MeetingSummary:
+    started = time.monotonic()
     try:
-        return normalize_and_validate_local_summary(raw_output, refs, evidence or [])
+        summary = normalize_and_validate_local_summary(raw_output, refs, evidence or [])
+        outcome, category = "success", "none"
     except EvidenceReferenceError as exc:
+        outcome, category = "failure", "source_reference"
+        _summary_validation_event(observation_source, outcome, category, started)
         diagnostic = {"loc": ["source_refs"], "type": "evidence_reference_mapping"}
         logger.warning(
             "Local LLM validation failed: category=source_reference number_of_validation_errors=1 diagnostics=%s",
@@ -318,6 +349,13 @@ def _validated_summary(raw_output: str, refs: list[str], evidence=None) -> Meeti
             detail={"code": SummaryErrorCode.SOURCE_REFERENCE_ERROR.value},
         ) from exc
     except SummaryValidationError as exc:
+        outcome, category = "failure", {
+            SummaryErrorCode.JSON_PARSE_ERROR: "json_parse",
+            SummaryErrorCode.SOURCE_REFERENCE_ERROR: "source_reference",
+            SummaryErrorCode.EVIDENCE_CONSISTENCY_ERROR: "evidence_consistency",
+            SummaryErrorCode.SCHEMA_VALIDATION_ERROR: "schema_validation",
+        }.get(exc.code, "generation")
+        _summary_validation_event(observation_source, outcome, category, started)
         if exc.code == SummaryErrorCode.JSON_PARSE_ERROR:
             logger.warning("Local LLM validation failed: category=json_parse")
         elif exc.code == SummaryErrorCode.SOURCE_REFERENCE_ERROR:
@@ -354,6 +392,24 @@ def _validated_summary(raw_output: str, refs: list[str], evidence=None) -> Meeti
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail={"code": exc.code.value},
         ) from exc
+    except Exception:
+        _summary_validation_event(observation_source, "failure", "internal", started)
+        raise
+    _summary_validation_event(observation_source, outcome, category, started)
+    return summary
+
+
+def _summary_validation_event(source: str, outcome: str, category: str, started: float) -> None:
+    sources = {"internal", "prompt_test", "local_inference", "backend_fallback"}
+    safe_source = source if source in sources else "internal"
+    _metric_info(
+        "metric_event name=ai_output_validation component=fastapi "
+        "scope=fastapi_process source=%s outcome=%s error_category=%s duration_ms=%d",
+        safe_source,
+        outcome,
+        category,
+        max(0, int((time.monotonic() - started) * 1000)),
+    )
 
 
 def _safe_validation_hints(exc: HTTPException) -> list[str]:
@@ -478,6 +534,7 @@ def test_prompt_contract(
             request.model_output,
             reference_map.allowed_short_refs,
             request.evidence,
+            observation_source="prompt_test",
         )
         failure_code = None
     except HTTPException as exc:
@@ -510,6 +567,11 @@ def generate_local(
             detail={"code": "PROMPT_VERSION_INVALID"},
         )
     if request.system_prompt != SYSTEM_PROMPT:
+        _metric_info(
+            "metric_event name=ai_security_rejection component=fastapi "
+            "scope=fastapi_process outcome=blocked "
+            "reason_category=trusted_system_prompt_mismatch"
+        )
         logger.warning("Local LLM request rejected: code=TRUSTED_SYSTEM_PROMPT_MISMATCH")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -574,7 +636,8 @@ def generate_local(
         generated_attempts.append(generated)
         try:
             summary = _validated_summary(
-                generated["text"], request.allowed_source_refs, request.evidence
+                generated["text"], request.allowed_source_refs, request.evidence,
+                observation_source="local_inference",
             )
             break
         except HTTPException as exc:
@@ -650,7 +713,8 @@ def validate_fallback_output(
             detail={"code": "PROMPT_VERSION_INVALID"},
         )
     summary = _validated_summary(
-        request.raw_output, request.allowed_source_refs, request.evidence
+        request.raw_output, request.allowed_source_refs, request.evidence,
+        observation_source="backend_fallback",
     )
     explainability = _optional_explainability(
         request.raw_output, request.allowed_source_refs, request.evidence

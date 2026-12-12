@@ -64,6 +64,7 @@ app.include_router(internal_llm_router, prefix="/api/v1")
 
 @app.get("/health", tags=["Health Check"])
 async def health_check():
+    """Minimal process liveness only; this does not assess dependencies or workers."""
     return {"status": "HEALTHY", "service": "smartrec-ai-engine"}
 
 

@@ -29,7 +29,8 @@ def _response(body):
     return response
 
 
-def test_posts_ollama_payload_and_returns_token_metadata(monkeypatch):
+def test_posts_ollama_payload_and_returns_token_metadata(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="smartrec.local_llm")
     post = Mock(return_value=_response({
         "response": '{"executive_summary":"grounded"}',
         "prompt_eval_count": 21,
@@ -58,6 +59,12 @@ def test_posts_ollama_payload_and_returns_token_metadata(monkeypatch):
     assert result["output_tokens"] == 13
     assert result["total_tokens"] == 34
     assert result["token_source"] == "ollama_metadata"
+    assert "metric_event name=ai_inference_request" in caplog.text
+    assert "outcome=success" in caplog.text
+    assert "provider=ollama task=meeting_summary" in caplog.text
+    assert "input_tokens=21 output_tokens=13 token_metadata=available" in caplog.text
+    assert "transcript prompt" not in caplog.text
+    assert MODEL not in caplog.text
 
 
 def test_missing_model_is_rejected_before_http_request(monkeypatch):
@@ -86,25 +93,43 @@ def test_http_errors_are_classified_without_logging_response_content(
     )
     monkeypatch.setattr("app.services.local_llm_client.requests.post", Mock(return_value=response))
 
-    with caplog.at_level(logging.WARNING), pytest.raises(LocalLLMError) as error:
+    with caplog.at_level(logging.INFO), pytest.raises(LocalLLMError) as error:
         _client().generate("sensitive prompt", "private system prompt", 0.1, 100)
 
     assert error.value.code == expected_code
     assert "sensitive prompt" not in caplog.text
     assert "private system prompt" not in caplog.text
     assert "response content" not in caplog.text
+    error_category = "request_rejected" if status_code == 400 else "provider_unavailable"
+    assert f"metric_event name=ai_inference_request" in caplog.text
+    assert f"outcome=failure error_category={error_category}" in caplog.text
 
 
 def test_timeout_is_bounded_and_does_not_log_prompt_or_secret(monkeypatch, caplog):
     post = Mock(side_effect=requests.Timeout("private prompt and token"))
     monkeypatch.setattr("app.services.local_llm_client.requests.post", post)
 
-    with caplog.at_level(logging.WARNING), pytest.raises(LocalLLMError) as error:
+    with caplog.at_level(logging.INFO), pytest.raises(LocalLLMError) as error:
         _client().generate("private prompt", "private system prompt", 0.1, 100)
 
     assert error.value.code == "LOCAL_MODEL_TIMEOUT"
     assert "private prompt" not in caplog.text
-    assert "token" not in caplog.text
+    assert "private prompt and token" not in caplog.text
+    assert "outcome=timeout error_category=timeout" in caplog.text
+
+
+def test_missing_token_metadata_stays_unavailable_in_telemetry(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="smartrec.local_llm")
+    post = Mock(return_value=_response({"response": '{"executive_summary":"grounded"}'}))
+    monkeypatch.setattr("app.services.local_llm_client.requests.post", post)
+
+    result = _client().generate("private evidence", "system", 0.1, 100)
+
+    assert result["input_tokens"] is None
+    assert result["output_tokens"] is None
+    assert result["total_tokens"] is None
+    assert "input_tokens=None output_tokens=None token_metadata=unavailable" in caplog.text
+    assert "private evidence" not in caplog.text
 
 
 @pytest.mark.parametrize(

@@ -33,9 +33,13 @@ def _log_worker_runtime(sender=None, **kwargs):
     except ValueError:
         broker_port = "invalid"
     logger.info(
-        "SmartRec Celery ready: llm_enrichment_enabled=%s broker_host=%s broker_port=%s; "
-        "use --pool=solo --concurrency=1 for the supported native runtime",
+        "metric_event name=worker_ready component=celery_worker scope=worker_process "
+        "outcome=ready llm_enrichment_enabled=%s",
         settings.smartrec_llm_enabled,
+    )
+    logger.info(
+        "SmartRec Celery ready: broker_host=%s broker_port=%s; "
+        "use --pool=solo --concurrency=1 for the supported native runtime",
         broker.hostname or "invalid",
         broker_port,
     )
