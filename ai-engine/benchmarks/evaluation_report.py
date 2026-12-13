@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import csv
+import re
 from pathlib import Path
 from typing import Any
 
@@ -147,12 +149,90 @@ def render_markdown(report: dict[str, Any]) -> str:
 
 
 def write_report(report: dict[str, Any], output_dir: str | Path) -> tuple[Path, Path]:
-    """Write only to an explicit caller-selected directory; never overwrite history implicitly."""
+    """Write only to an explicit caller-selected directory; never overwrite history."""
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     run_id = str(report["run"].get("run_id", "run"))
     json_path = destination / f"ab_evaluation_{run_id}.json"
     markdown_path = destination / f"ab_evaluation_{run_id}.md"
-    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    markdown_path.write_text(render_markdown(report), encoding="utf-8")
+    if json_path.exists() or markdown_path.exists():
+        raise FileExistsError("evaluation report already exists; choose a new run id or output directory")
+    _write_new(json_path, json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+    _write_new(markdown_path, render_markdown(report))
     return json_path, markdown_path
+
+
+def _write_new(path: Path, content: str) -> None:
+    with path.open("x", encoding="utf-8", newline="") as handle:
+        handle.write(content)
+
+
+def _spreadsheet_safe(value: Any) -> Any:
+    """Prefix formula-like untrusted strings so spreadsheet apps treat them as text."""
+    if not isinstance(value, str):
+        return value
+    if re.match(r"^[\s\x00-\x1f]*[=+@-]", value):
+        return "'" + value
+    return value
+
+
+def write_csv_report(report: dict[str, Any], output_dir: str | Path) -> Path:
+    """Export machine-readable per-sample metrics without raw prompts or outputs."""
+    destination = Path(output_dir)
+    destination.mkdir(parents=True, exist_ok=True)
+    run = report["run"]
+    run_id = str(run.get("run_id", "run"))
+    path = destination / f"ab_evaluation_{run_id}.csv"
+    headers = [
+        "report_status", "run_id", "dataset_id", "dataset_version", "requested_samples",
+        "source_revision", "provider", "sample_id", "status", "failure_classification",
+        "failure_code", "model_identifier", "model_version", "model_config_version",
+        "input_fingerprint", "context_fingerprint", "inference_latency_ms",
+        "input_tokens", "output_tokens", "token_source", "metric", "metric_value",
+        "metric_status", "numerator", "denominator", "metric_reason",
+        "aggregate_sample_count", "aggregate_unavailable_sample_count", "aggregate_method",
+    ]
+    if path.exists():
+        raise FileExistsError("evaluation CSV already exists; choose a new run id or output directory")
+    with path.open("x", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=headers, extrasaction="ignore")
+        writer.writeheader()
+        aggregate = report.get("aggregate", {})
+        for item in run.get("results", []):
+            metrics = item.get("metrics", {}) or {"": {}}
+            usage = item.get("usage") or {}
+            for metric_name, metric in metrics.items():
+                summary = aggregate.get(item.get("provider"), {}).get("metrics", {}).get(metric_name, {})
+                row = {
+                    "report_status": report.get("report_status"),
+                    "run_id": run_id,
+                    "dataset_id": run.get("dataset", {}).get("dataset_id"),
+                    "dataset_version": run.get("dataset", {}).get("dataset_version"),
+                    "requested_samples": run.get("dataset", {}).get("sample_count"),
+                    "source_revision": run.get("source_revision"),
+                    "provider": item.get("provider"),
+                    "sample_id": item.get("sample_id"),
+                    "status": item.get("status"),
+                    "failure_classification": item.get("failure_classification"),
+                    "failure_code": item.get("failure_code"),
+                    "model_identifier": item.get("model_identifier"),
+                    "model_version": item.get("model_version"),
+                    "model_config_version": item.get("model_config_version"),
+                    "input_fingerprint": item.get("input_fingerprint"),
+                    "context_fingerprint": item.get("context_fingerprint"),
+                    "inference_latency_ms": item.get("inference_latency_ms"),
+                    "input_tokens": usage.get("input_tokens"),
+                    "output_tokens": usage.get("output_tokens"),
+                    "token_source": usage.get("token_source"),
+                    "metric": metric_name,
+                    "metric_value": metric.get("value"),
+                    "metric_status": metric.get("status"),
+                    "numerator": metric.get("numerator"),
+                    "denominator": metric.get("denominator"),
+                    "metric_reason": metric.get("reason"),
+                    "aggregate_sample_count": summary.get("sample_count"),
+                    "aggregate_unavailable_sample_count": summary.get("unavailable_sample_count"),
+                    "aggregate_method": summary.get("aggregate_method"),
+                }
+                writer.writerow({key: _spreadsheet_safe(value) for key, value in row.items()})
+    return path

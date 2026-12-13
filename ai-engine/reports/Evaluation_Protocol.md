@@ -2,11 +2,11 @@
 
 **Status:** TOOLING VERIFIED; empirical benchmark NOT RUN.
 
-**Scope:** WP-04, SCRUM-191, SCRUM-396, SCRUM-397, SCRUM-494, SCRUM-534, SCRUM-545, SCRUM-546.
+**Scope:** WP-04/WP-05E, SCRUM-191, SCRUM-396, SCRUM-397, SCRUM-494, SCRUM-534, SCRUM-545, SCRUM-546.
 
 ## 1. Purpose and limits
 
-This protocol defines a reproducible dataset manifest, an offline mock A/B harness, metric calculators, run comparison, error labels, and machine-readable/Markdown reporting. WP-04 runs only deterministic mock adapters against synthetic fixtures. It does not call Ollama, Gemini, ASR, OCR, Backend callbacks, or production usage persistence.
+This protocol defines a reproducible dataset manifest, an offline mock A/B harness, metric calculators, run comparison, error labels, and machine-readable/Markdown reporting. The runner remains mock-only and uses deterministic adapters against synthetic fixtures. The LocalLLMClient evaluation adapter is prepared for explicit isolated use, but it is not enabled through the runner. No Ollama, Gemini, ASR, OCR, Backend callback, or production usage persistence was invoked in WP-05E.
 
 The runner is LLM-level only: each arm receives the same verified transcript/OCR context and output schema. It does not accept media for a full-pipeline run. A 50-video evaluation, hardware measurements, quality acceptance, and a final empirical report remain NOT RUN until the dataset, labels, permissions, provider approvals, and target environment are available.
 
@@ -72,7 +72,7 @@ PYTHONPATH="$PWD" ./.venv/bin/pytest -q \
   tests/test_internal_llm_routes.py
 ```
 
-The report generator emits JSON and Markdown. PDF generation is pending: the current environment has no approved existing PDF exporter, so no PDF dependency is installed. Do not present a mock report as `A_B_Evaluation_Result.pdf`, production acceptance, or a final benchmark result.
+The report generator emits JSON and Markdown; `write_csv_report()` additionally emits safe per-sample metric rows without raw prompt/output fields. CSV cells that begin with spreadsheet formula characters are escaped. Report writers refuse to overwrite an existing run artifact. PDF generation is pending: the current environment has no approved existing PDF exporter, so no PDF dependency is installed. Do not present a mock report as `A_B_Evaluation_Result.pdf`, production acceptance, or a final benchmark result.
 
 ## 7. Server-run acceptance checklist (NOT RUN in WP-04)
 
@@ -86,3 +86,15 @@ The report generator emits JSON and Markdown. PDF generation is pending: the cur
 - [ ] Actual latency/token/usage telemetry and verified pricing inputs, if cost is reported.
 - [ ] Metric denominators, failed samples, invalid labels, and missing values reviewed by QA.
 - [ ] JSON/Markdown/PDF deliverables reviewed; reviewer/QA acceptance recorded.
+
+## 8. WP-05E readiness contracts
+
+`benchmarks/local_llm_evaluation_adapter.py` prepares the existing `LocalLLMClient` call contract with explicit model/configuration, prompt release fingerprint, schema version, loopback target endpoint, inference parameters, and bounded timeouts. It uses the trusted system prompt, existing prompt-injection assessment, evidence reference allowlist validation, and the MeetingSummary contract. It does not invoke LocalLLMClient: `generate()` remains BLOCKED because no trusted data/endpoint approval verifier is integrated. Existing LocalLLMClient mocked-transport tests cover request construction and unavailable token semantics. Model tag identity does not claim a verified weights checksum.
+
+`benchmarks/evaluation_preflight.py` validates manifest/config metadata without provider calls, output writes, or reading referenced sample artifacts. It always returns BLOCKED because the repository has no trusted data/endpoint approval verifier. `run_ab_evaluation` also continues to reject REAL execution and blocks non-mock adapters before invocation. Endpoint or credential presence cannot enable real execution.
+
+Gemini remains a Backend Java fallback contract. `DenyAllGeminiFallbackPolicy` denies by default, and no isolated explicit-provider benchmark contract exists. No Gemini client was added to Python and no Java authorization, redaction, fallback, or routing policy was changed.
+
+`benchmarks/full_pipeline_results.py` validates synthetic fixture result artifacts against a local media manifest, including dataset identity, exact sample coverage, verified fixture media checksums, input fingerprints, required stage outcomes, and pipeline/config identity. REAL result ingestion remains blocked until trusted approval/provenance verification exists. It is an ingestion contract only; it does not launch the Worker, contact Backend/Redis/MinIO, read meeting records, or run media inference.
+
+The repository currently has two synthetic LLM-context samples, 11 local POC media inputs without verified usage permission, and zero eligible real benchmark samples. The requested 50-video benchmark remains EVIDENCE REQUIRED. Full-pipeline execution, centralized telemetry correlation, and final empirical reporting remain NOT RUN.

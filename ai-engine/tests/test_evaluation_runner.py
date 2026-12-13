@@ -11,8 +11,10 @@ from benchmarks.evaluation_report import compare_runs
 from benchmarks.evaluation_runner import (
     EvaluationArm,
     EvaluationBlocked,
+    _calculate_requested_metrics,
     run_ab_evaluation,
 )
+from benchmarks.evaluation_manifest import load_dataset_manifest
 from benchmarks.mock_adapters import FixedOutputMockAdapter
 from benchmarks.run_synthetic_evaluation import build_mock_arms
 
@@ -173,3 +175,31 @@ def test_registry_renders_pinned_prompt_and_compare_runs_pairs_same_context():
     assert comparison["status"] == "MOCK_COMPARISON"
     assert comparison["paired_sample_provider_count"] == 4
     assert comparison["unpaired_sample_provider_count"] == 0
+
+
+def test_per_call_telemetry_requires_real_measurements_and_keeps_partial_tokens_unavailable():
+    manifest, loaded = load_dataset_manifest(FIXTURE_MANIFEST)
+    sample = manifest.samples[0]
+    real_metrics = _calculate_requested_metrics(
+        sample, loaded[sample.sample_id], None, None, None, None, ["S1"],
+        output_available=False,
+        adapter_is_mock=False,
+        inference_latency_ms=42,
+        input_tokens=17,
+        output_tokens=None,
+    )
+    assert real_metrics["LATENCY"]["value"] == 42
+    assert real_metrics["LATENCY"]["details"]["measurement_scope"] == "PER_CALL_LOCAL_CLIENT"
+    assert real_metrics["TOKENS"]["status"] == "UNAVAILABLE"
+    assert real_metrics["TOKENS"]["value"] is None
+
+    mock_metrics = _calculate_requested_metrics(
+        sample, loaded[sample.sample_id], None, None, None, None, ["S1"],
+        output_available=False,
+        adapter_is_mock=True,
+        inference_latency_ms=42,
+        input_tokens=17,
+        output_tokens=9,
+    )
+    assert mock_metrics["LATENCY"]["status"] == "UNAVAILABLE"
+    assert mock_metrics["TOKENS"]["status"] == "UNAVAILABLE"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import json
 import platform
 import subprocess
@@ -18,6 +19,7 @@ from uuid import uuid4
 from app.schemas.local_llm import ContextEvidence
 from app.schemas.meeting_summary import MeetingSummary, SCHEMA_VERSION
 from app.services.meeting_summary_pipeline import normalize_and_validate_local_summary
+from app.services.meeting_summary_prompt import SYSTEM_PROMPT, build_meeting_summary_prompt
 from app.services.prompt_registry import PromptRegistryError, render_prompt
 from app.services.meeting_summary_references import (
     EvidenceReferenceError,
@@ -63,6 +65,9 @@ class EvaluationRequest:
     input_fingerprint: str
     context_fingerprint: str
     inference_parameters: Mapping[str, Any] = field(default_factory=dict)
+    prompt_release_fingerprint: str | None = None
+    model_identifier: str | None = None
+    model_config_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +135,32 @@ def _canonical_fingerprint(value: Any) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def prompt_release_fingerprint(
+    prompt_identifier: str,
+    prompt_version: str,
+    output_schema_version: str,
+    prompt_template: str | None = None,
+    prompt_variables: Mapping[str, str] | None = None,
+) -> str:
+    """Fingerprint the explicit prompt release identity and custom source, if any."""
+    if prompt_template is None:
+        try:
+            release_source = inspect.getsource(build_meeting_summary_prompt)
+        except (OSError, TypeError):
+            release_source = f"{build_meeting_summary_prompt.__module__}.{build_meeting_summary_prompt.__qualname__}"
+    else:
+        release_source = prompt_template
+    return _canonical_fingerprint({
+        "prompt_identifier": prompt_identifier,
+        "prompt_version": prompt_version,
+        "output_schema_version": output_schema_version,
+        "prompt_release_source": release_source,
+        "prompt_variables": dict(prompt_variables) if prompt_variables is not None else None,
+        "release_kind": "CUSTOM_TEMPLATE" if prompt_template is not None else "CODE_BACKED_RELEASE",
+        "trusted_system_prompt_sha256": hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest(),
+    })
+
+
 def _validate_llm_context(sample_id: str, sample_data: Mapping[str, Any]) -> tuple[list[ContextEvidence], list[str]]:
     input_data = sample_data.get("input")
     if not isinstance(input_data, dict):
@@ -172,6 +203,11 @@ def _calculate_requested_metrics(
     refs: list[str] | None,
     allowed_refs: list[str],
     output_available: bool,
+    *,
+    adapter_is_mock: bool = True,
+    inference_latency_ms: int | None = None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     ground_truth = sample_data.get("ground_truth") or {}
     metrics: dict[str, dict[str, Any]] = {}
@@ -225,8 +261,26 @@ def _calculate_requested_metrics(
             metric = MetricResult(name, value, "AVAILABLE" if value is not None else "UNAVAILABLE",
                                   value * count if value is not None else None, count,
                                   reason=None if value is not None else "NO_MATCHED_DEADLINE_LABELS")
-        elif name in {"LATENCY", "TOKENS"}:
-            metric = unavailable(name, "MOCK_RUN_DOES_NOT_MEASURE_MODEL_PERFORMANCE")
+        elif name == "LATENCY":
+            if adapter_is_mock:
+                metric = unavailable(name, "MOCK_RUN_DOES_NOT_MEASURE_MODEL_PERFORMANCE")
+            elif type(inference_latency_ms) is int and inference_latency_ms >= 0:
+                metric = MetricResult(name, float(inference_latency_ms), "AVAILABLE", inference_latency_ms, 1,
+                                      details={"measurement_scope": "PER_CALL_LOCAL_CLIENT"})
+            else:
+                metric = unavailable(name, "INFERENCE_LATENCY_UNAVAILABLE")
+        elif name == "TOKENS":
+            if adapter_is_mock:
+                metric = unavailable(name, "MOCK_RUN_DOES_NOT_MEASURE_MODEL_PERFORMANCE")
+            elif (type(input_tokens) is int and input_tokens >= 0
+                  and type(output_tokens) is int and output_tokens >= 0):
+                total = input_tokens + output_tokens
+                metric = MetricResult(name, float(total), "AVAILABLE", total, 1,
+                                      details={"input_tokens": input_tokens,
+                                               "output_tokens": output_tokens,
+                                               "measurement_scope": "PER_CALL_LOCAL_CLIENT"})
+            else:
+                metric = unavailable(name, "TOKEN_METADATA_INCOMPLETE")
         else:  # Manifest literals make this a defensive boundary.
             metric = unavailable(name, "METRIC_NOT_IMPLEMENTED_FOR_THIS_RUNNER")
         metrics[name] = _result(metric)
@@ -288,7 +342,12 @@ def _evaluate_arm(
 
     started = time.perf_counter_ns()
     try:
-        response = arm.adapter.generate(copy.deepcopy(replace(request, inference_parameters=dict(arm.inference_parameters))))
+        response = arm.adapter.generate(copy.deepcopy(replace(
+            request,
+            inference_parameters=dict(arm.inference_parameters),
+            model_identifier=arm.model_identifier,
+            model_config_version=arm.model_config_version,
+        )))
     except EvaluationAdapterError as exc:
         elapsed = (time.perf_counter_ns() - started) / 1_000_000
         return _failed_arm(sample, arm, request.input_fingerprint, exc.failure_classification,
@@ -316,8 +375,12 @@ def _evaluate_arm(
     try:
         parsed_json = json.loads(response.raw_output)
     except (TypeError, json.JSONDecodeError):
-        metrics = _calculate_requested_metrics(sample, sample_data, None, False, None, None,
-                                               allowed_refs, output_available=True)
+        metrics = _calculate_requested_metrics(
+            sample, sample_data, None, False, None, None, allowed_refs,
+            output_available=True, adapter_is_mock=arm.adapter.is_mock,
+            inference_latency_ms=response.inference_latency_ms,
+            input_tokens=response.input_tokens, output_tokens=response.output_tokens,
+        )
         return {
             **_failed_arm(sample, arm, request.input_fingerprint, "JSON_INVALID", "INVALID_JSON",
                           elapsed_ms=round(elapsed, 4), context_fingerprint=request.context_fingerprint),
@@ -346,8 +409,12 @@ def _evaluate_arm(
         elif failure_classification is None:
             failure_classification, failure_code = "SUMMARY_CONTRACT_INVALID", type(exc).__name__
 
-    metrics = _calculate_requested_metrics(sample, sample_data, parsed_summary, True, schema_valid,
-                                           refs, allowed_refs, output_available=True)
+    metrics = _calculate_requested_metrics(
+        sample, sample_data, parsed_summary, True, schema_valid, refs, allowed_refs,
+        output_available=True, adapter_is_mock=arm.adapter.is_mock,
+        inference_latency_ms=response.inference_latency_ms,
+        input_tokens=response.input_tokens, output_tokens=response.output_tokens,
+    )
     error_observations = [item.to_dict() for item in classify_metric_observations(sample.sample_id, metrics)]
     if failure_code:
         observation = classify_runner_failure(sample.sample_id, failure_code)
@@ -368,9 +435,13 @@ def _evaluate_arm(
         "context_fingerprint": request.context_fingerprint,
         "prompt_sha256": hashlib.sha256(request.input_data["prompt"].encode("utf-8")).hexdigest(),
         "harness_elapsed_ms": round(elapsed, 4),
-        # The mock harness clock is deliberately not presented as model latency or token usage.
-        "inference_latency_ms": None,
-        "usage": None,
+        # Harness elapsed time remains separate from explicitly measured client telemetry.
+        "inference_latency_ms": None if arm.adapter.is_mock else response.inference_latency_ms,
+        "usage": None if arm.adapter.is_mock else {
+            "input_tokens": response.input_tokens,
+            "output_tokens": response.output_tokens,
+            "token_source": response.token_source,
+        },
         "output_sha256": hashlib.sha256(response.raw_output.encode("utf-8")).hexdigest(),
         "metrics": metrics,
         "error_observations": error_observations,
@@ -472,6 +543,13 @@ def run_ab_evaluation(
             output_schema_version=prompt_schema_version,
             input_fingerprint=fingerprint,
             context_fingerprint=context_fingerprint,
+            prompt_release_fingerprint=prompt_release_fingerprint(
+                prompt_identifier,
+                prompt_manifest.version,
+                prompt_schema_version,
+                prompt_template,
+                prompt_variables,
+            ),
         )
         for arm in arms:
             results.append(_evaluate_arm(sample, sample_data, arm, request, evidence, allowed_refs))
@@ -488,6 +566,10 @@ def run_ab_evaluation(
         "prompt": {"identifier": prompt_identifier,
                    "version": prompt_version,
                    "output_schema_version": prompt_schema_version,
+                   "release_fingerprint": prompt_release_fingerprint(
+                       prompt_identifier, prompt_version, prompt_schema_version,
+                       prompt_template, prompt_variables,
+                   ),
                    "template_sha256": hashlib.sha256(prompt_template.encode("utf-8")).hexdigest()
                    if prompt_template is not None else None},
         "source_revision": _source_revision(),
