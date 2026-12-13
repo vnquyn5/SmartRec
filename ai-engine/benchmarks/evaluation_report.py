@@ -37,6 +37,9 @@ def build_report(run: dict[str, Any]) -> dict[str, Any]:
 
 def compare_runs(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     """Compare two recorded runs over the same dataset and matching input contexts."""
+    if (left.get("execution_mode") == "LOCAL_SYNTHETIC"
+            or right.get("execution_mode") == "LOCAL_SYNTHETIC"):
+        raise ValueError("Local-only synthetic runs cannot be represented as an A/B comparison")
     left_dataset = left.get("dataset", {})
     right_dataset = right.get("dataset", {})
     if (left_dataset.get("dataset_id"), left_dataset.get("dataset_version")) != (
@@ -93,12 +96,18 @@ def compare_runs(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
 
 def render_markdown(report: dict[str, Any]) -> str:
     run = report["run"]
+    local_only = run.get("execution_mode") == "LOCAL_SYNTHETIC"
+    title = "SmartRec Local-only Synthetic Evaluation Report" if local_only else "SmartRec A/B Evaluation Report"
     lines = [
-        "# SmartRec A/B Evaluation Report",
+        f"# {title}",
         "",
         f"**Status:** `{report['report_status']}`",
         "",
-        "This report is generated from the recorded run object. Mock output, harness time, and synthetic labels are not model quality or inference measurements.",
+        (
+            "This report records one Local arm over a synthetic fixture. It is a diagnostic run, not a comparative quality benchmark."
+            if local_only else
+            "This report is generated from the recorded run object. Mock output, harness time, and synthetic labels are not model quality or inference measurements."
+        ),
         "",
         "## Run metadata",
         "",
@@ -110,11 +119,20 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Source revision: `{run.get('source_revision') or 'UNAVAILABLE'}`",
         f"- External provider calls: {run.get('external_provider_calls', 'UNAVAILABLE')}",
         "",
+    ]
+    if local_only:
+        lines.extend([
+            "- Comparison scope: Local-only synthetic execution; no Gemini arm was run.",
+            "- This report is not an A/B comparison or a model-quality benchmark.",
+            f"- Provider invocation: `{', '.join(run.get('provider_invocations', [])) or 'UNAVAILABLE'}`.",
+            "",
+        ])
+    lines.extend([
         "## Per-sample outcomes",
         "",
         "| Sample | Provider | Status | Failure class | Input fingerprint |",
         "|---|---|---|---|---|",
-    ]
+    ])
     for item in run.get("results", []):
         lines.append(
             f"| `{item.get('sample_id')}` | {item.get('provider')} | {item.get('status')} | "
@@ -136,15 +154,23 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"{metric.get('unavailable_sample_count', 0)} | {metric.get('aggregate_method', '—')} |"
             )
         lines.append("")
-    lines.extend([
-        "## Interpretation",
-        "",
-        "- Mock runs validate the runner, schemas, failure recording, and reporting contract only.",
-        "- Failed and blocked samples remain in per-sample results. Metric denominators are reported explicitly.",
-        "- No real LLM, ASR, OCR, production callback, usage persistence, or external provider was invoked.",
-        "- This output is not a final A/B benchmark or production acceptance report.",
-        "",
-    ])
+    lines.extend(["## Interpretation", ""])
+    if local_only:
+        lines.extend([
+            "- This run is limited to the checksum-pinned synthetic fixture and one Local arm.",
+            "- `MOCKED_LOCAL_CLIENT` verifies the adapter/runner path only; it is not inference.",
+            "- `LOCAL_LLM_CLIENT` means the local client was invoked; it does not establish benchmark acceptance.",
+            "- Failed and blocked samples remain in the denominator; unavailable metrics stay unavailable.",
+            "",
+        ])
+    else:
+        lines.extend([
+            "- Mock runs validate the runner, schemas, failure recording, and reporting contract only.",
+            "- Failed and blocked samples remain in per-sample results. Metric denominators are reported explicitly.",
+            "- No real LLM, ASR, OCR, production callback, usage persistence, or external provider was invoked.",
+            "- This output is not a final A/B benchmark or production acceptance report.",
+            "",
+        ])
     return "\n".join(lines)
 
 
@@ -153,8 +179,9 @@ def write_report(report: dict[str, Any], output_dir: str | Path) -> tuple[Path, 
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     run_id = str(report["run"].get("run_id", "run"))
-    json_path = destination / f"ab_evaluation_{run_id}.json"
-    markdown_path = destination / f"ab_evaluation_{run_id}.md"
+    prefix = "local_synthetic_evaluation" if report["run"].get("execution_mode") == "LOCAL_SYNTHETIC" else "ab_evaluation"
+    json_path = destination / f"{prefix}_{run_id}.json"
+    markdown_path = destination / f"{prefix}_{run_id}.md"
     if json_path.exists() or markdown_path.exists():
         raise FileExistsError("evaluation report already exists; choose a new run id or output directory")
     _write_new(json_path, json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
@@ -182,7 +209,8 @@ def write_csv_report(report: dict[str, Any], output_dir: str | Path) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
     run = report["run"]
     run_id = str(run.get("run_id", "run"))
-    path = destination / f"ab_evaluation_{run_id}.csv"
+    prefix = "local_synthetic_evaluation" if run.get("execution_mode") == "LOCAL_SYNTHETIC" else "ab_evaluation"
+    path = destination / f"{prefix}_{run_id}.csv"
     headers = [
         "report_status", "run_id", "dataset_id", "dataset_version", "requested_samples",
         "source_revision", "provider", "sample_id", "status", "failure_classification",

@@ -1,6 +1,7 @@
 """Configured Ollama-compatible local inference client; no provider routing."""
 
 import logging
+import ipaddress
 import re
 import time
 from copy import deepcopy
@@ -24,7 +25,9 @@ class LocalLLMError(RuntimeError):
 class LocalLLMClient:
     def __init__(self, endpoint: str | None = None, model: str | None = None,
                  timeout_seconds: float | None = None,
-                 connect_timeout_seconds: float | None = None):
+                 connect_timeout_seconds: float | None = None,
+                 session=None,
+                 require_loopback: bool = False):
         self.endpoint = settings.local_llm_endpoint if endpoint is None else endpoint
         self.model = settings.local_llm_model if model is None else model
         self.timeout_seconds = (
@@ -34,6 +37,16 @@ class LocalLLMClient:
             settings.local_llm_connect_timeout_seconds
             if connect_timeout_seconds is None else connect_timeout_seconds
         )
+        self.session = session
+        self.require_loopback = require_loopback
+        if self.session is not None:
+            # Evaluation traffic must avoid environment proxy settings. The
+            # caller may inject a test transport, but never an inherited proxy.
+            if hasattr(self.session, "trust_env"):
+                self.session.trust_env = False
+            proxies = getattr(self.session, "proxies", None)
+            if isinstance(proxies, dict):
+                proxies.clear()
 
     def generate(self, prompt: str, system_prompt: str, temperature: float,
                  max_tokens: int, allowed_source_refs: list[str] | None = None,
@@ -61,14 +74,29 @@ class LocalLLMClient:
         }
 
         try:
-            response = requests.post(
+            post = self.session.post if self.session is not None else requests.post
+            request_options = {
+                "json": payload,
+                "headers": {"Content-Type": "application/json"},
+                "timeout": (self.connect_timeout_seconds, self.timeout_seconds),
+            }
+            if self.session is not None:
+                request_options["allow_redirects"] = False
+            response = post(
                 endpoint,
-                json=payload,
-                headers={"Content-Type": "application/json"},
-                timeout=(self.connect_timeout_seconds, self.timeout_seconds),
+                **request_options,
             )
+            status_code = getattr(response, "status_code", None)
+            if self.session is not None and (
+                (isinstance(status_code, int) and 300 <= status_code < 400)
+                or bool(getattr(response, "history", ()))
+            ):
+                self._record_inference_metric(started, "failure", "redirect_blocked")
+                raise LocalLLMError("LOCAL_MODEL_REDIRECT_BLOCKED")
             response.raise_for_status()
             body = response.json()
+        except LocalLLMError:
+            raise
         except requests.exceptions.JSONDecodeError as exc:
             self._record_inference_metric(started, "invalid_response", "invalid_json")
             raise LocalLLMError("LOCAL_MODEL_INVALID_RESPONSE") from exc
@@ -204,6 +232,15 @@ class LocalLLMClient:
             raise LocalLLMError("LOCAL_MODEL_ENDPOINT_INVALID")
         if self.connect_timeout_seconds <= 0 or self.timeout_seconds <= 0:
             raise LocalLLMError("LOCAL_MODEL_CONFIGURATION_INVALID")
+        if self.require_loopback:
+            host = parsed.hostname
+            loopback = host == "localhost"
+            try:
+                loopback = loopback or ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                pass
+            if not loopback:
+                raise LocalLLMError("LOCAL_MODEL_ENDPOINT_INVALID")
         return self.endpoint
 
     def _validated_model(self, model_identifier: str | None = None) -> str:

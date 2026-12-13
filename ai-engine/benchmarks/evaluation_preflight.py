@@ -9,6 +9,11 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from benchmarks.evaluation_manifest import DatasetManifest
+from benchmarks.evaluation_authorization import (
+    LOCAL_SYNTHETIC_MODE,
+    SyntheticFixtureAuthorizationError,
+    authorize_local_synthetic_execution,
+)
 from app.services.llm_runtime_config import configuration_version_for
 
 _LOCAL_MODELS = {
@@ -27,6 +32,85 @@ class RealExecutionPreflight:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class LocalSyntheticPreflight:
+    status: str
+    provider: str
+    dataset_id: str | None
+    dataset_version: str | None
+    checked_sample_count: int
+    blockers: tuple[str, ...]
+    checks: Mapping[str, str]
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def check_local_synthetic_preflight(
+    manifest_path: str | Path,
+    *,
+    execution_mode: str,
+    model_identifier: str,
+    model_config_version: str,
+    prompt_identifier: str,
+    prompt_version: str,
+    prompt_schema_version: str,
+    prompt_release_fingerprint: str,
+    endpoint: str,
+    inference_parameters: Mapping[str, Any],
+    request_bound: int,
+    timeout_seconds: float,
+    connect_timeout_seconds: float,
+    output_dir: str | Path,
+) -> LocalSyntheticPreflight:
+    """Check the fixed synthetic Local scope without invoking a client."""
+    try:
+        dataset = authorize_local_synthetic_execution(
+            manifest_path,
+            execution_mode=execution_mode,
+            model_identifier=model_identifier,
+            model_config_version=model_config_version,
+            prompt_identifier=prompt_identifier,
+            prompt_version=prompt_version,
+            output_schema_version=prompt_schema_version,
+            prompt_release_fingerprint=prompt_release_fingerprint,
+            endpoint=endpoint,
+            inference_parameters=inference_parameters,
+            request_bound=request_bound,
+            timeout_seconds=timeout_seconds,
+            connect_timeout_seconds=connect_timeout_seconds,
+            output_dir=output_dir,
+        )
+    except (SyntheticFixtureAuthorizationError, ValueError) as exc:
+        return LocalSyntheticPreflight(
+            status="BLOCKED",
+            provider="LOCAL",
+            dataset_id=None,
+            dataset_version=None,
+            checked_sample_count=0,
+            blockers=(str(exc) or type(exc).__name__,),
+            checks={"synthetic_fixture_and_execution_scope": "BLOCKED"},
+        )
+    return LocalSyntheticPreflight(
+        status="READY",
+        provider="LOCAL",
+        dataset_id=dataset.manifest.dataset_id,
+        dataset_version=dataset.manifest.dataset_version,
+        checked_sample_count=len(dataset.manifest.samples),
+        blockers=(),
+        checks={
+            "explicit_execution_mode": "PASS" if execution_mode == LOCAL_SYNTHETIC_MODE else "FAIL",
+            "trusted_synthetic_fixture_identity": "PASS",
+            "manifest_and_artifact_checksums": "PASS",
+            "frozen_local_model_and_prompt": "PASS",
+            "approved_loopback_endpoint": "PASS",
+            "request_and_timeout_bounds": "PASS",
+            "output_directory": "PASS",
+            "provider_call": "NOT_RUN",
+        },
+    )
 
 
 def check_real_execution_preflight(

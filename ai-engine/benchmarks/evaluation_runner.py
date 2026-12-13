@@ -27,6 +27,12 @@ from app.services.meeting_summary_references import (
 )
 
 from benchmarks.evaluation_manifest import DatasetManifest, DatasetSample, load_dataset_manifest
+from benchmarks.evaluation_authorization import (
+    LOCAL_SYNTHETIC_MODE,
+    SyntheticFixtureAuthorizationError,
+    VerifiedSyntheticDataset,
+    authorize_local_synthetic_execution,
+)
 from benchmarks.evaluation_metrics import (
     MetricResult,
     calculate_action_item_prf,
@@ -68,6 +74,7 @@ class EvaluationRequest:
     prompt_release_fingerprint: str | None = None
     model_identifier: str | None = None
     model_config_version: str | None = None
+    execution_authorization: object | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -297,11 +304,13 @@ def _failed_arm(
     status: str = "FAILED",
     elapsed_ms: float | None = None,
     context_fingerprint: str | None = None,
+    provider_invocation: str = "NOT_INVOKED",
 ) -> dict[str, Any]:
     observation = classify_runner_failure(sample.sample_id, code)
     return {
         "sample_id": sample.sample_id,
         "provider": arm.provider,
+        "provider_invocation": provider_invocation,
         "model_identifier": arm.model_identifier,
         "model_version": arm.model_version,
         "model_config_version": arm.model_config_version,
@@ -326,10 +335,18 @@ def _evaluate_arm(
     request: EvaluationRequest,
     evidence: list[ContextEvidence],
     allowed_refs: list[str],
+    *,
+    allow_authorized_local: bool = False,
 ) -> dict[str, Any]:
-    if not arm.adapter.is_mock:
+    if not arm.adapter.is_mock and not allow_authorized_local:
         return _failed_arm(sample, arm, request.input_fingerprint, "EXECUTION_BLOCKED",
                            "REAL_ADAPTERS_DISABLED", status="BLOCKED",
+                           context_fingerprint=request.context_fingerprint)
+    if allow_authorized_local and (
+        arm.provider != "LOCAL" or arm.adapter.provider != "LOCAL" or arm.adapter.is_mock
+    ):
+        return _failed_arm(sample, arm, request.input_fingerprint, "EXECUTION_BLOCKED",
+                           "LOCAL_SYNTHETIC_ADAPTER_REQUIRED", status="BLOCKED",
                            context_fingerprint=request.context_fingerprint)
     if arm.provider not in {"LOCAL", "GEMINI"} or arm.adapter.provider != arm.provider:
         return _failed_arm(sample, arm, request.input_fingerprint, "ADAPTER_CONTRACT_INVALID",
@@ -341,6 +358,7 @@ def _evaluate_arm(
                            context_fingerprint=request.context_fingerprint)
 
     started = time.perf_counter_ns()
+    provider_invocation = "MOCK_ADAPTER" if arm.adapter.is_mock else "NOT_INVOKED"
     try:
         response = arm.adapter.generate(copy.deepcopy(replace(
             request,
@@ -348,25 +366,34 @@ def _evaluate_arm(
             model_identifier=arm.model_identifier,
             model_config_version=arm.model_config_version,
         )))
+        provider_invocation = getattr(arm.adapter, "last_provider_invocation", provider_invocation)
     except EvaluationAdapterError as exc:
         elapsed = (time.perf_counter_ns() - started) / 1_000_000
         return _failed_arm(sample, arm, request.input_fingerprint, exc.failure_classification,
                            exc.code, elapsed_ms=round(elapsed, 4),
-                           context_fingerprint=request.context_fingerprint)
+                           context_fingerprint=request.context_fingerprint,
+                           provider_invocation=getattr(
+                               arm.adapter, "last_provider_invocation", provider_invocation
+                           ))
     except Exception as exc:  # Do not leak response bodies or exception messages into evaluation reports.
         elapsed = (time.perf_counter_ns() - started) / 1_000_000
         return _failed_arm(sample, arm, request.input_fingerprint, "ADAPTER_ERROR",
                            type(exc).__name__, elapsed_ms=round(elapsed, 4),
-                           context_fingerprint=request.context_fingerprint)
+                           context_fingerprint=request.context_fingerprint,
+                           provider_invocation=getattr(
+                               arm.adapter, "last_provider_invocation", provider_invocation
+                           ))
     elapsed = (time.perf_counter_ns() - started) / 1_000_000
     if not isinstance(response, AdapterResponse) or not isinstance(response.raw_output, str):
         return _failed_arm(sample, arm, request.input_fingerprint, "ADAPTER_CONTRACT_INVALID",
                            "INVALID_ADAPTER_RESPONSE", elapsed_ms=round(elapsed, 4),
-                           context_fingerprint=request.context_fingerprint)
+                           context_fingerprint=request.context_fingerprint,
+                           provider_invocation=provider_invocation)
     if response.model_identifier is not None and response.model_identifier != arm.model_identifier:
         return _failed_arm(sample, arm, request.input_fingerprint, "ADAPTER_MODEL_MISMATCH",
                            "MODEL_IDENTITY_MISMATCH", elapsed_ms=round(elapsed, 4),
-                           context_fingerprint=request.context_fingerprint)
+                           context_fingerprint=request.context_fingerprint,
+                           provider_invocation=provider_invocation)
     if response.model_config_version is not None and response.model_config_version != arm.model_config_version:
         return _failed_arm(sample, arm, request.input_fingerprint, "ADAPTER_MODEL_MISMATCH",
                            "MODEL_CONFIG_VERSION_MISMATCH", elapsed_ms=round(elapsed, 4),
@@ -383,7 +410,8 @@ def _evaluate_arm(
         )
         return {
             **_failed_arm(sample, arm, request.input_fingerprint, "JSON_INVALID", "INVALID_JSON",
-                          elapsed_ms=round(elapsed, 4), context_fingerprint=request.context_fingerprint),
+                          elapsed_ms=round(elapsed, 4), context_fingerprint=request.context_fingerprint,
+                          provider_invocation=provider_invocation),
             "metrics": metrics,
             "output_sha256": hashlib.sha256(response.raw_output.encode("utf-8")).hexdigest(),
         }
@@ -424,6 +452,7 @@ def _evaluate_arm(
     record = {
         "sample_id": sample.sample_id,
         "provider": arm.provider,
+        "provider_invocation": provider_invocation,
         "model_identifier": arm.model_identifier,
         "model_version": arm.model_version,
         "model_config_version": arm.model_config_version,
@@ -460,9 +489,9 @@ def run_ab_evaluation(
     prompt_variables: dict[str, str] | None = None,
     execution_mode: str = "MOCK",
 ) -> dict[str, Any]:
-    """Run LLM-level evaluation only through explicitly injected mock adapters."""
+    """Run the existing paired evaluation only through injected mock adapters."""
     if execution_mode != "MOCK":
-        raise EvaluationBlocked("real evaluation execution is disabled in WP-04")
+        raise EvaluationBlocked("paired A/B execution is limited to MOCK mode")
     if prompt_schema_version != SCHEMA_VERSION:
         raise ValueError("the runner only accepts the existing MeetingSummary schema version")
     if len(arms) < 2:
@@ -481,7 +510,39 @@ def run_ab_evaluation(
         except (TypeError, ValueError) as exc:
             raise ValueError("inference_parameters must contain finite JSON values") from exc
 
+    if any(not arm.adapter.is_mock for arm in arms):
+        raise EvaluationBlocked("paired A/B execution is limited to MOCK adapters")
     manifest, loaded_samples = load_dataset_manifest(manifest_path)
+    return _run_loaded_evaluation(
+        manifest,
+        loaded_samples,
+        arms,
+        prompt_identifier=prompt_identifier,
+        prompt_version=prompt_version,
+        prompt_schema_version=prompt_schema_version,
+        prompt_template=prompt_template,
+        prompt_variables=prompt_variables,
+        execution_mode="MOCK",
+        allow_authorized_local=False,
+    )
+
+
+def _run_loaded_evaluation(
+    manifest: DatasetManifest,
+    loaded_samples: Mapping[str, Mapping[str, Any]],
+    arms: list[EvaluationArm],
+    *,
+    prompt_identifier: str,
+    prompt_version: str,
+    prompt_schema_version: str,
+    prompt_template: str | None,
+    prompt_variables: dict[str, str] | None,
+    execution_mode: str,
+    allow_authorized_local: bool,
+    execution_metadata: Mapping[str, Any] | None = None,
+    execution_grant: object | None = None,
+) -> dict[str, Any]:
+    """Shared evaluator after the public entry point has completed its gate."""
     started_at = _utc_now()
     results: list[dict[str, Any]] = []
     for sample in manifest.samples:
@@ -550,19 +611,34 @@ def run_ab_evaluation(
                 prompt_template,
                 prompt_variables,
             ),
+            execution_authorization=execution_grant,
         )
         for arm in arms:
-            results.append(_evaluate_arm(sample, sample_data, arm, request, evidence, allowed_refs))
+            results.append(_evaluate_arm(
+                sample,
+                sample_data,
+                arm,
+                request,
+                evidence,
+                allowed_refs,
+                allow_authorized_local=allow_authorized_local,
+            ))
 
+    local_only = execution_mode == LOCAL_SYNTHETIC_MODE
     return {
-        "report_status": "MOCK_EVALUATION",
-        "execution_mode": "MOCK",
+        "report_status": "LOCAL_ONLY_EVALUATION" if local_only else "MOCK_EVALUATION",
+        "execution_mode": execution_mode,
+        "comparison_scope": "LOCAL_ONLY_NO_GEMINI_ARM" if local_only else "MOCK_AB",
+        "paired_ab_comparison": not local_only,
+        "unavailable_arms": ({
+            "GEMINI": {"status": "NOT_RUN", "reason": "LOCAL_ONLY_MODE"}
+        } if local_only else {}),
         "run_id": str(uuid4()),
         "started_at": started_at,
         "completed_at": _utc_now(),
         "dataset": {"dataset_id": manifest.dataset_id, "dataset_version": manifest.dataset_version,
                     "sample_count": len(manifest.samples)},
-        "protocol": "smartrec.llm-ab-evaluation.v1",
+        "protocol": "smartrec.llm-evaluation.v1" if local_only else "smartrec.llm-ab-evaluation.v1",
         "prompt": {"identifier": prompt_identifier,
                    "version": prompt_version,
                    "output_schema_version": prompt_schema_version,
@@ -578,10 +654,97 @@ def run_ab_evaluation(
         "arms": [{"provider": arm.provider, "model_identifier": arm.model_identifier,
                   "model_version": arm.model_version, "model_config_version": arm.model_config_version,
                   "inference_parameters": dict(arm.inference_parameters),
-                  "adapter_mode": "MOCK" if arm.adapter.is_mock else "BLOCKED_REAL_ADAPTER"}
+                  "adapter_mode": (
+                      "MOCK" if arm.adapter.is_mock
+                      else "LOCAL_SYNTHETIC" if local_only
+                      else "BLOCKED_REAL_ADAPTER"
+                  )}
                  for arm in arms],
+        "execution_authorization": dict(execution_metadata or {}),
+        "provider_invocations": sorted({item.get("provider_invocation", "UNKNOWN") for item in results}),
         "external_provider_calls": 0,
         "production_callbacks": 0,
         "production_usage_writes": 0,
         "results": results,
     }
+
+
+def run_local_synthetic_evaluation(
+    manifest_path: str | Path,
+    arm: EvaluationArm,
+    *,
+    execution_mode: str,
+    prompt_identifier: str,
+    prompt_version: str,
+    prompt_schema_version: str = SCHEMA_VERSION,
+    request_bound: int,
+    timeout_seconds: float,
+    output_dir: str | Path,
+) -> dict[str, Any]:
+    """Execute one Local arm only after runtime fixture/config authorization.
+
+    This is intentionally separate from ``run_ab_evaluation``. No Gemini arm
+    is fabricated and no mock output can stand in for an unavailable provider.
+    """
+    if execution_mode != LOCAL_SYNTHETIC_MODE:
+        raise EvaluationBlocked("explicit LOCAL_SYNTHETIC mode is required")
+    from benchmarks.local_llm_evaluation_adapter import LocalLLMEvaluationAdapter
+
+    if (arm.provider != "LOCAL"
+            or not isinstance(arm.adapter, LocalLLMEvaluationAdapter)
+            or arm.adapter.is_mock):
+        raise EvaluationBlocked("a single existing LocalLLMClient adapter is required")
+    config = arm.adapter.config
+    try:
+        config.validate()
+        if (arm.model_identifier != config.model_identifier
+                or arm.model_config_version != config.model_config_version
+                or dict(arm.inference_parameters) != dict(config.inference_parameters)
+                or prompt_identifier != config.prompt_identifier
+                or prompt_version != config.prompt_version
+                or prompt_schema_version != config.output_schema_version
+                or timeout_seconds != config.timeout_seconds):
+            raise SyntheticFixtureAuthorizationError("FROZEN_CONFIGURATION_MISMATCH")
+        verified: VerifiedSyntheticDataset = authorize_local_synthetic_execution(
+            manifest_path,
+            execution_mode=execution_mode,
+            model_identifier=config.model_identifier,
+            model_config_version=config.model_config_version,
+            prompt_identifier=config.prompt_identifier,
+            prompt_version=config.prompt_version,
+            output_schema_version=config.output_schema_version,
+            prompt_release_fingerprint=config.prompt_release_fingerprint,
+            endpoint=config.endpoint,
+            inference_parameters=config.inference_parameters,
+            request_bound=request_bound,
+            timeout_seconds=config.timeout_seconds,
+            connect_timeout_seconds=config.connect_timeout_seconds,
+            output_dir=output_dir,
+        )
+    except (SyntheticFixtureAuthorizationError, ValueError) as exc:
+        code = str(exc) or type(exc).__name__
+        raise EvaluationBlocked(code) from exc
+
+    return _run_loaded_evaluation(
+        verified.manifest,
+        verified.samples,
+        [arm],
+        prompt_identifier=prompt_identifier,
+        prompt_version=prompt_version,
+        prompt_schema_version=prompt_schema_version,
+        prompt_template=config.prompt_template,
+        prompt_variables=dict(config.prompt_variables) if config.prompt_variables is not None else None,
+        execution_mode=LOCAL_SYNTHETIC_MODE,
+        allow_authorized_local=True,
+        execution_metadata={
+            "scope": "PINNED_SYNTHETIC_FIXTURE_ONLY",
+            "fixture_id": verified.manifest.dataset_id,
+            "fixture_version": verified.manifest.dataset_version,
+            "manifest_sha256": verified.manifest_sha256,
+            "artifact_sha256": dict(verified.artifact_sha256),
+            "approved_endpoint": config.endpoint,
+            "request_bound": request_bound,
+            "timeout_seconds": timeout_seconds,
+        },
+        execution_grant=verified.execution_grant,
+    )

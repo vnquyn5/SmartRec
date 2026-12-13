@@ -1,19 +1,22 @@
-"""Explicit LocalLLMClient adapter contract for isolated evaluation tooling.
+"""LocalLLMClient adapter for runtime-authorized synthetic evaluation only.
 
-The A/B runner intentionally does not enable this non-mock adapter. A future
-execution entry point must pass the separate real-execution preflight first.
+The paired A/B runner remains mock-only. The isolated Local path requires a
+single-use grant bound to the checksum-pinned fixture and frozen config.
 """
 
 from __future__ import annotations
 
 import math
-import ipaddress
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
+import requests
+
 from app.schemas.local_llm import ContextEvidence
 from app.core.model_registry import ModelRegistry, ModelRegistryError
+from app.services.local_llm_client import LocalLLMClient, LocalLLMError
 from app.services.meeting_summary_prompt import SYSTEM_PROMPT
 from app.services.meeting_summary_references import (
     EvidenceReferenceError,
@@ -32,6 +35,11 @@ from benchmarks.evaluation_runner import (
     EvaluationAdapterError,
     EvaluationRequest,
     prompt_release_fingerprint,
+)
+from benchmarks.evaluation_authorization import (
+    APPROVED_LOCAL_ENDPOINT,
+    consume_local_synthetic_sample,
+    validates_local_synthetic_grant,
 )
 
 
@@ -57,6 +65,19 @@ class FrozenLocalLLMConfig:
     inference_parameters: Mapping[str, Any]
     timeout_seconds: float
     connect_timeout_seconds: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "inference_parameters",
+            MappingProxyType(dict(self.inference_parameters)),
+        )
+        if self.prompt_variables is not None:
+            object.__setattr__(
+                self,
+                "prompt_variables",
+                MappingProxyType(dict(self.prompt_variables)),
+            )
 
     def validate(self) -> None:
         if self.model_identifier not in SUPPORTED_EVALUATION_MODELS:
@@ -99,18 +120,12 @@ class FrozenLocalLLMConfig:
         ):
             raise ValueError("prompt release fingerprint does not match frozen source")
         parsed_endpoint = urlsplit(self.endpoint)
-        host = parsed_endpoint.hostname
-        loopback = host == "localhost"
-        if host:
-            try:
-                loopback = loopback or ipaddress.ip_address(host).is_loopback
-            except ValueError:
-                pass
-        if (parsed_endpoint.scheme not in {"http", "https"} or not loopback
+        if (self.endpoint != APPROVED_LOCAL_ENDPOINT
+                or parsed_endpoint.scheme not in {"http", "https"}
                 or parsed_endpoint.username is not None or parsed_endpoint.password is not None
                 or parsed_endpoint.path != "/api/generate"
                 or parsed_endpoint.query or parsed_endpoint.fragment):
-            raise ValueError("local evaluation target must be an explicit loopback Ollama endpoint")
+            raise ValueError("local evaluation target is not the approved loopback Ollama endpoint")
         if not (0 < self.timeout_seconds <= 180 and 0 < self.connect_timeout_seconds <= 10):
             raise ValueError("local evaluation timeouts are outside the bounded range")
         params = dict(self.inference_parameters)
@@ -147,14 +162,44 @@ class LocalLLMCall:
 
 
 class LocalLLMEvaluationAdapter:
-    """Prepared LocalLLMClient adapter; invocation stays fail-closed in WP-05E."""
+    """Frozen LocalLLMClient adapter for the independently authorized synthetic path."""
 
     provider = "LOCAL"
     is_mock = False
 
-    def __init__(self, config: FrozenLocalLLMConfig):
+    def __init__(self, config: FrozenLocalLLMConfig, client=None):
         config.validate()
         self.config = config
+        if client is None:
+            session = requests.Session()
+            session.trust_env = False
+            session.proxies.clear()
+            client = LocalLLMClient(
+                endpoint=config.endpoint,
+                model=config.model_identifier,
+                timeout_seconds=config.timeout_seconds,
+                connect_timeout_seconds=config.connect_timeout_seconds,
+                session=session,
+                require_loopback=True,
+            )
+        if not isinstance(client, LocalLLMClient):
+            raise ValueError("evaluation transport must reuse the existing LocalLLMClient")
+        self.client = client
+        self.client_is_mock = bool(getattr(client, "is_mock", False))
+        self.last_provider_invocation = "NOT_INVOKED"
+
+    def _client_transport_is_pinned(self) -> bool:
+        session = self.client.session
+        return (
+            self.client.endpoint == self.config.endpoint == APPROVED_LOCAL_ENDPOINT
+            and self.client.model == self.config.model_identifier
+            and self.client.timeout_seconds == self.config.timeout_seconds
+            and self.client.connect_timeout_seconds == self.config.connect_timeout_seconds
+            and self.client.require_loopback is True
+            and isinstance(session, requests.Session)
+            and getattr(session, "trust_env", None) is False
+            and not getattr(session, "proxies", {})
+        )
 
     def prepare_call(self, request: EvaluationRequest) -> LocalLLMCall:
         """Validate a frozen sample and prepare LocalLLMClient arguments only."""
@@ -234,10 +279,85 @@ class LocalLLMEvaluationAdapter:
         )
 
     def generate(self, request: EvaluationRequest) -> AdapterResponse:
-        """Fail closed because no trusted data/endpoint approval verifier exists."""
-        self.prepare_call(request)
-        raise EvaluationAdapterError(
-            "EXECUTION_BLOCKED", "TRUSTED_APPROVAL_VERIFIER_UNAVAILABLE"
+        """Call the LocalLLMClient only with a runner-issued fixture grant."""
+        self.last_provider_invocation = "NOT_INVOKED"
+        config = self.config
+        if not validates_local_synthetic_grant(
+            request.execution_authorization,
+            sample_id=request.sample_id,
+            input_type=request.input_type,
+            input_data=request.input_data,
+            context_fingerprint=request.context_fingerprint,
+            model_identifier=config.model_identifier,
+            model_config_version=config.model_config_version,
+            prompt_identifier=request.prompt_identifier,
+            prompt_version=request.prompt_version,
+            output_schema_version=request.output_schema_version,
+            prompt_release_fingerprint=request.prompt_release_fingerprint or "",
+            endpoint=config.endpoint,
+            inference_parameters=config.inference_parameters,
+            timeout_seconds=config.timeout_seconds,
+            connect_timeout_seconds=config.connect_timeout_seconds,
+        ):
+            raise EvaluationAdapterError(
+                "EXECUTION_BLOCKED", "LOCAL_SYNTHETIC_RUNTIME_AUTHORIZATION_REQUIRED"
+            )
+        if not self._client_transport_is_pinned():
+            raise EvaluationAdapterError(
+                "EXECUTION_BLOCKED", "LOCAL_CLIENT_TRANSPORT_NOT_APPROVED"
+            )
+        call = self.prepare_call(request)
+        if not consume_local_synthetic_sample(
+            request.execution_authorization,
+            sample_id=request.sample_id,
+            context_fingerprint=request.context_fingerprint,
+        ):
+            raise EvaluationAdapterError(
+                "EXECUTION_BLOCKED", "LOCAL_SYNTHETIC_REQUEST_BOUND_EXCEEDED"
+            )
+        self.last_provider_invocation = (
+            "MOCKED_LOCAL_CLIENT" if self.client_is_mock else "LOCAL_LLM_CLIENT"
+        )
+        try:
+            result = self.client.generate(
+                prompt=call.prompt,
+                system_prompt=call.system_prompt,
+                temperature=call.temperature,
+                max_tokens=call.max_tokens,
+                allowed_source_refs=list(call.allowed_source_refs),
+                model_identifier=call.model_identifier,
+            )
+        except LocalLLMError as exc:
+            classification = (
+                "PROVIDER_TIMEOUT" if exc.code == "LOCAL_MODEL_TIMEOUT"
+                else "PROVIDER_FAILURE"
+            )
+            raise EvaluationAdapterError(classification, exc.code) from exc
+
+        if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+            raise EvaluationAdapterError("ADAPTER_CONTRACT_INVALID", "LOCAL_CLIENT_RESPONSE_INVALID")
+        if result.get("model_identifier") != call.model_identifier:
+            raise EvaluationAdapterError("ADAPTER_MODEL_MISMATCH", "MODEL_IDENTITY_MISMATCH")
+
+        def token_count(name: str) -> int | None:
+            value = result.get(name)
+            return value if type(value) is int and value >= 0 else None
+
+        latency = result.get("processing_time_ms")
+        if type(latency) is not int or latency < 0:
+            latency = None
+        token_source = result.get("token_source")
+        if not isinstance(token_source, str) or not token_source.strip():
+            token_source = None
+        return AdapterResponse(
+            raw_output=result["text"],
+            model_identifier=call.model_identifier,
+            model_version=None,
+            model_config_version=call.model_config_version,
+            inference_latency_ms=latency,
+            input_tokens=token_count("input_tokens"),
+            output_tokens=token_count("output_tokens"),
+            token_source=token_source,
         )
 
 

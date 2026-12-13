@@ -119,9 +119,9 @@ def test_real_adapter_and_real_execution_are_blocked_before_invocation():
         EvaluationArm("LOCAL", "qwen2.5:7b-instruct-q4_K_M", None, "local-config", real),
         EvaluationArm("GEMINI", "gemini-model", None, "gemini-config", mock),
     ]
-    run = _run(arms)
+    with pytest.raises(EvaluationBlocked, match="limited to MOCK adapters"):
+        _run(arms)
     assert real.called is False
-    assert all(item["status"] == "BLOCKED" for item in run["results"] if item["provider"] == "LOCAL")
     with pytest.raises(EvaluationBlocked):
         run_ab_evaluation(FIXTURE_MANIFEST, build_mock_arms(),
                           prompt_identifier=PROMPT_IDENTIFIER, prompt_version=PROMPT_VERSION,
