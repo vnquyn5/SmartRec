@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import com.example.smartrec.entity.MediaFile;
 import com.example.smartrec.entity.MediaFileStatus;
+import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.exception.MinioOperationException;
 import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.service.impl.TrashServiceImpl;
@@ -36,6 +37,9 @@ public class TrashPurgeScheduler {
             } catch (MinioOperationException ex) {
                 log.error("Could not purge expired media file from MinIO. mediaFileId={}, objectKey={}",
                         mediaFile.getId(), mediaFile.getObject_key(), ex);
+            } catch (BusinessException ex) {
+                log.warn("Expired media purge blocked by lifecycle eligibility checks. mediaFileId={}, code={}",
+                        mediaFile.getId(), ex.getCode());
             } catch (Exception ex) {
                 log.error("Could not purge expired media file. mediaFileId={}, objectKey={}",
                         mediaFile.getId(), mediaFile.getObject_key(), ex);

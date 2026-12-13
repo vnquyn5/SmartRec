@@ -1,0 +1,29 @@
+{
+  "environment": "test",
+  "target_url": "https://storage-test.invalid",
+  "target_scope_verified": true,
+  "namespace": "wp05d-test-synthetic",
+  "synthetic_data_only": true,
+  "max_requests": 50,
+  "max_concurrency": 2,
+  "max_duration_seconds": 60,
+  "request_timeout_seconds": 10,
+  "max_synthetic_bytes": 1048576,
+  "stop_conditions": [
+    "integrity_mismatch",
+    "error_rate_exceeded",
+    "target_scope_mismatch"
+  ],
+  "scenarios": [
+    "concurrent_upload_download",
+    "duplicate_upload",
+    "storage_metadata_only",
+    "soft_delete_restore",
+    "worker_interruption_mock",
+    "storage_unavailable_mock",
+    "long_running_soak_mock",
+    "dry_run_cleanup_mock"
+  ],
+  "physical_delete_enabled": false,
+  "automatic_cleanup_enabled": false
+}

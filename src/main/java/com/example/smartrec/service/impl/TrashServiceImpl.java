@@ -27,6 +27,7 @@ import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.MinioService;
+import com.example.smartrec.service.PurgeEligibilityEvaluator;
 import com.example.smartrec.service.TrashService;
 
 import lombok.RequiredArgsConstructor;
@@ -104,6 +105,13 @@ public class TrashServiceImpl implements TrashService {
             throw new BusinessException(HttpStatus.CONFLICT, "MEDIA_NOT_IN_TRASH",
                     "File không nằm trong thùng rác");
         }
+        if (mediaFile.getObject_key() == null || mediaFile.getObject_key().isBlank()
+                || !minioService.objectExists(mediaFile.getObject_key())) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "MEDIA_OBJECT_UNAVAILABLE",
+                    "Không thể khôi phục khi object gốc chưa được xác minh là có thể truy cập");
+        }
 
         String restoredStatus = mediaFile.getPrevious_status();
         if (restoredStatus == null || restoredStatus.isBlank() || MediaFileStatus.TRASHED.equals(restoredStatus)
@@ -133,6 +141,21 @@ public class TrashServiceImpl implements TrashService {
 
     @Transactional
     public void deleteMinioThenDatabase(MediaFile mediaFile) {
+        PurgeEligibilityEvaluator.Evaluation eligibility = PurgeEligibilityEvaluator.evaluate(
+                Instant.now(),
+                mediaFile != null && MediaFileStatus.TRASHED.equals(mediaFile.getStatus()),
+                mediaFile == null ? null : mediaFile.getPurge_at(),
+                PurgeEligibilityEvaluator.ProtectionState.UNKNOWN,
+                PurgeEligibilityEvaluator.ProtectionState.UNKNOWN,
+                PurgeEligibilityEvaluator.ProtectionState.UNKNOWN);
+        if (eligibility.status() != PurgeEligibilityEvaluator.Status.ELIGIBLE) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "PURGE_ELIGIBILITY_UNKNOWN",
+                    "Purge bị chặn vì retention, Legal Hold, active Job hoặc object references chưa được xác minh: "
+                            + eligibility.reason().name());
+        }
+
         try {
             minioService.delete(mediaFile.getObject_key());
         } catch (Exception ex) {
