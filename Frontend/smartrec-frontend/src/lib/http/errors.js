@@ -3,6 +3,10 @@ import {
   redactSensitiveText,
   resolveHttpErrorMessage,
 } from "../../utils/toastPolicy.js";
+import {
+  extractRateLimitQuota,
+  parseRetryAfterSeconds,
+} from "../../utils/rateLimitPolicy.js";
 
 export function toAppError(err) {
   if (axios.isCancel(err)) {
@@ -26,6 +30,18 @@ export function toAppError(err) {
     }
     const status = e.response.status;
     const rawMessage = e.response.data?.message || e.response.data?.error;
+    const rateLimitFields =
+      status === 429
+        ? {
+            retryAfterSeconds: parseRetryAfterSeconds(
+              e.response.headers,
+              e.response.data,
+            ),
+            ...extractRateLimitQuota(e.response.headers),
+            endpoint: e.config?.url || "",
+          }
+        : {};
+
     return {
       kind: "http",
       status,
@@ -33,6 +49,7 @@ export function toAppError(err) {
       message: resolveHttpErrorMessage(status, rawMessage),
       detail: redactSensitiveText(e.response.data?.detail || ""),
       requestId: e.config?.headers?.["X-Request-Id"],
+      ...rateLimitFields,
       cause: err,
     };
   }

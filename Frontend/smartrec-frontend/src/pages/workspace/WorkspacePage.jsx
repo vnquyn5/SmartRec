@@ -66,6 +66,18 @@ function getStatus(meeting) {
   return STATUS_PRESENTATION[key] || { label: key || "Chưa xác định", className: "status-terminal" };
 }
 
+function showRateLimitToast(error, endpoint) {
+  if (Number(error?.status) !== 429) return false;
+  toast.rateLimit({
+    retryAfterSeconds: error.retryAfterSeconds,
+    limit: error.limit ?? null,
+    remaining: error.remaining ?? null,
+    endpoint: error.endpoint || endpoint,
+    serverMessage: error.message || "",
+  });
+  return true;
+}
+
 export default function WorkspacePage() {
   const navigate = useNavigate();
   const [meetings, setMeetings] = useState([]);
@@ -84,7 +96,7 @@ export default function WorkspacePage() {
     if (requestRef.current) return requestRef.current;
     if (initial) setLoading(true);
 
-    const request = getAllMeetings({ silentErrorToast: true })
+    const request = getAllMeetings({ silentErrorToast: !initial })
       .then((response) => {
         if (!mountedRef.current) return;
         const data = Array.isArray(response?.content) ? response.content : [];
@@ -189,6 +201,7 @@ export default function WorkspacePage() {
         dedupeKey: `workspace:delete-${id}`,
       });
     } catch (deleteError) {
+      if (showRateLimitToast(deleteError, `/meetings/${id}`)) return;
       toast.error({
         title: "Không thể xóa cuộc họp",
         message: deleteError?.message || "Không thể xóa cuộc họp. Vui lòng thử lại.",
@@ -230,6 +243,7 @@ export default function WorkspacePage() {
         dedupeKey: `workspace:job-${meeting.activeJobId}-${nextStatus}`,
       });
     } catch (actionError) {
+      if (showRateLimitToast(actionError, `/jobs/${meeting.activeJobId}`)) return;
       toast.error({
         title: "Thao tác tiến trình thất bại",
         message: actionError?.message || "Không thể cập nhật trạng thái xử lý. Vui lòng thử lại.",
