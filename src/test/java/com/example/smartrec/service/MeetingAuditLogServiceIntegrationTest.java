@@ -48,6 +48,7 @@ import com.example.smartrec.model.dto.MeetingReviewSaveRequest;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.service.impl.MeetingAuditLogServiceImpl;
+import com.example.smartrec.service.storage.MediaStorage;
 import com.example.smartrec.service.impl.MeetingReportExportServiceImpl;
 import com.example.smartrec.service.impl.MeetingReviewServiceImpl;
 import com.example.smartrec.service.impl.MeetingServiceImpl;
@@ -86,7 +87,7 @@ class MeetingAuditLogServiceIntegrationTest {
     @Autowired EntityManager entities;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
-    @MockBean MinioService minioService;
+    @MockBean MediaStorage mediaStorage;
 
     private TransactionTemplate tx;
     private Scope owner;

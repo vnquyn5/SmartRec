@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -17,8 +18,10 @@ import java.time.Instant;
 import java.util.UUID;
 
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 
 @Entity 
+@DynamicUpdate
 @Table ( name = "media_file")
 @Getter 
 @Setter 
@@ -43,6 +46,13 @@ public class MediaFile {
 
     @Column (name = "object_key",nullable = false, length = 1000)
     private String object_key;
+
+    @Column(name = "storage_location", length = 64)
+    private String storageLocation;
+
+    @Version
+    @Column(name = "row_version", nullable = false)
+    private long rowVersion;
 
     @Column (name = "multipart_upload_id", length = 255)
     private String multipart_upload_id;

@@ -39,7 +39,7 @@ import com.example.smartrec.security.JwtAuthenticationFilter;
 import com.example.smartrec.security.JwtService;
 import com.example.smartrec.service.JobService;
 import com.example.smartrec.service.MeetingService;
-import com.example.smartrec.service.MinioService;
+import com.example.smartrec.service.storage.MediaStorage;
 import com.example.smartrec.service.impl.MeetingServiceImpl;
 import com.example.smartrec.service.impl.ReviewSavePreviewServiceImpl;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -67,7 +67,7 @@ class ReviewSaveMockControllerTest {
         @Bean ActionItemRepository items() { return mock(ActionItemRepository.class); }
         @Bean MeetingService meetingService(MeetingRepository meetings, UserRepository users) {
             return new MeetingServiceImpl(meetings, mock(FolderRepository.class), mock(MediaFileRepository.class),
-                    users, mock(MinioService.class));
+                    users, mock(MediaStorage.class));
         }
         @Bean JwtAuthenticationFilter jwt(UserRepository users) {
             return new JwtAuthenticationFilter(new JwtService(KEY), users);

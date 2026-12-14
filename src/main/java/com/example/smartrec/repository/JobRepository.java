@@ -36,6 +36,7 @@ public interface JobRepository extends JpaRepository<Job,UUID> {
     List<Job>findByStatus(JobStatus status);
 
     Optional<Job> findFirstByMediaFileIdOrderByCreatedAtDesc(UUID mediaFileId);
+    boolean existsByMediaFileIdAndStatusIn(UUID mediaFileId, List<JobStatus> statuses);
 
     List<Job> findByStatusIn(List<JobStatus> statuses);
 

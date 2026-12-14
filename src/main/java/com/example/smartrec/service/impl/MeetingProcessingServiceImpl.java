@@ -23,7 +23,7 @@ import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.JobService;
 import com.example.smartrec.service.MeetingProcessingService;
-import com.example.smartrec.service.MinioService;
+import com.example.smartrec.service.storage.MediaStorage;
 
 import lombok.RequiredArgsConstructor;
 
@@ -33,7 +33,7 @@ public class MeetingProcessingServiceImpl implements MeetingProcessingService {
     private final MeetingRepository meetingRepository;
     private final MediaFileRepository mediaFileRepository;
     private final UserRepository userRepository;
-    private final MinioService minioService;
+    private final MediaStorage mediaStorage;
     private final JobService jobService;
 
     @Override
@@ -67,7 +67,7 @@ public class MeetingProcessingServiceImpl implements MeetingProcessingService {
                     "MEDIA_FILE_IN_TRASH", "File của cuộc họp đang nằm trong thùng rác");
         }
         if (mediaFile.getObject_key() == null || mediaFile.getObject_key().isBlank()
-                || !minioService.objectExists(mediaFile.getObject_key())) {
+                || !mediaStorage.exists(mediaFile)) {
             throw new BusinessException(HttpStatus.CONFLICT, "MEETING_MEDIA_NOT_READY",
                     "File cuộc họp chưa sẵn sàng để xử lý");
         }

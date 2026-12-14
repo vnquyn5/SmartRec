@@ -14,7 +14,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -30,6 +29,8 @@ import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.impl.MeetingProcessingServiceImpl;
+import com.example.smartrec.service.storage.MediaStorage;
+import com.example.smartrec.service.storage.StorageLocations;
 
 @ExtendWith(MockitoExtension.class)
 class MeetingProcessingStartTest {
@@ -38,7 +39,7 @@ class MeetingProcessingStartTest {
     @Mock private UserRepository userRepository;
     @Mock private MinioService minioService;
     @Mock private JobService jobService;
-    @InjectMocks private MeetingProcessingServiceImpl processingService;
+    private MeetingProcessingServiceImpl processingService;
 
     private UUID userId;
     private Meeting meeting;
@@ -46,6 +47,8 @@ class MeetingProcessingStartTest {
 
     @BeforeEach
     void setUp() {
+        processingService = new MeetingProcessingServiceImpl(meetingRepository, mediaFileRepository, userRepository,
+                new MediaStorage(minioService, new StorageLocations(List.of())), jobService);
         userId = UUID.randomUUID();
         SecurityContextHolder.getContext().setAuthentication(
                 new TestingAuthenticationToken("alice@example.com", null, List.of(() -> "USER")));

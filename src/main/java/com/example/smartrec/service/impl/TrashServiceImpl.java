@@ -26,7 +26,7 @@ import com.example.smartrec.model.dto.TrashMediaFileResponse;
 import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.UserRepository;
-import com.example.smartrec.service.MinioService;
+import com.example.smartrec.service.storage.MediaStorage;
 import com.example.smartrec.service.TrashService;
 
 import lombok.RequiredArgsConstructor;
@@ -41,7 +41,7 @@ public class TrashServiceImpl implements TrashService {
     private final MediaFileRepository mediaFileRepository;
     private final MeetingRepository meetingRepository;
     private final UserRepository userRepository;
-    private final MinioService minioService;
+    private final MediaStorage mediaStorage;
 
     @Value("${trash.retention-days:30}")
     private long retentionDays;
@@ -132,9 +132,19 @@ public class TrashServiceImpl implements TrashService {
     }
 
     @Transactional
-    public void deleteMinioThenDatabase(MediaFile mediaFile) {
+    public boolean purgeExpired(UUID mediaId, Instant now) {
+        MediaFile current = mediaFileRepository.findOneById(mediaId).orElse(null);
+        if (current == null || !MediaFileStatus.TRASHED.equals(current.getStatus())
+                || current.getPurge_at() == null || current.getPurge_at().isAfter(now)) {
+            return false;
+        }
+        deleteMinioThenDatabase(current);
+        return true;
+    }
+
+    private void deleteMinioThenDatabase(MediaFile mediaFile) {
         try {
-            minioService.delete(mediaFile.getObject_key());
+            mediaStorage.delete(mediaFile);
         } catch (Exception ex) {
             throw new MinioOperationException("MINIO_DELETE_FAILED", "Không thể xóa object trên MinIO", ex);
         }
@@ -144,7 +154,7 @@ public class TrashServiceImpl implements TrashService {
     }
 
     private MediaFile getMediaFileForUser(UUID mediaFileId, User currentUser) {
-        return mediaFileRepository.findById(mediaFileId)
+        return mediaFileRepository.findOneById(mediaFileId)
                 .filter(mediaFile -> mediaFile.getUploaded_by().equals(currentUser.getId()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "MEDIA_NOT_FOUND",
                         "Không tìm thấy file hoặc bạn không có quyền truy cập"));

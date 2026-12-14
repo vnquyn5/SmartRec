@@ -22,6 +22,7 @@ public interface JobService {
     void resumeForCurrentUser(UUID jobId);
     void cancelForCurrentUser(UUID jobId);
     WorkerJobControlResponse workerHeartbeat(UUID jobId, UUID executionId);
+      WorkerJobControlResponse workerHeartbeat(UUID jobId, UUID executionId, boolean requestMediaDownload);
     void markStaleJobsFailed();
     
 } 

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -94,12 +95,18 @@ public class JobController {
     public ResponseEntity<WorkerJobControlResponse> heartbeat(
             @PathVariable UUID jobId,
             @RequestHeader(value = "X-Execution-Id") UUID executionId,
-            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken) {
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @RequestHeader(value = "X-SmartRec-Media-Location", required = false) String locationProtocol) {
         if (internalToken == null || configuredInternalToken == null || configuredInternalToken.isBlank()
                 || !configuredInternalToken.equals(internalToken.trim())) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        return ResponseEntity.ok(jobService.workerHeartbeat(jobId, executionId));
+        WorkerJobControlResponse response = switch (locationProtocol == null ? "" : locationProtocol) {
+            case "v1-input" -> jobService.workerHeartbeat(jobId, executionId, true);
+            case "v1" -> jobService.workerHeartbeat(jobId, executionId, false);
+            default -> jobService.workerHeartbeat(jobId, executionId);
+        };
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
     }
 
     @PostMapping("/{jobId}/callback")

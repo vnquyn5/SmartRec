@@ -4,21 +4,37 @@ import java.util.UUID;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.example.smartrec.entity.MediaFile;
+import jakarta.persistence.LockModeType;
 
 import java.time.Instant;
 import java.util.List;
 
 public interface MediaFileRepository extends JpaRepository <MediaFile,UUID >{
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<MediaFile> findOneById(UUID id);
+
+    @Query("select mf from MediaFile mf where mf.workspace_id = :workspace order by mf.id")
+    Slice<MediaFile> scanWorkspace(@Param("workspace") UUID workspace, Pageable pageable);
+
+    @Query("select mf from MediaFile mf where mf.workspace_id = :workspace and mf.id > :afterId order by mf.id")
+    Slice<MediaFile> scanWorkspaceAfter(@Param("workspace") UUID workspace, @Param("afterId") UUID afterId,
+            Pageable pageable);
+
     @Query("select mf from MediaFile mf where mf.object_key = :objectKey")
     Optional<MediaFile> findByObjectKey(@Param("objectKey") String objectKey);
 
     @Query("select mf from MediaFile mf where mf.object_key = :objectKey order by mf.created_at asc")
     List<MediaFile> findAllByObjectKey(@Param("objectKey") String objectKey);
+
+    @Query("select count(mf) from MediaFile mf where mf.object_key = :objectKey")
+    long countObjectKeyReferences(@Param("objectKey") String objectKey);
 
     @Query("""
             select mf from MediaFile mf

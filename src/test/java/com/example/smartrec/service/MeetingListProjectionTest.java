@@ -33,6 +33,7 @@ import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.FolderRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.impl.MeetingServiceImpl;
+import com.example.smartrec.service.storage.MediaStorage;
 
 @ExtendWith(MockitoExtension.class)
 class MeetingListProjectionTest {
@@ -40,7 +41,7 @@ class MeetingListProjectionTest {
     @Mock private FolderRepository folderRepository;
     @Mock private MediaFileRepository mediaFileRepository;
     @Mock private UserRepository userRepository;
-    @Mock private MinioService minioService;
+    @Mock private MediaStorage mediaStorage;
     @InjectMocks private MeetingServiceImpl meetingService;
 
     @BeforeEach

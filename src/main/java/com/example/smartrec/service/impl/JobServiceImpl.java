@@ -9,6 +9,8 @@ import com.example.smartrec.entity.Job;
 import com.example.smartrec.entity.JobStage;
 import com.example.smartrec.entity.JobDispatchOutbox;
 import com.example.smartrec.entity.MediaFile;
+import com.example.smartrec.entity.MediaFileStatus;
+import com.example.smartrec.service.storage.MediaStorage;
 import com.example.smartrec.entity.SpeakerSegment;
 import com.example.smartrec.enums.JobStageStatus;
 import com.example.smartrec.enums.JobStatus;
@@ -55,6 +57,7 @@ public class JobServiceImpl implements JobService {
     private final JobDispatchOutboxRepository outboxRepository;
     private final JobStageRepository jobStageRepository;
     private final MediaFileRepository mediaFileRepository;
+    private final MediaStorage mediaStorage;
     private final SpeakerSegmentRepository speakerSegmentRepository;
     private final MeetingRepository meetingRepository;
     private final MeetingService meetingService;
@@ -394,6 +397,17 @@ public class JobServiceImpl implements JobService {
     @Override
     @Transactional
     public WorkerJobControlResponse workerHeartbeat(UUID jobId, UUID executionId) {
+        return workerHeartbeat(jobId, executionId, false, false);
+    }
+
+    @Override
+    @Transactional
+    public WorkerJobControlResponse workerHeartbeat(UUID jobId, UUID executionId, boolean requestMediaDownload) {
+        return workerHeartbeat(jobId, executionId, true, requestMediaDownload);
+    }
+
+    private WorkerJobControlResponse workerHeartbeat(UUID jobId, UUID executionId, boolean routingSupported,
+            boolean requestMediaDownload) {
         Job job = jobRepository.findByIdForUpdate(jobId).orElseGet(() -> findJob(jobId));
         if (executionId == null) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "EXECUTION_ID_REQUIRED", "Worker executionId không được để trống");
@@ -421,6 +435,11 @@ public class JobServiceImpl implements JobService {
         if (!sameExecution && job.getExecutionId() != null && !leaseExpired) {
             return workerControl(job, false);
         }
+        MediaFile media = mediaFileRepository.findById(job.getMediaFileId()).orElse(null);
+        String location = media == null ? null : media.getStorageLocation();
+        if (location != null && (!routingSupported || !MediaFileStatus.UPLOADED.equals(media.getStatus()))) {
+            return workerControl(job, false);
+        }
         job.setExecutionId(executionId);
         job.setLeaseExpiresAt(now.plusSeconds(heartbeatTimeoutSeconds));
         job.setLastHeartbeatAt(now);
@@ -432,7 +451,23 @@ public class JobServiceImpl implements JobService {
         jobRepository.save(job);
         // Heartbeat thường xuyên chỉ gia hạn lease; chỉ phát event khi nó thật sự chuyển Job sang PROCESSING.
         if (previousStatus != job.getStatus()) jobProgressService.publishProgress(job.getId());
-        return workerControl(job, true);
+        WorkerJobControlResponse response = workerControl(job, true);
+        response.setStorageLocation(location);
+        if (location != null && requestMediaDownload && !awaitingPauseOrCancel) {
+            long secondsLeft = java.time.Duration.between(Instant.now(), job.getLeaseExpiresAt()).toSeconds();
+            if (secondsLeft <= 1) {
+                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "MEDIA_LEASE_TOO_SHORT", "Execution lease is too short for media download");
+            }
+            int ttl = (int) Math.min(60, secondsLeft - 1);
+            String url = mediaStorage.workerDownload(media, ttl);
+            if (Instant.now().plusSeconds(ttl).isAfter(job.getLeaseExpiresAt())) {
+                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "MEDIA_LEASE_TOO_SHORT", "Execution lease expired during media authorization");
+            }
+            response.setMediaDownloadUrl(url);
+        }
+        return response;
     }
 
     private WorkerJobControlResponse workerControl(Job job, boolean executionAllowed) {

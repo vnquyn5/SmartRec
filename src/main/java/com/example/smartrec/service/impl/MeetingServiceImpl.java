@@ -39,7 +39,7 @@ import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.FolderRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.MeetingService;
-import com.example.smartrec.service.MinioService;
+import com.example.smartrec.service.storage.MediaStorage;
 
 import lombok.RequiredArgsConstructor;
 
@@ -55,7 +55,7 @@ public class MeetingServiceImpl implements MeetingService {
     private final FolderRepository folderRepository;
     private final MediaFileRepository mediaFileRepository;
     private final UserRepository userRepository;
-    private final MinioService minioService;
+    private final MediaStorage mediaStorage;
 
     @Value("${minio.playback-url-expiry-seconds:900}")
     private int playbackUrlExpirySeconds;
@@ -147,7 +147,7 @@ public class MeetingServiceImpl implements MeetingService {
         MediaFile mediaFile = getMediaFile(meeting);
 
         try {
-            InputStream inputStream = minioService.getObject(mediaFile.getObject_key());
+            InputStream inputStream = mediaStorage.open(mediaFile);
             return new MeetingDownloadFile(
                     mediaFile.getOriginal_name(),
                     mediaFile.getMime_type(),
@@ -173,7 +173,7 @@ public class MeetingServiceImpl implements MeetingService {
         }
 
         try {
-            String url = minioService.presignGetObject(mediaFile.getObject_key(), playbackUrlExpirySeconds);
+            String url = mediaStorage.playback(mediaFile, playbackUrlExpirySeconds);
             return new MeetingPlaybackResponse(url, playbackUrlExpirySeconds);
         } catch (Exception ex) {
             throw new MinioOperationException("Không thể tạo đường dẫn phát file từ MinIO", ex);
@@ -198,7 +198,7 @@ public class MeetingServiceImpl implements MeetingService {
 
                 ZipEntry entry = new ZipEntry(entryName);
                 zipOutputStream.putNextEntry(entry);
-                try (InputStream inputStream = minioService.getObject(mediaFile.getObject_key())) {
+                try (InputStream inputStream = mediaStorage.open(mediaFile)) {
                     inputStream.transferTo(zipOutputStream);
                 }
                 zipOutputStream.closeEntry();

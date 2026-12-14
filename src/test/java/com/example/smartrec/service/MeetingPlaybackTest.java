@@ -5,18 +5,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.zip.ZipInputStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -35,6 +39,9 @@ import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.impl.MeetingServiceImpl;
+import com.example.smartrec.service.storage.MediaStorage;
+import com.example.smartrec.service.storage.ObjectStorage;
+import com.example.smartrec.service.storage.StorageLocations;
 
 @ExtendWith(MockitoExtension.class)
 class MeetingPlaybackTest {
@@ -42,7 +49,7 @@ class MeetingPlaybackTest {
     @Mock private MediaFileRepository mediaFileRepository;
     @Mock private UserRepository userRepository;
     @Mock private MinioService minioService;
-    @InjectMocks private MeetingServiceImpl meetingService;
+    private MeetingServiceImpl meetingService;
 
     private final UUID userId = UUID.randomUUID();
     private final UUID meetingId = UUID.randomUUID();
@@ -51,6 +58,8 @@ class MeetingPlaybackTest {
 
     @BeforeEach
     void setUp() {
+        meetingService = new MeetingServiceImpl(meetingRepository, null, mediaFileRepository, userRepository,
+                new MediaStorage(minioService, new StorageLocations(List.of())));
         SecurityContextHolder.getContext().setAuthentication(
                 new TestingAuthenticationToken("alice@example.com", null, List.of(() -> "USER")));
         ReflectionTestUtils.setField(meetingService, "playbackUrlExpirySeconds", 900);
@@ -138,12 +147,40 @@ class MeetingPlaybackTest {
         assertTrue(!error.getMessage().contains("recordings/source.mp4"));
     }
 
-    private void givenOwnedMeeting(String mediaStatus) {
+    @Test
+    void downloadPlaybackAndZipReadMigratedMediaFromTheTarget() throws Exception {
+        MediaFile media = givenOwnedMeeting(MediaFileStatus.UPLOADED);
+        media.setStorageLocation("target");
+        media.setOriginal_name("recording.mp4");
+        ObjectStorage target = mock(ObjectStorage.class);
+        when(target.location()).thenReturn(new ObjectStorage.Location("target", "test-double", "media-bucket"));
+        when(target.signGet("recordings/source.mp4", 900, false)).thenReturn("target-playback-test-value");
+        when(target.open("recordings/source.mp4", null))
+                .thenAnswer(call -> new ByteArrayInputStream(new byte[] {42}));
+        meetingService = new MeetingServiceImpl(meetingRepository, null, mediaFileRepository, userRepository,
+                new MediaStorage(minioService, new StorageLocations(List.of(target))));
+        ReflectionTestUtils.setField(meetingService, "playbackUrlExpirySeconds", 900);
+
+        assertEquals("target-playback-test-value", meetingService.getPlaybackUrl(meetingId).url());
+        try (var download = meetingService.getDownloadFile(meetingId).inputStream()) {
+            assertEquals(42, download.read());
+        }
+        var buffer = new ByteArrayOutputStream();
+        meetingService.writeMeetingsZip(List.of(meetingId), buffer);
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(buffer.toByteArray()))) {
+            assertEquals("recording.mp4", zip.getNextEntry().getName());
+            assertEquals(42, zip.read());
+        }
+        verifyNoInteractions(minioService);
+    }
+
+    private MediaFile givenOwnedMeeting(String mediaStatus) {
         Meeting meeting = Meeting.builder()
                 .id(meetingId).workspace_id(userId).media_file_id(mediaId).build();
         MediaFile mediaFile = MediaFile.builder()
                 .id(mediaId).status(mediaStatus).object_key("recordings/source.mp4").build();
         when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
         when(mediaFileRepository.findById(mediaId)).thenReturn(Optional.of(mediaFile));
+        return mediaFile;
     }
 }

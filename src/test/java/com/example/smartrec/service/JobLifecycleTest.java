@@ -29,6 +29,8 @@ import com.example.smartrec.entity.JobStage;
 import com.example.smartrec.entity.JobDispatchOutbox;
 import com.example.smartrec.entity.Meeting;
 import com.example.smartrec.entity.MeetingStatus;
+import com.example.smartrec.entity.MediaFile;
+import com.example.smartrec.entity.MediaFileStatus;
 import com.example.smartrec.enums.JobStageStatus;
 import com.example.smartrec.enums.JobStatus;
 import com.example.smartrec.enums.PipelineStage;
@@ -42,6 +44,7 @@ import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.SpeakerSegmentRepository;
 import com.example.smartrec.service.impl.JobServiceImpl;
+import com.example.smartrec.service.storage.MediaStorage;
 
 @ExtendWith(MockitoExtension.class)
 class JobLifecycleTest {
@@ -49,6 +52,7 @@ class JobLifecycleTest {
     @Mock private JobStageRepository jobStageRepository;
     @Mock private JobDispatchOutboxRepository outboxRepository;
     @Mock private MediaFileRepository mediaFileRepository;
+    @Mock private MediaStorage mediaStorage;
     @Mock private SpeakerSegmentRepository speakerSegmentRepository;
     @Mock private MeetingRepository meetingRepository;
     @Mock private MeetingService meetingService;
@@ -95,6 +99,33 @@ class JobLifecycleTest {
         assertEquals(JobStatus.PROCESSING, response.getStatus());
         org.junit.jupiter.api.Assertions.assertTrue(response.isExecutionAllowed());
         org.junit.jupiter.api.Assertions.assertTrue(job.getLastHeartbeatAt().isAfter(old));
+    }
+
+    @Test
+    void signsMigratedMediaOnlyForTheRoutingWorkerWithTheLease() {
+        MediaFile media = MediaFile.builder().id(job.getMediaFileId()).object_key("media.mp3")
+                .status(MediaFileStatus.UPLOADED).storageLocation("target").build();
+        when(mediaFileRepository.findById(job.getMediaFileId())).thenReturn(Optional.of(media));
+        UUID leaseOwner = UUID.randomUUID();
+        job.setExecutionId(leaseOwner);
+        job.setLeaseExpiresAt(Instant.now().plusSeconds(30));
+        when(mediaStorage.workerDownload(org.mockito.ArgumentMatchers.eq(media), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn("signed-test-value");
+
+        var legacy = service.workerHeartbeat(jobId, leaseOwner);
+        assertFalse(legacy.isExecutionAllowed());
+        assertNull(legacy.getStorageLocation());
+        assertNull(service.workerHeartbeat(jobId, UUID.randomUUID(), true).getMediaDownloadUrl());
+        assertNull(service.workerHeartbeat(jobId, leaseOwner, false).getMediaDownloadUrl());
+
+        var allowed = service.workerHeartbeat(jobId, leaseOwner, true);
+        assertTrue(allowed.isExecutionAllowed());
+        assertEquals("target", allowed.getStorageLocation());
+        assertEquals("signed-test-value", allowed.getMediaDownloadUrl());
+        assertFalse(allowed.toString().contains("signed-test-value"));
+        var ttl = org.mockito.ArgumentCaptor.forClass(Integer.class);
+        verify(mediaStorage).workerDownload(org.mockito.ArgumentMatchers.eq(media), ttl.capture());
+        assertTrue(ttl.getValue() > 0 && ttl.getValue() < 60);
     }
 
     @Test

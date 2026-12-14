@@ -26,13 +26,13 @@ public class TrashPurgeScheduler {
 
     @Scheduled(cron = "${trash.purge-cron:0 0 2 * * *}")
     public void purgeExpiredTrash() {
-        List<MediaFile> expiredFiles = mediaFileRepository.findExpiredTrash(
-                MediaFileStatus.TRASHED, Instant.now());
+        Instant now = Instant.now();
+        List<MediaFile> expiredFiles = mediaFileRepository.findExpiredTrash(MediaFileStatus.TRASHED, now);
         for (MediaFile mediaFile : expiredFiles) {
             try {
-                trashService.deleteMinioThenDatabase(mediaFile);
-                log.info("Purged expired media file. mediaFileId={}, objectKey={}",
-                        mediaFile.getId(), mediaFile.getObject_key());
+                if (trashService.purgeExpired(mediaFile.getId(), now)) {
+                    log.info("Purged expired media file. mediaFileId={}", mediaFile.getId());
+                }
             } catch (MinioOperationException ex) {
                 log.error("Could not purge expired media file from MinIO. mediaFileId={}, objectKey={}",
                         mediaFile.getId(), mediaFile.getObject_key(), ex);
