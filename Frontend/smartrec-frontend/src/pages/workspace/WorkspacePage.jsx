@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { cancelJob, deleteMeeting, getAllMeetings, getJobSnapshot, pauseJob, resumeJob, retryJob } from "../../services/meetingService";
 import { PauseIcon, PlayIcon, RefreshIcon } from "../../components/common/icons.jsx";
 import { subscribeToJobProgress } from "../../services/jobProgressSocket.js";
 import { acceptJobProgressMessage, mergeWorkspaceJobProgress } from "../../services/jobProgressState.js";
 import WorkspaceSearchBar from "../../components/workspace/WorkspaceSearchBar";
-import ExportModal from "../../components/exporter/ExportModal";
 import "./WorkspacePage.css";
 
+const ExportModal = lazy(() => import("../../components/exporter/ExportModal"));
 const ACTIVE_STATUSES = new Set(["PENDING", "QUEUED", "PROCESSING", "RUNNING", "RETRYING", "PAUSE_REQUESTED", "CANCEL_REQUESTED"]);
 const TERMINAL_JOB_STATUSES = new Set(["COMPLETED", "SUCCESS", "SUCCEEDED", "FAILED", "DLQ", "CANCELLED"]);
 const WORKSPACE_STATUSES = new Set([
@@ -351,11 +351,15 @@ export default function WorkspacePage() {
         )}
       </div>
 
-      <ExportModal
-        isOpen={Boolean(exportTargetMeeting)}
-        onClose={() => setExportTargetMeeting(null)}
-        meeting={exportTargetMeeting}
-      />
+      {exportTargetMeeting && (
+        <Suspense fallback={null}>
+          <ExportModal
+            isOpen={Boolean(exportTargetMeeting)}
+            onClose={() => setExportTargetMeeting(null)}
+            meeting={exportTargetMeeting}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

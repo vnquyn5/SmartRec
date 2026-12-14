@@ -1,9 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import MeetingDetail from "../../components/meeting/MeetingDetail";
 import MeetingVideoPlayer from "../../components/meeting/MeetingVideoPlayer";
-import ShareMeetingModal from "../../components/meeting/ShareMeetingModal";
-import ExportModal from "../../components/exporter/ExportModal";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { usePageHeader } from "../../components/layout/PageHeaderContext.jsx";
 import { api } from "../../lib/http/client";
@@ -19,6 +17,9 @@ import { buildReviewTaskChanges } from "../../components/meeting/reviewMapping.j
 import { saveMeetingReview, renameSpeakerApi } from "../../services/meetingReviewService";
 import { subscribeToJobProgress } from "../../services/jobProgressSocket.js";
 import { acceptJobProgressMessage } from "../../services/jobProgressState.js";
+
+const ShareMeetingModal = lazy(() => import("../../components/meeting/ShareMeetingModal"));
+const ExportModal = lazy(() => import("../../components/exporter/ExportModal"));
 
 const ACTIVE_STATUSES = new Set([
   "PENDING",
@@ -882,33 +883,39 @@ export default function MeetingDetailPage() {
         />
       )}
       {shareMeeting && (
-        <ShareMeetingModal
-          meeting={shareMeeting}
-          isOwner={shareMeeting?.isOwner !== false}
-          onClose={() => setShareMeeting(null)}
-        />
+        <Suspense fallback={null}>
+          <ShareMeetingModal
+            meeting={shareMeeting}
+            isOwner={shareMeeting?.isOwner !== false}
+            onClose={() => setShareMeeting(null)}
+          />
+        </Suspense>
       )}
-      <ExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        meeting={meeting || { id, fileName, title: fileName }}
-        speakers={currentSpeakers}
-        speakerNameMap={Object.fromEntries(currentSpeakers.map((speaker) => [speaker.id, speaker.name]))}
-        summaryList={results?.summary?.executiveSummary
-          ? [{ heading: "Executive Summary", content: results.summary.executiveSummary }]
-          : []}
-        tasks={(results?.actionItems || []).filter((task) => task.reviewDisposition !== 'EXCLUDED').map((task) => ({
-          id: task.id,
-          content: task.title,
-          assignee: task.assigneeName || "",
-          responsible: "",
-          deadline: task.dueDate || task.deadlineRaw || "",
-        }))}
-        ocrSlides={[]}
-        transcripts={results?.transcripts || []}
-        hasUnsavedReviewChanges={reviewSummaryDirty || reviewTasksDirty || reviewTranscriptDirty}
-        defaultAuthorName={user?.name || ""}
-      />
+      {isExportModalOpen && (
+        <Suspense fallback={null}>
+          <ExportModal
+            isOpen={isExportModalOpen}
+            onClose={() => setIsExportModalOpen(false)}
+            meeting={meeting || { id, fileName, title: fileName }}
+            speakers={currentSpeakers}
+            speakerNameMap={Object.fromEntries(currentSpeakers.map((speaker) => [speaker.id, speaker.name]))}
+            summaryList={results?.summary?.executiveSummary
+              ? [{ heading: "Executive Summary", content: results.summary.executiveSummary }]
+              : []}
+            tasks={(results?.actionItems || []).filter((task) => task.reviewDisposition !== 'EXCLUDED').map((task) => ({
+              id: task.id,
+              content: task.title,
+              assignee: task.assigneeName || "",
+              responsible: "",
+              deadline: task.dueDate || task.deadlineRaw || "",
+            }))}
+            ocrSlides={[]}
+            transcripts={results?.transcripts || []}
+            hasUnsavedReviewChanges={reviewSummaryDirty || reviewTasksDirty || reviewTranscriptDirty}
+            defaultAuthorName={user?.name || ""}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

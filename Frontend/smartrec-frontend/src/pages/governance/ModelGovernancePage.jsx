@@ -1,9 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import ActiveModelControlCard from '../../components/governance/ActiveModelControlCard';
-import ModelRegistryPanel from '../../components/governance/ModelRegistryPanel';
-import AIUsageDashboard from '../../components/governance/AIUsageDashboard';
-import LoRaPocGatePanel from '../../components/governance/LoRaPocGatePanel';
 import { useAuth } from '../../features/auth/AuthProvider';
 import {
   evaluateLoRaPocGate,
@@ -23,6 +19,11 @@ import {
   toggleGeminiFallback,
   toggleModelStatus,
 } from '../../services/modelGovernanceService';
+
+const ActiveModelControlCard = lazy(() => import('../../components/governance/ActiveModelControlCard'));
+const ModelRegistryPanel = lazy(() => import('../../components/governance/ModelRegistryPanel'));
+const AIUsageDashboard = lazy(() => import('../../components/governance/AIUsageDashboard'));
+const LoRaPocGatePanel = lazy(() => import('../../components/governance/LoRaPocGatePanel'));
 
 const DEFAULT_USAGE_FILTERS = {
   range: '30d',
@@ -314,53 +315,63 @@ export default function ModelGovernancePage() {
         <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-10 text-center text-sm text-slate-400">
           Đang tải cấu hình Model Governance...
         </div>
-      ) : activeTab === 'models' && dataSource !== 'api' ? (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 text-sm text-amber-200">
-          <h2 className="font-semibold text-amber-100">Model Governance đang bị khóa</h2>
-          <p className="mt-2 text-xs leading-5 text-amber-200/80">
-            Cấu hình mẫu không được dùng để thay đổi production. Backend chưa cung cấp authority contract cho quản trị model/prompt nên các thao tác quản trị đang fail-closed.
-          </p>
-          {governanceError?.status && (
-            <p className="mt-2 text-xs text-amber-200/70">Backend trả HTTP {governanceError.status}.</p>
-          )}
-        </div>
-      ) : activeTab === 'models' ? (
-        <div className="flex flex-col gap-5">
-          <ActiveModelControlCard
-            models={models}
-            policy={policy || {}}
-            onSelectActiveModel={handleSelectActiveModel}
-            onToggleGeminiFallback={handleToggleGeminiFallback}
-          />
-          <ModelRegistryPanel
-            models={models}
-            policy={policy}
-            onSaveModel={handleSaveModel}
-            onToggleStatus={handleToggleStatus}
-            onSelectActiveModel={handleSelectActiveModel}
-            onDeleteModel={handleDeleteModel}
-            onSavePolicy={handleSavePolicy}
-            onResetDefaults={handleResetDefaults}
-          />
-        </div>
-      ) : activeTab === 'usage' ? (
-        <AIUsageDashboard
-          usageData={usageData}
-          error={usageError}
-          filters={usageFilters}
-          loading={loadingUsage}
-          onFiltersChange={setUsageFilters}
-        />
       ) : (
-        <LoRaPocGatePanel
-          evaluation={loraGateState.evaluation}
-          source={loraGateState.source}
-          loading={loadingLoraGate}
-          error={loraGateState.error}
-          user={user}
-          onRefresh={refreshLoraGate}
-          onSubmitProposal={handleSubmitLoraProposal}
-        />
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-8 text-center text-xs text-slate-400">
+              Đang tải phân hệ quản trị...
+            </div>
+          }
+        >
+          {activeTab === 'models' && dataSource !== 'api' ? (
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 text-sm text-amber-200">
+              <h2 className="font-semibold text-amber-100">Model Governance đang bị khóa</h2>
+              <p className="mt-2 text-xs leading-5 text-amber-200/80">
+                Cấu hình mẫu không được dùng để thay đổi production. Backend chưa cung cấp authority contract cho quản trị model/prompt nên các thao tác quản trị đang fail-closed.
+              </p>
+              {governanceError?.status && (
+                <p className="mt-2 text-xs text-amber-200/70">Backend trả HTTP {governanceError.status}.</p>
+              )}
+            </div>
+          ) : activeTab === 'models' ? (
+            <div className="flex flex-col gap-5">
+              <ActiveModelControlCard
+                models={models}
+                policy={policy || {}}
+                onSelectActiveModel={handleSelectActiveModel}
+                onToggleGeminiFallback={handleToggleGeminiFallback}
+              />
+              <ModelRegistryPanel
+                models={models}
+                policy={policy}
+                onSaveModel={handleSaveModel}
+                onToggleStatus={handleToggleStatus}
+                onSelectActiveModel={handleSelectActiveModel}
+                onDeleteModel={handleDeleteModel}
+                onSavePolicy={handleSavePolicy}
+                onResetDefaults={handleResetDefaults}
+              />
+            </div>
+          ) : activeTab === 'usage' ? (
+            <AIUsageDashboard
+              usageData={usageData}
+              error={usageError}
+              filters={usageFilters}
+              loading={loadingUsage}
+              onFiltersChange={setUsageFilters}
+            />
+          ) : (
+            <LoRaPocGatePanel
+              evaluation={loraGateState.evaluation}
+              source={loraGateState.source}
+              loading={loadingLoraGate}
+              error={loraGateState.error}
+              user={user}
+              onRefresh={refreshLoraGate}
+              onSubmitProposal={handleSubmitLoraProposal}
+            />
+          )}
+        </Suspense>
       )}
     </div>
   );
