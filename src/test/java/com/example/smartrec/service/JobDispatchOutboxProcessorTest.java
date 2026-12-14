@@ -16,6 +16,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.ResourceAccessException;
 
 import com.example.smartrec.entity.Job;
@@ -25,6 +28,7 @@ import com.example.smartrec.repository.JobDispatchOutboxRepository;
 import com.example.smartrec.repository.JobRepository;
 import com.example.smartrec.service.impl.JobDispatchOutboxProcessor;
 
+@ExtendWith(OutputCaptureExtension.class)
 class JobDispatchOutboxProcessorTest {
     private final JobDispatchOutboxRepository outboxRepository = org.mockito.Mockito.mock(JobDispatchOutboxRepository.class);
     private final JobRepository jobRepository = org.mockito.Mockito.mock(JobRepository.class);
@@ -50,23 +54,27 @@ class JobDispatchOutboxProcessorTest {
     }
 
     @Test
-    void engineFailureKeepsOutboxAndSchedulesBackoffFromAvailableAt() {
+    void engineFailureKeepsOutboxSchedulesBackoffAndRedactsFailureMessage(CapturedOutput output) {
         UUID outboxId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
         JobDispatchOutbox outbox = outbox(outboxId, jobId, Instant.now().minusSeconds(1));
         Job job = Job.builder().id(jobId).status(JobStatus.RETRYING).build();
         when(outboxRepository.findByIdForUpdate(outboxId)).thenReturn(Optional.of(outbox));
         when(jobRepository.findByIdForUpdate(jobId)).thenReturn(Optional.of(job));
-        doThrow(new ResourceAccessException("AI Engine unavailable"))
+        doThrow(new ResourceAccessException("token=private transcript=private-payload"))
                 .when(jobQueueService).enqueueJob(jobId);
 
         Instant retryAt = processor.dispatch(outboxId);
 
         assertEquals(1, outbox.getAttemptCount());
-        assertNotNull(outbox.getLastError());
+        assertEquals("type=ResourceAccessException", outbox.getLastError());
         assertNull(outbox.getDispatchedAt());
         assertEquals(outbox.getAvailableAt(), retryAt);
         assertTrue(retryAt.isAfter(Instant.now()));
+        assertTrue(output.getOut().contains("ai_engine_enqueue_failed"));
+        assertTrue(output.getOut().contains("errorType=ResourceAccessException"));
+        assertFalse(output.getOut().contains("private-payload"));
+        assertFalse(output.getOut().contains("token=private"));
         verify(outboxRepository).save(outbox);
     }
 

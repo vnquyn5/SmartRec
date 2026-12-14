@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClientResponseException;
 
 import com.example.smartrec.entity.Job;
 import com.example.smartrec.entity.JobDispatchOutbox;
@@ -48,6 +49,8 @@ public class JobDispatchOutboxProcessor {
         try {
             // A 2xx response from the existing AI Engine enqueue endpoint is its acceptance acknowledgement.
             jobQueueService.enqueueJob(job.getId());
+            log.info("ai_engine_enqueue_api_accepted jobId={} attempt={}",
+                    job.getId(), record.getAttemptCount() + 1);
             record.setDispatchedAt(Instant.now());
             record.setLastError(null);
             outboxRepository.save(record);
@@ -56,12 +59,14 @@ public class JobDispatchOutboxProcessor {
             int attempts = record.getAttemptCount() + 1;
             long retrySeconds = Math.min(60, 1L << Math.min(attempts, 6));
             Instant retryAt = Instant.now().plusSeconds(retrySeconds);
+            String errorType = safeFailureType(exception);
+            String httpStatus = safeHttpStatus(exception);
             record.setAttemptCount(attempts);
             record.setAvailableAt(retryAt);
-            record.setLastError(safeError(exception));
+            record.setLastError("type=" + errorType + ("none".equals(httpStatus) ? "" : ", httpStatus=" + httpStatus));
             outboxRepository.save(record);
-            log.warn("Job {} enqueue attempt {} failed; retry scheduled for {}",
-                    job.getId(), attempts, retryAt);
+            log.warn("ai_engine_enqueue_failed jobId={} attempt={} retryInSeconds={} errorType={} httpStatus={}",
+                    job.getId(), attempts, retrySeconds, errorType, httpStatus);
             return retryAt;
         }
     }
@@ -71,11 +76,22 @@ public class JobDispatchOutboxProcessor {
                 && job.getLeaseExpiresAt().isAfter(now);
     }
 
-    private String safeError(RuntimeException exception) {
-        String message = exception.getMessage();
-        String value = message == null || message.isBlank()
-                ? exception.getClass().getSimpleName()
-                : message;
-        return value.substring(0, Math.min(1000, value.length()));
+    private String safeFailureType(Throwable exception) {
+        Throwable cause = exception;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause.getClass().getSimpleName();
+    }
+
+    private String safeHttpStatus(Throwable exception) {
+        Throwable cause = exception;
+        while (cause != null) {
+            if (cause instanceof RestClientResponseException responseException) {
+                return Integer.toString(responseException.getStatusCode().value());
+            }
+            cause = cause.getCause();
+        }
+        return "none";
     }
 }

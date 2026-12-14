@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Collections;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -154,6 +155,8 @@ class AdminStorageServiceTest {
         assertEquals(1L, overview.activeUploadSessionsCount());
         assertEquals(1L, overview.cancelledUploadSessionsCount());
         assertEquals(4L, overview.minioObjectCount());
+        assertTrue(overview.minioInventoryComplete());
+        assertEquals(5000, overview.minioScanLimit());
         assertEquals(1L, overview.orphanObjectCount());
         assertEquals(3_500_000L, overview.orphanTotalSizeBytes());
     }
@@ -170,8 +173,43 @@ class AdminStorageServiceTest {
 
         assertFalse(overview.minioConnected());
         assertFalse(overview.bucketHealthy());
+        assertFalse(overview.minioInventoryComplete());
         assertNotNull(overview.minioWarning());
         assertEquals(0L, overview.orphanObjectCount());
+    }
+
+    @Test
+    void getOverview_marksInventoryIncompleteWhenBoundedScanReachesLimit() throws Exception {
+        when(mediaFileRepository.findAll()).thenReturn(List.of());
+        when(pendingUploadRepository.findAll()).thenReturn(List.of());
+        when(uploadSessionRepository.findAll()).thenReturn(List.of());
+        when(minioService.getBucketName()).thenReturn("smartrec-media");
+        when(minioService.isBucketHealthy()).thenReturn(true);
+        MinioObjectSummary sample = new MinioObjectSummary("media/sample", 1L, Instant.now(), "etag");
+        when(minioService.listObjectsSummary(5000)).thenReturn(Collections.nCopies(5000, sample));
+
+        StorageOverviewResponse overview = service.getOverview();
+
+        assertFalse(overview.minioInventoryComplete());
+        assertEquals(5000, overview.minioScanLimit());
+        assertEquals(5000L, overview.minioObjectCount());
+    }
+
+    @Test
+    void getOverview_redactsMinioExceptionMessageFromOperationalContract() throws Exception {
+        when(mediaFileRepository.findAll()).thenReturn(List.of());
+        when(pendingUploadRepository.findAll()).thenReturn(List.of());
+        when(uploadSessionRepository.findAll()).thenReturn(List.of());
+        when(minioService.getBucketName()).thenReturn("smartrec-media");
+        when(minioService.isBucketHealthy()).thenReturn(true);
+        when(minioService.listObjectsSummary(5000)).thenThrow(new Exception("token=secret-value"));
+
+        StorageOverviewResponse overview = service.getOverview();
+
+        assertFalse(overview.minioConnected());
+        assertFalse(overview.minioInventoryComplete());
+        assertEquals("Storage inventory is unavailable.", overview.minioWarning());
+        assertFalse(overview.minioWarning().contains("secret-value"));
     }
 
     @Test

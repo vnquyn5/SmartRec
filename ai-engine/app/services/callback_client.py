@@ -1,6 +1,7 @@
 import math
 import time
 import logging
+import re
 import requests
 from typing import Dict, Any, Optional
 
@@ -47,13 +48,19 @@ class CallbackClient:
         if execution_id:
             headers["X-Execution-Id"] = execution_id
         backoff_delays = [2, 5, 10]
-        tag = f"[{job_id}]" if job_id else ""
+        candidate_job_id = str(job_id) if job_id else ""
+        safe_job_id = candidate_job_id if re.fullmatch(
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            candidate_job_id,
+        ) else "unknown"
+        stage = self._safe_event_label(payload.get("stage"))
+        callback_status = self._safe_event_label(payload.get("status"))
 
         for attempt in range(self.max_retries):
             try:
                 logger.info(
-                    f"{tag} Gửi callback stage={payload.get('stage')} status={payload.get('status')} "
-                    f"tới {callback_url} (thử lần {attempt + 1}/{self.max_retries})..."
+                    "job_callback_attempt job_id=%s stage=%s callback_status=%s attempt=%s/%s",
+                    safe_job_id, stage, callback_status, attempt + 1, self.max_retries,
                 )
                 response = requests.post(
                     callback_url,
@@ -63,20 +70,35 @@ class CallbackClient:
                 )
 
                 if 200 <= response.status_code < 300:
-                    logger.info(f"{tag} Callback thành công: HTTP {response.status_code}")
+                    logger.info(
+                        "job_callback_http_accepted job_id=%s stage=%s callback_status=%s http_status=%s",
+                        safe_job_id, stage, callback_status, response.status_code,
+                    )
                     return True
                 else:
                     logger.warning(
-                        f"{tag} Spring Boot phản hồi lỗi HTTP {response.status_code}: {response.text}"
+                        "job_callback_http_rejected job_id=%s stage=%s callback_status=%s http_status=%s",
+                        safe_job_id, stage, callback_status, response.status_code,
                     )
-            except requests.RequestException as e:
-                logger.warning(f"{tag} Lỗi kết nối khi gửi callback: {e}")
+            except requests.RequestException as exc:
+                logger.warning(
+                    "job_callback_transport_failed job_id=%s stage=%s callback_status=%s error_type=%s",
+                    safe_job_id, stage, callback_status, type(exc).__name__,
+                )
 
             if attempt < self.max_retries - 1:
                 time.sleep(backoff_delays[attempt])
 
-        logger.error(f"{tag} Không thể gửi callback sau {self.max_retries} lần thử.")
+        logger.error(
+            "job_callback_delivery_exhausted job_id=%s stage=%s callback_status=%s attempts=%s",
+            safe_job_id, stage, callback_status, self.max_retries,
+        )
         return False
+
+    @staticmethod
+    def _safe_event_label(value: Any) -> str:
+        label = str(value or "UNKNOWN").upper()
+        return label if re.fullmatch(r"[A-Z0-9_]{1,32}", label) else "UNKNOWN"
 
     def send_ocr_metadata(self, backend_base_url, payload, *, internal_token,
                           execution_id, checkpoint):

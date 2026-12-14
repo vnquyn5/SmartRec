@@ -321,7 +321,9 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
               )}
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-1">
                 <span className="text-[10px] text-slate-500">
-                  {segment.confidenceScore == null ? 'Transcription confidence unavailable' : `Transcription confidence score: ${segment.confidenceScore}`}
+                  {segment.confidenceScore == null
+                    ? 'Transcription confidence unavailable'
+                    : `${segment.humanCorrected ? 'Original AI calibrated confidence' : 'Calibrated transcription confidence'}: ${segment.confidenceScore}`}
                   {segment.humanCorrected ? ' · Human corrected' : ''}
                 </span>
                 <div className="flex items-center gap-2">

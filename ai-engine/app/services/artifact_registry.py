@@ -1,18 +1,17 @@
-"""AI-side preparation ONLY: no Backend URLs, DTOs, lifecycle assumptions.
-
-The protocol below is an internal port, not a proposed HTTP API. No production
-adapter exists until BE confirms registration, allocation, uniqueness, status,
-lineage and reconciliation contracts. Existing StorageClient is unchanged.
-"""
+"""Job-scoped artifact registration contracts and the trusted Backend adapter."""
 
 import hashlib
 import json
+import logging
+import re
 import time
 from dataclasses import asdict, dataclass, replace
 from typing import Callable, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
+
+logger = logging.getLogger("smartrec.artifact_registry")
 
 
 class RegistryBlockedError(RuntimeError):
@@ -83,6 +82,7 @@ class ArtifactReference:
     meeting_id: str
     job_id: str
     object: UploadedObject
+    registration_outcome: str | None = None
 
 
 class RegistryPort(Protocol):
@@ -140,21 +140,58 @@ class BackendArtifactRegistry:
             "X-Internal-Token": self.internal_token,
             "X-Execution-Id": self.execution_id,
         }
+        safe_job_id = intent.job_id if re.fullmatch(
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            intent.job_id,
+        ) else "unknown"
+        safe_role = intent.output_role if intent.output_role in {"normalized-ocr", "keyframe-image"} else "other"
         for attempt in range(self.max_attempts):
+            started = time.monotonic()
             try:
                 response = self.http_client.post(
                     self.url, json=payload, headers=headers, timeout=self.timeout_sec)
                 if 200 <= response.status_code < 300:
-                    return self._parse_ack(response, intent, uploaded)
+                    try:
+                        ack = self._parse_ack(response, intent, uploaded)
+                    except RegistryRejectedError:
+                        logger.warning(
+                            "artifact_registration_ack_rejected job_id=%s role=%s http_status=%s attempt=%s",
+                            safe_job_id, safe_role, response.status_code, attempt + 1,
+                        )
+                        raise
+                    logger.info(
+                        "artifact_registration_ack job_id=%s role=%s outcome=%s attempt=%s duration_ms=%s",
+                        safe_job_id, safe_role, ack.registration_outcome,
+                        attempt + 1, max(0, int((time.monotonic() - started) * 1000)),
+                    )
+                    return ack
                 if 400 <= response.status_code < 500 and response.status_code not in {408, 429}:
+                    logger.warning(
+                        "artifact_registration_rejected job_id=%s role=%s http_status=%s attempt=%s duration_ms=%s",
+                        safe_job_id, safe_role, response.status_code, attempt + 1,
+                        max(0, int((time.monotonic() - started) * 1000)),
+                    )
                     raise RegistryRejectedError(
                         f"Backend rejected artifact registration (HTTP {response.status_code})")
+                logger.warning(
+                    "artifact_registration_transient_http_failure job_id=%s role=%s http_status=%s attempt=%s duration_ms=%s",
+                    safe_job_id, safe_role, response.status_code, attempt + 1,
+                    max(0, int((time.monotonic() - started) * 1000)),
+                )
             except RegistryRejectedError:
                 raise
-            except requests.RequestException:
-                pass
+            except requests.RequestException as exc:
+                logger.warning(
+                    "artifact_registration_transport_failure job_id=%s role=%s error_type=%s attempt=%s duration_ms=%s",
+                    safe_job_id, safe_role, type(exc).__name__, attempt + 1,
+                    max(0, int((time.monotonic() - started) * 1000)),
+                )
             if attempt + 1 < self.max_attempts:
                 time.sleep(min(2 ** attempt, 5))
+        logger.error(
+            "artifact_registration_ack_unknown job_id=%s role=%s attempts=%s",
+            safe_job_id, safe_role, self.max_attempts,
+        )
         raise TimeoutError("Backend artifact registration did not acknowledge the artifact")
 
     def _parse_ack(self, response, intent: ArtifactIntent, uploaded: UploadedObject) -> ArtifactReference:
@@ -164,11 +201,13 @@ class BackendArtifactRegistry:
                 str(body["artifactId"]), str(body["meetingId"]), str(body["jobId"]),
                 UploadedObject(
                     str(body["bucket"]), str(body["objectKey"]), str(body["sha256"]),
-                    int(body["sizeBytes"]), str(body["mimeType"])))
+                    int(body["sizeBytes"]), str(body["mimeType"])),
+                str(body["registrationOutcome"]))
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise RegistryRejectedError("Backend artifact acknowledgement is malformed") from exc
         if (not ack.artifact_id or ack.meeting_id != intent.meeting_id or ack.job_id != intent.job_id
-                or ack.object != uploaded):
+                or ack.object != uploaded
+                or ack.registration_outcome not in {"REGISTERED", "IDEMPOTENT_REPLAY"}):
             raise RegistryRejectedError("Backend artifact acknowledgement does not match the request")
         return ack
 

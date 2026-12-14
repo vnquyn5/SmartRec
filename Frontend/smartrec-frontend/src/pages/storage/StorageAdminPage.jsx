@@ -174,7 +174,14 @@ export default function StorageAdminPage() {
     }
   };
 
-  const minioHealthy = overview?.minioConnected && overview?.bucketHealthy;
+  const minioHealthy = overview?.minioConnected === true && overview?.bucketHealthy === true;
+  const minioStatus = !overview
+    ? 'Unknown'
+    : overview.minioConnected === false || overview.bucketHealthy === false
+      ? 'Unavailable / degraded'
+      : minioHealthy
+        ? 'Responding'
+        : 'Unknown';
 
   return (
     <div className="min-h-full w-full bg-[#070b19] text-slate-100 pb-6 flex flex-col gap-5">
@@ -185,7 +192,7 @@ export default function StorageAdminPage() {
               SmartRec Storage Engine
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#13203d] text-[#38bdf8] border border-[#243b6b]">
-              Bucket: {overview?.bucketName || 'smartrec-media'}
+              Bucket: {overview?.bucketName || 'Unavailable'}
             </span>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
@@ -194,7 +201,7 @@ export default function StorageAdminPage() {
                   : 'bg-amber-950/50 text-amber-300 border-amber-500/40'
               }`}
             >
-              MinIO: {minioHealthy ? 'Healthy' : 'Offline / Degraded'}
+              MinIO: {minioStatus}
             </span>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#0d152a] text-slate-300 border border-[#1d2a49]">
               {dataSource === 'api' ? 'Live API' : 'Unavailable'}

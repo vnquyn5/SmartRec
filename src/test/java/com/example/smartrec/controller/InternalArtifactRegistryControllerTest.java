@@ -1,6 +1,9 @@
 package com.example.smartrec.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,12 +18,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import com.example.smartrec.model.dto.ArtifactRegistrationRequest;
 import com.example.smartrec.model.dto.ArtifactRegistrationResponse;
 import com.example.smartrec.service.ArtifactRegistryService;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class InternalArtifactRegistryControllerTest {
     @Mock private ArtifactRegistryService registryService;
 
@@ -37,7 +42,8 @@ class InternalArtifactRegistryControllerTest {
     void exactInternalTokenForwardsExecutionFencedRegistration() {
         ArtifactRegistrationResponse response = new ArtifactRegistrationResponse(
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "smartrec-media",
-                "key", "a".repeat(64), 10L, "application/json");
+                "key", "a".repeat(64), 10L, "application/json",
+                ArtifactRegistrationResponse.RegistrationOutcome.REGISTERED);
         ArtifactRegistrationRequest request = anyRequest();
         when(registryService.register(executionId, request)).thenReturn(response);
 
@@ -56,6 +62,21 @@ class InternalArtifactRegistryControllerTest {
 
         assertEquals(HttpStatus.UNAUTHORIZED, result.getStatusCode());
         verify(registryService, never()).register(any(), any());
+    }
+
+    @Test
+    void persistenceFailureLogsOutcomeAndDurationWithoutExceptionMessage(CapturedOutput output) {
+        ArtifactRegistrationRequest request = anyRequest();
+        when(registryService.register(executionId, request))
+                .thenThrow(new IllegalStateException("token=private-value"));
+
+        assertThrows(IllegalStateException.class,
+                () -> controller.register("worker-secret", executionId, request));
+
+        String logs = output.getOut() + output.getErr();
+        assertTrue(logs.contains("artifact_registration_backend_outcome outcome=unknown"));
+        assertTrue(logs.contains("errorType=IllegalStateException"));
+        assertFalse(logs.contains("private-value"));
     }
 
     private ArtifactRegistrationRequest anyRequest() {

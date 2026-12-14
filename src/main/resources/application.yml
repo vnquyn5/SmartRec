@@ -121,6 +121,9 @@ smartrec:
     # Thời gian chờ riêng cho kiểm tra tình trạng; không dùng giới hạn dài của yêu cầu sinh nội dung AI.
     health-connect-timeout: ${AI_ENGINE_HEALTH_CONNECT_TIMEOUT_MS:3000}
     health-read-timeout: ${AI_ENGINE_HEALTH_READ_TIMEOUT_MS:3000}
+    worker-monitor-path: ${AI_ENGINE_WORKER_MONITOR_PATH:/internal/monitoring/workers}
+    worker-monitor-connect-timeout-ms: ${AI_ENGINE_WORKER_MONITOR_CONNECT_TIMEOUT_MS:500}
+    worker-monitor-read-timeout-ms: ${AI_ENGINE_WORKER_MONITOR_READ_TIMEOUT_MS:2000}
     prepare-path: ${AI_ENGINE_PREPARE_PATH:/api/v1/internal/llm/prepare}
     generate-path: ${AI_ENGINE_GENERATE_PATH:/api/v1/internal/llm/generate}
     validate-path: ${AI_ENGINE_VALIDATE_PATH:/api/v1/internal/llm/validate}
@@ -174,6 +177,17 @@ management:
         include: health
   endpoint:
     health:
+      # Liveness phản ánh process Backend; readiness chỉ kiểm tra dependency của API Backend.
+      # AI /health chỉ là liveness của HTTP process; Worker control có nhóm riêng.
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis,minio
+        worker:
+          include: workerControl
       # Cho phép xem tên và trạng thái thành phần; ẩn chi tiết kỹ thuật khỏi phản hồi.
       show-components: always
       show-details: never

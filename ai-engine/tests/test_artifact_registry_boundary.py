@@ -257,6 +257,7 @@ def test_backend_adapter_posts_scoped_registration_and_validates_ack():
         "artifactId": str(uuid4()), "meetingId": meeting_id, "jobId": job_id,
         "bucket": uploaded.bucket, "objectKey": uploaded.object_key, "sha256": uploaded.sha256,
         "sizeBytes": uploaded.size_bytes, "mimeType": uploaded.mime_type,
+        "registrationOutcome": "REGISTERED",
     }
     http = MagicMock()
     http.post.return_value = response
@@ -292,6 +293,30 @@ def test_backend_adapter_never_retries_permanent_authority_rejection():
     assert http.post.call_count == 1
 
 
+def test_backend_adapter_distinguishes_idempotent_registration_replay():
+    from uuid import uuid4
+
+    meeting_id, job_id = str(uuid4()), str(uuid4())
+    digest = hashlib.sha256(b"output").hexdigest()
+    intent = ArtifactIntent(meeting_id, job_id, "OCR", "normalized-ocr", "paddleocr", "3.7.0",
+                            (digest,), digest)
+    uploaded = UploadedObject("smartrec-media", "key", digest, 6, "application/json")
+    response = MagicMock(status_code=200)
+    response.json.return_value = {
+        "artifactId": str(uuid4()), "meetingId": meeting_id, "jobId": job_id,
+        "bucket": uploaded.bucket, "objectKey": uploaded.object_key, "sha256": digest,
+        "sizeBytes": 6, "mimeType": uploaded.mime_type,
+        "registrationOutcome": "IDEMPOTENT_REPLAY",
+    }
+    http = MagicMock()
+    http.post.return_value = response
+    adapter = BackendArtifactRegistry("http://backend", "internal-secret", "execution", http_client=http)
+
+    ack = adapter.register(intent, uploaded)
+
+    assert ack.registration_outcome == "IDEMPOTENT_REPLAY"
+
+
 def test_backend_adapter_retries_transient_failure_and_reuses_same_identity(monkeypatch):
     import requests
     from uuid import uuid4
@@ -305,7 +330,7 @@ def test_backend_adapter_retries_transient_failure_and_reuses_same_identity(monk
     response.json.return_value = {
         "artifactId": str(uuid4()), "meetingId": meeting_id, "jobId": job_id,
         "bucket": uploaded.bucket, "objectKey": uploaded.object_key, "sha256": digest,
-        "sizeBytes": 6, "mimeType": "application/json",
+        "sizeBytes": 6, "mimeType": "application/json", "registrationOutcome": "REGISTERED",
     }
     http = MagicMock()
     http.post.side_effect = [requests.Timeout("slow"), response]
@@ -332,7 +357,7 @@ def test_backend_adapter_rejects_acknowledgement_for_different_job():
     response.json.return_value = {
         "artifactId": str(uuid4()), "meetingId": meeting_id, "jobId": str(uuid4()),
         "bucket": uploaded.bucket, "objectKey": uploaded.object_key, "sha256": digest,
-        "sizeBytes": 6, "mimeType": uploaded.mime_type,
+        "sizeBytes": 6, "mimeType": uploaded.mime_type, "registrationOutcome": "REGISTERED",
     }
     http = MagicMock()
     http.post.return_value = response

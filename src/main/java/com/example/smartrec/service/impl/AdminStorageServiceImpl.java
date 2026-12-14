@@ -226,6 +226,8 @@ public class AdminStorageServiceImpl implements AdminStorageService {
                 cancelledUploadSessionsCount,
                 minioScan.minioObjectCount,
                 minioScan.minioTotalSizeBytes,
+                minioScan.inventoryComplete,
+                MAX_MINIO_SCAN_OBJECTS,
                 minioScan.orphans.size(),
                 minioScan.orphanTotalSizeBytes,
                 statusBreakdown,
@@ -506,6 +508,7 @@ public class AdminStorageServiceImpl implements AdminStorageService {
                         "MinIO chưa kết nối hoặc bucket '" + minioService.getBucketName() + "' chưa sẵn sàng.",
                         0L,
                         0L,
+                        false,
                         List.of(),
                         0L);
             }
@@ -548,16 +551,18 @@ public class AdminStorageServiceImpl implements AdminStorageService {
                     null,
                     objects.size(),
                     minioTotalSize,
+                    objects.size() < MAX_MINIO_SCAN_OBJECTS,
                     orphans,
                     orphanTotalSize);
         } catch (Exception ex) {
-            log.warn("MinIO scan failed; degrading overview gracefully", ex);
+            log.warn("storage_inventory_scan outcome=unknown error_type={}", ex.getClass().getSimpleName());
             return new MinioScanResult(
                     false,
                     false,
-                    "Không thể quét MinIO bucket: " + ex.getMessage(),
+                    "Storage inventory is unavailable.",
                     0L,
                     0L,
+                    false,
                     List.of(),
                     0L);
         }
@@ -663,6 +668,7 @@ public class AdminStorageServiceImpl implements AdminStorageService {
             String warning,
             long minioObjectCount,
             long minioTotalSizeBytes,
+            boolean inventoryComplete,
             List<MinioObjectSummary> orphans,
             long orphanTotalSizeBytes
     ) {

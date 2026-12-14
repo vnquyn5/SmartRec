@@ -39,10 +39,80 @@ from app.services.audio_pipeline import AudioPipelineOrchestrator
 from app.services.speaker_labeling_service import speaker_labeling_service
 from app.core.config import settings
 from app.tasks.audio_job_task import process_audio_job
+from app.celery_app import celery_app
 
 logger = logging.getLogger("api_routes")
 router = APIRouter(prefix="/audio", tags=["Audio Preprocessing"])
 internal_router = APIRouter(prefix="/internal/jobs", tags=["Internal jobs"])
+internal_monitoring_router = APIRouter(prefix="/internal/monitoring", tags=["Internal monitoring"])
+
+_CELERY_INSPECT_TIMEOUT_SECONDS = 0.5
+
+
+def _summarize_celery_tasks(task_map):
+    if not isinstance(task_map, dict):
+        return None, None
+    if any(not isinstance(tasks, list) for tasks in task_map.values()):
+        return None, None
+    return set(task_map), sum(len(tasks) for tasks in task_map.values())
+
+
+def _collect_worker_observation():
+    """Read worker control replies only; never inspect or mutate broker queues."""
+    try:
+        inspector = celery_app.control.inspect(timeout=_CELERY_INSPECT_TIMEOUT_SECONDS)
+        active = inspector.active()
+        reserved = inspector.reserved()
+        active_workers, active_count = _summarize_celery_tasks(active)
+        reserved_workers, reserved_count = _summarize_celery_tasks(reserved)
+        responding_workers = set()
+        if active_workers is not None:
+            responding_workers.update(active_workers)
+        if reserved_workers is not None:
+            responding_workers.update(reserved_workers)
+
+        # A valid active-task reply proves a worker answered control, but not
+        # that it has free capacity or that the broker backlog is empty.
+        if active_workers is None and reserved_workers is None:
+            observation = {
+                "status": "UNKNOWN",
+                "workerSignal": "UNKNOWN",
+                "respondingWorkerCount": None,
+                "activeTaskCount": None,
+                "reservedTaskCount": reserved_count,
+                "queueDepth": None,
+            }
+        else:
+            observation = {
+                "status": "RESPONDING" if responding_workers else "UNKNOWN",
+                "workerSignal": "CONTROL_RESPONSE" if responding_workers else "UNKNOWN",
+                "respondingWorkerCount": len(responding_workers) or None,
+                "activeTaskCount": active_count,
+                "reservedTaskCount": reserved_count,
+                "queueDepth": None,
+            }
+        logger.info(
+            "worker_monitor_snapshot outcome=%s responding_workers=%s active_tasks=%s reserved_tasks=%s",
+            observation["status"].lower(),
+            observation["respondingWorkerCount"],
+            observation["activeTaskCount"],
+            observation["reservedTaskCount"],
+        )
+        return observation
+    except Exception as exc:
+        # Keep broker details and exception messages out of internal telemetry.
+        logger.warning(
+            "worker_monitor_snapshot outcome=unknown error_type=%s",
+            type(exc).__name__,
+        )
+        return {
+            "status": "UNKNOWN",
+            "workerSignal": "UNKNOWN",
+            "respondingWorkerCount": None,
+            "activeTaskCount": None,
+            "reservedTaskCount": None,
+            "queueDepth": None,
+        }
 
 
 @internal_router.post("/{job_id}/enqueue")
@@ -52,7 +122,17 @@ async def enqueue_audio_job(job_id: UUID, x_internal_token: str | None = Header(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid internal token")
     normalized_job_id = str(job_id)
     task = process_audio_job.delay(normalized_job_id)
+    logger.info("ai_job_enqueue_api_accepted job_id=%s task_id=%s", normalized_job_id, task.id)
     return {"jobId": normalized_job_id, "taskId": task.id, "status": "QUEUED"}
+
+
+@internal_monitoring_router.get("/workers")
+async def observe_workers(x_internal_token: str | None = Header(default=None)):
+    configured = settings.smartrec_internal_token
+    if not configured or not x_internal_token or not hmac.compare_digest(configured, x_internal_token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid internal token")
+    # Celery inspection uses a finite control timeout and only reads summaries.
+    return await asyncio.to_thread(_collect_worker_observation)
 
 extractor_service = AudioExtractorService()
 chunker_service = AudioChunker()

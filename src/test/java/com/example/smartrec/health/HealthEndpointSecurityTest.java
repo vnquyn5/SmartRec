@@ -56,6 +56,10 @@ import javax.sql.DataSource;
                 "app.cors.allowed-origins=http://localhost",
                 "spring.sql.init.mode=never",
                 "management.endpoints.web.exposure.include=health",
+                "management.endpoint.health.probes.enabled=true",
+                "management.endpoint.health.group.liveness.include=livenessState",
+                "management.endpoint.health.group.readiness.include=readinessState,db,redis,minio",
+                "management.endpoint.health.group.worker.include=workerControl",
                 "management.endpoint.health.show-components=always",
                 "management.endpoint.health.show-details=never",
                 "management.endpoint.health.status.order=down,out-of-service,unknown,up",
@@ -108,6 +112,34 @@ class HealthEndpointSecurityTest {
     void healthEndpointRequiresAuthentication() throws Exception {
         // Endpoint health vẫn tuân theo quy tắc anyRequest().authenticated() hiện có của ứng dụng.
         mockMvc.perform(get("/api/v1/actuator/health").contextPath("/api/v1"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void livenessReadinessAndWorkerObservationHaveSeparateContracts() throws Exception {
+        mockMvc.perform(get("/api/v1/actuator/health/liveness")
+                        .contextPath("/api/v1")
+                        .header("Authorization", "Bearer " + ownerToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+
+        mockMvc.perform(get("/api/v1/actuator/health/readiness")
+                        .contextPath("/api/v1")
+                        .header("Authorization", "Bearer " + ownerToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.components.ai").doesNotExist());
+
+        mockMvc.perform(get("/api/v1/actuator/health/worker")
+                        .contextPath("/api/v1")
+                        .header("Authorization", "Bearer " + ownerToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.components.workerControl.status").value("UP"));
+    }
+
+    @Test
+    void workerObservationHealthGroupRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/api/v1/actuator/health/worker").contextPath("/api/v1"))
                 .andExpect(status().isForbidden());
     }
 
@@ -218,6 +250,12 @@ class HealthEndpointSecurityTest {
         @Bean("minioClient")
         MinioClient minioClient() {
             return org.mockito.Mockito.mock(MinioClient.class);
+        }
+
+        @Bean("workerControlHealthIndicator")
+        HealthIndicator workerControlHealthIndicator() {
+            // Worker endpoint HTTP/contract behavior is independently mocked in WorkerControlHealthIndicatorTest.
+            return () -> Health.up().build();
         }
     }
 }

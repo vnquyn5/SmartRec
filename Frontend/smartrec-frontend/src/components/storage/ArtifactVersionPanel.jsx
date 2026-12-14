@@ -129,7 +129,7 @@ export default function ArtifactVersionPanel({
                 : 'Chưa xác minh (UNVERIFIED)'}
             </span>
             <span className="text-[10px] font-mono text-slate-400">
-              Bucket: {snapshot?.bucketName || 'smartrec-media'} · Retention mặc định:{' '}
+              Bucket: {snapshot?.bucketName || 'Unavailable'} · Retention mặc định:{' '}
               {!snapshot?.policyApproved
                 ? 'Chưa được xác nhận'
                 : snapshot?.defaultRetentionDays == null

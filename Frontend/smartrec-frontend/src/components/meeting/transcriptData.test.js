@@ -64,6 +64,37 @@ test('maps persisted Results API records, stable ids and real millisecond timest
   assert.equal(formatTranscriptTime(15000), '00:15');
 });
 
+test('only explicitly calibrated finite confidence is exposed; raw scores and human edits stay unavailable', () => {
+  const [calibrated, rawOnly, invalid, corrected] = mapTranscriptResults({
+    transcripts: [
+      {
+        id: 'calibrated', startTimeMs: 0, endTimeMs: 1000, textContent: 'Calibrated',
+        confidenceScore: 0.82, confidenceCalibrationStatus: 'CALIBRATED',
+      },
+      {
+        id: 'raw', startTimeMs: 1000, endTimeMs: 2000, textContent: 'Raw',
+        confidenceScore: 0.91, confidenceCalibrationStatus: 'NOT_AVAILABLE',
+        confidenceMetadata: { avgLogprob: -0.3 },
+      },
+      {
+        id: 'invalid', startTimeMs: 2000, endTimeMs: 3000, textContent: 'Invalid',
+        confidenceScore: Number.POSITIVE_INFINITY, confidenceCalibrationStatus: 'CALIBRATED',
+      },
+      {
+        id: 'corrected', startTimeMs: 3000, endTimeMs: 4000, textContent: 'Corrected',
+        confidenceScore: 0.99, humanCorrected: true,
+      },
+    ],
+  });
+
+  assert.equal(calibrated.confidenceScore, 0.82);
+  assert.equal(calibrated.confidenceCalibrationStatus, 'CALIBRATED');
+  assert.equal(rawOnly.confidenceScore, null);
+  assert.equal(invalid.confidenceScore, null);
+  assert.equal(corrected.confidenceScore, null);
+  assert.equal(corrected.humanCorrected, true);
+});
+
 test('speaker management groups by immutable speaker ids rather than mutable names', () => {
   const beforeRename = mapSpeakerManagementSegments([
     { speakerId: 'speaker-id-1', speakerLabel: 'SPEAKER 1', speakerIndex: 1, displayName: 'Speaker 1', startTime: 0, endTime: 2 },

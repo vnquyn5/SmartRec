@@ -22,7 +22,8 @@ export function mapTranscriptResults(response) {
       text: segment.textContent,
       originalAiText: segment.originalAiText ?? null,
       humanCorrected: segment.humanCorrected === true,
-      confidenceScore: segment.confidenceScore ?? null,
+      confidenceScore: mapCalibratedConfidence(segment),
+      confidenceCalibrationStatus: mapConfidenceCalibrationStatus(segment),
       speakerId: segment.speakerId ?? null,
       speakerFilterKey: segment.speakerId == null ? null : String(segment.speakerId),
       attributionStatus: segment.attributionStatus || 'ATTRIBUTED',
@@ -33,6 +34,21 @@ export function mapTranscriptResults(response) {
           : normalizeSpeakerDisplayLabel(segment.speakerLabel) || 'Speaker chưa xác định',
     }))
     .sort((left, right) => left.startTimeMs - right.startTimeMs || left.endTimeMs - right.endTimeMs);
+}
+
+function mapConfidenceCalibrationStatus(segment) {
+  const status = segment.confidenceCalibrationStatus ?? segment.calibrationStatus;
+  if (status !== 'CALIBRATED') return status || 'NOT_AVAILABLE';
+  const score = segment.confidenceScore;
+  return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 1
+    ? 'CALIBRATED'
+    : 'NOT_AVAILABLE';
+}
+
+function mapCalibratedConfidence(segment) {
+  return mapConfidenceCalibrationStatus(segment) === 'CALIBRATED'
+    ? segment.confidenceScore
+    : null;
 }
 
 /** Groups speaking intervals by immutable speakerId, never by mutable displayName. */

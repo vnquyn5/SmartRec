@@ -1,6 +1,22 @@
 import React from 'react';
 import { formatBytes } from '../../services/storageAdminService';
 
+function metricNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
+function formatMetricBytes(value) {
+  const number = metricNumber(value);
+  return number === null ? '—' : formatBytes(number);
+}
+
+function formatMetricCount(value) {
+  const number = metricNumber(value);
+  return number === null ? '—' : Math.floor(number).toLocaleString('vi-VN');
+}
+
 export default function StorageOverviewCards({ overview, loading }) {
   if (loading && !overview) {
     return (
@@ -15,51 +31,61 @@ export default function StorageOverviewCards({ overview, loading }) {
     );
   }
 
-  const data = overview || {};
-  const totalBytes = Number(data.totalSizeBytes || 0);
-  const uploadedShare =
-    totalBytes > 0 ? Math.round((Number(data.uploadedSizeBytes || 0) / totalBytes) * 100) : 0;
-  const trashedShare =
-    totalBytes > 0 ? Math.round((Number(data.trashedSizeBytes || 0) / totalBytes) * 100) : 0;
+  if (!overview) {
+    return (
+      <div role="status" className="rounded-xl border border-slate-700 bg-[#0c1324] px-4 py-3 text-xs text-slate-300">
+        Storage overview unavailable. No capacity or inventory totals are being inferred.
+      </div>
+    );
+  }
 
-  const reclaimableBytes =
-    Number(data.expiredTrashBytes || 0) +
-    Number(data.stalePendingUploadBytes || 0) +
-    Number(data.orphanTotalSizeBytes || 0);
-  const reclaimableCount =
-    Number(data.expiredTrashCount || 0) +
-    Number(data.stalePendingUploadsCount || 0) +
-    Number(data.cancelledUploadSessionsCount || 0) +
-    Number(data.orphanObjectCount || 0);
+  const data = overview;
+  const totalBytes = metricNumber(data.totalSizeBytes);
+  const uploadedBytes = metricNumber(data.uploadedSizeBytes);
+  const trashedBytes = metricNumber(data.trashedSizeBytes);
+  const uploadedShare = totalBytes > 0 && uploadedBytes !== null
+    ? `${Math.round((uploadedBytes / totalBytes) * 100)}%`
+    : totalBytes === 0 && uploadedBytes === 0 ? '0%' : '—';
+  const trashedShare = totalBytes > 0 && trashedBytes !== null
+    ? `${Math.round((trashedBytes / totalBytes) * 100)}%`
+    : totalBytes === 0 && trashedBytes === 0 ? '0%' : '—';
+  const hasCleanupSignals = [
+    data.expiredTrashCount,
+    data.stalePendingUploadsCount,
+    data.cancelledUploadSessionsCount,
+    data.orphanObjectCount,
+  ].some((value) => (metricNumber(value) ?? 0) > 0);
 
   const cards = [
     {
       label: 'Tổng dung lượng Media (DB)',
-      value: formatBytes(data.totalSizeBytes),
-      sub: `${data.totalFiles ?? 0} file · MinIO Bucket: ${formatBytes(data.minioTotalSizeBytes)} (${data.minioObjectCount ?? 0} objects)`,
+      value: formatMetricBytes(data.totalSizeBytes),
+      sub: `${formatMetricCount(data.totalFiles)} file · ${data.minioConnected === true
+        ? `MinIO scan observed: ${formatMetricBytes(data.minioTotalSizeBytes)} (${formatMetricCount(data.minioObjectCount)} objects${data.minioInventoryComplete === true ? '' : ' · incomplete'})`
+        : 'MinIO inventory unavailable'}`,
       accent: 'text-[#38bdf8]',
       border: 'border-[#1b2b4b]',
     },
     {
       label: 'File hoạt động (UPLOADED)',
-      value: formatBytes(data.uploadedSizeBytes),
-      sub: `${data.uploadedFiles ?? 0} file (${uploadedShare}% tổng DB) · Đang upload: ${data.uploadingFiles ?? 0}`,
+      value: formatMetricBytes(data.uploadedSizeBytes),
+      sub: `${formatMetricCount(data.uploadedFiles)} file (${uploadedShare} tổng DB) · Đang upload: ${formatMetricCount(data.uploadingFiles)}`,
       accent: 'text-[#18c99a]',
       border: 'border-[#153a38]',
     },
     {
       label: 'Thùng rác & Lỗi toàn vẹn',
-      value: formatBytes(data.trashedSizeBytes),
-      sub: `${data.trashedFiles ?? 0} trong Trash (${trashedShare}%) · Hết hạn purge: ${data.expiredTrashCount ?? 0} · Lỗi: ${data.integrityFailedFiles ?? 0}`,
+      value: formatMetricBytes(data.trashedSizeBytes),
+      sub: `${formatMetricCount(data.trashedFiles)} trong Trash (${trashedShare}) · Hết hạn purge: ${formatMetricCount(data.expiredTrashCount)} · Lỗi: ${formatMetricCount(data.integrityFailedFiles)}`,
       accent: 'text-[#f59e0b]',
       border: 'border-[#3d2e14]',
     },
     {
-      label: 'Có thể thu hồi (Reclaimable)',
-      value: formatBytes(reclaimableBytes),
-      sub: `${reclaimableCount} mục rác (${data.orphanObjectCount ?? 0} orphan MinIO · ${data.stalePendingUploadsCount ?? 0} pending quá hạn)`,
-      accent: reclaimableCount > 0 ? 'text-rose-400' : 'text-slate-300',
-      border: reclaimableCount > 0 ? 'border-rose-500/35' : 'border-[#1b2640]',
+      label: 'Cleanup source signals',
+      value: 'Not summed',
+      sub: `${formatMetricCount(data.expiredTrashCount)} expired trash · ${formatMetricCount(data.stalePendingUploadsCount)} stale pending · ${formatMetricCount(data.orphanObjectCount)} orphan observed${data.minioInventoryComplete === true ? '' : ' (partial scan)'}`,
+      accent: hasCleanupSignals ? 'text-amber-300' : 'text-slate-300',
+      border: 'border-[#1b2640]',
     },
   ];
 
@@ -71,7 +97,7 @@ export default function StorageOverviewCards({ overview, loading }) {
           className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200 flex items-center justify-between gap-3"
         >
           <span>
-            <strong className="font-semibold">Cảnh báo MinIO:</strong> {data.minioWarning} — Đang hiển thị số liệu từ PostgreSQL.
+            <strong className="font-semibold">Cảnh báo MinIO:</strong> Inventory MinIO không khả dụng; chỉ hiển thị số liệu được theo dõi từ PostgreSQL.
           </span>
         </div>
       )}

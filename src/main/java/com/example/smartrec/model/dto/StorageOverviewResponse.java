@@ -26,6 +26,8 @@ public record StorageOverviewResponse(
         long cancelledUploadSessionsCount,
         long minioObjectCount,
         long minioTotalSizeBytes,
+        boolean minioInventoryComplete,
+        int minioScanLimit,
         long orphanObjectCount,
         long orphanTotalSizeBytes,
         List<StatusBucket> statusBreakdown,

@@ -34,6 +34,8 @@ import com.example.smartrec.service.AIResultService;
 import com.example.smartrec.service.JobProgressService;
 
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.List;
@@ -45,9 +47,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class JobServiceImpl implements JobService {
     private static final Set<String> AI_ENRICHMENT_OUTCOMES = Set.of(
             "AI_ENRICHMENT_FAILED", "AI_ENRICHMENT_DISABLED");
@@ -80,12 +84,15 @@ public class JobServiceImpl implements JobService {
 
         var existingJob = jobRepository.findFirstByMediaFileIdOrderByCreatedAtDesc(request.getMediaFileId());
         if (existingJob.isPresent()) {
+            Job job = existingJob.get();
             meetingRepository.findByMediaFileId(request.getMediaFileId()).ifPresent(meeting -> {
-                if (syncMeetingStatus(meeting, existingJob.get())) {
-                    jobProgressService.publishProgress(existingJob.get().getId());
+                if (syncMeetingStatus(meeting, job)) {
+                    jobProgressService.publishProgress(job.getId());
                 }
             });
-            return toResponse(existingJob.get());
+            logAfterCommit(() -> log.info("job_create_reused_existing jobId={} status={} stage={}",
+                    job.getId(), job.getStatus(), job.getCurrentStage()));
+            return toResponse(job);
         }
 
         Meeting meeting = meetingRepository.findByMediaFileId(request.getMediaFileId())
@@ -129,6 +136,8 @@ public class JobServiceImpl implements JobService {
         jobRepository.save(job);
         enqueueJob(job.getId());
         jobProgressService.publishProgress(job.getId());
+        logAfterCommit(() -> log.info("job_created jobId={} status={} stage={}",
+                job.getId(), job.getStatus(), job.getCurrentStage()));
         return toResponse(job);
     }
 
@@ -195,23 +204,29 @@ public class JobServiceImpl implements JobService {
     public void processJob(UUID jobId) {
         Job job = jobRepository.findByIdForUpdate(jobId).orElseGet(() -> findJob(jobId));
         if (job.getStatus() == JobStatus.DLQ) { // Kiem tra job hien tai co phai la DLQ khong
-            System.out.println("Job đang ở DLQ, không tự động retry: " + job.getId());
+            log.info("job_processing_skipped jobId={} reason=DLQ", job.getId());
             return;
         }
 
         if (job.getStatus() == JobStatus.COMPLETED) {
-            System.out.println("Job đã COMPLETED: " + job.getId());
+            log.info("job_processing_skipped jobId={} reason=already_completed", job.getId());
             return;
         }
         // Job đã có stage hiện tại
         if (job.getCurrentStage() == null) {
-            System.out.println("Job chưa có currentStage: " + job.getId());
+            log.warn("job_processing_skipped jobId={} reason=missing_current_stage", job.getId());
             return;
         }
         JobStatus previousStatus = job.getStatus();
         stateMachine.transition(job, JobStatus.PROCESSING);
         jobRepository.save(job);
         boolean meetingChanged = markMeetingProcessing(job);
+        if (previousStatus != job.getStatus()) {
+            JobStatus status = job.getStatus();
+            PipelineStage stage = job.getCurrentStage();
+            logAfterCommit(() -> log.info("job_status_changed jobId={} previousStatus={} status={} stage={}",
+                    jobId, previousStatus, status, stage));
+        }
         if (previousStatus != job.getStatus() || meetingChanged) jobProgressService.publishProgress(jobId);
 
     }
@@ -304,12 +319,8 @@ public class JobServiceImpl implements JobService {
 
         enqueueJob(job.getId());
         jobProgressService.publishProgress(job.getId());
-
-        System.out.println(
-                "Manual retry Job: "
-                        + job.getId()
-                        + " - Stage: "
-                        + retryStage.getStage());
+        logAfterCommit(() -> log.info("job_manual_retry_requested jobId={} stage={} retryCount={}",
+                job.getId(), retryStage.getStage(), job.getRetryCount()));
     }
 
     @Override
@@ -347,6 +358,8 @@ public class JobServiceImpl implements JobService {
         }
         jobRepository.save(job);
         jobProgressService.publishProgress(jobId);
+        JobStatus status = job.getStatus();
+        logAfterCommit(() -> log.info("job_pause_requested jobId={} status={}", jobId, status));
     }
 
     @Override
@@ -371,6 +384,8 @@ public class JobServiceImpl implements JobService {
         }
         jobRepository.save(job);
         jobProgressService.publishProgress(jobId);
+        JobStatus status = job.getStatus();
+        logAfterCommit(() -> log.info("job_cancel_requested jobId={} status={}", jobId, status));
     }
 
     @Override
@@ -398,6 +413,8 @@ public class JobServiceImpl implements JobService {
         jobProgressService.publishProgress(jobId);
         updateMeetingLifecycle(job, MeetingStatus.PENDING);
         enqueueJob(jobId);
+        logAfterCommit(() -> log.info("job_resumed jobId={} status={} stage={}",
+                jobId, job.getStatus(), job.getCurrentStage()));
     }
 
     @Override
@@ -488,6 +505,8 @@ public class JobServiceImpl implements JobService {
         for (UUID candidateId : jobRepository.findIdsByStatusInOrderByUpdatedAtAsc(monitored, PageRequest.of(0, 100))) {
             Job job = jobRepository.findByIdForUpdate(candidateId).orElse(null);
             if (job == null || !monitored.contains(job.getStatus()) || !isWorkerLeaseStale(job, cutoff, now)) continue;
+            JobStatus previousStatus = job.getStatus();
+            PipelineStage staleStage = job.getCurrentStage();
             if (job.getStatus() == JobStatus.CANCEL_REQUESTED) {
                 completeCancellation(job, now);
                 job.setErrorCode("CANCEL_RECOVERED_AFTER_WORKER_LOST");
@@ -526,6 +545,10 @@ public class JobServiceImpl implements JobService {
             }
             jobRepository.save(job);
             jobProgressService.publishProgress(job.getId());
+            JobStatus recoveredStatus = job.getStatus();
+            logAfterCommit(() -> log.warn(
+                    "job_worker_lease_expired jobId={} previousStatus={} status={} stage={}",
+                    job.getId(), previousStatus, recoveredStatus, staleStage));
         }
     }
 
@@ -671,10 +694,14 @@ public class JobServiceImpl implements JobService {
 
         if (Set.of(JobStatus.COMPLETED, JobStatus.DLQ, JobStatus.CANCELLED, JobStatus.PAUSED, JobStatus.FAILED)
                 .contains(job.getStatus())) {
+            log.warn("job_callback_rejected jobId={} stage={} code=TERMINAL_JOB_CALLBACK",
+                    jobId, request.getStage());
             throw new BusinessException(HttpStatus.CONFLICT, "TERMINAL_JOB_CALLBACK",
                     "Không nhận callback cho Job đã kết thúc");
         }
         if (!ownsExecution(job, request.getExecutionId())) {
+            log.warn("job_callback_rejected jobId={} stage={} code=STALE_EXECUTION_CALLBACK",
+                    jobId, request.getStage());
             throw new BusinessException(HttpStatus.CONFLICT, "STALE_EXECUTION_CALLBACK",
                     "Callback không thuộc execution lease hiện tại của Job");
         }
@@ -682,6 +709,8 @@ public class JobServiceImpl implements JobService {
             Meeting meeting = meetingRepository.findById(job.getMeetingId()).orElse(null);
             if (meeting != null && meeting.getActive_job_id() != null
                     && !jobId.equals(meeting.getActive_job_id())) {
+                log.warn("job_callback_rejected jobId={} stage={} code=STALE_JOB_CALLBACK",
+                        jobId, request.getStage());
                 throw new BusinessException(HttpStatus.CONFLICT, "STALE_JOB_CALLBACK",
                         "Callback thuộc về Job không còn active của Meeting");
             }
@@ -701,6 +730,9 @@ public class JobServiceImpl implements JobService {
             jobStageRepository.save(jobStage);
             jobRepository.save(job);
             jobProgressService.publishProgress(jobId);
+            logAfterCommit(() -> log.info(
+                    "job_callback_applied jobId={} stage={} callbackStatus={} jobStatus={} outcome=cancelled",
+                    jobId, request.getStage(), request.getStatus(), job.getStatus()));
             return;
         }
 
@@ -710,6 +742,8 @@ public class JobServiceImpl implements JobService {
         }
 
         if (job.getCurrentStage() != request.getStage()) {
+            log.warn("job_callback_rejected jobId={} stage={} code=INVALID_STAGE",
+                    jobId, request.getStage());
             throw new BusinessException(
                     HttpStatus.BAD_REQUEST,
                     "INVALID_STAGE",
@@ -804,6 +838,11 @@ public class JobServiceImpl implements JobService {
                 || stageStatusBeforeCallback != jobStage.getStatus()
                 || meetingStateChanged) {
             jobProgressService.publishProgress(jobId);
+            JobStatus callbackJobStatus = job.getStatus();
+            JobStageStatus callbackStageStatus = jobStage.getStatus();
+            logAfterCommit(() -> log.info(
+                    "job_callback_applied jobId={} stage={} callbackStatus={} stageStatus={} jobStatus={}",
+                    jobId, request.getStage(), request.getStatus(), callbackStageStatus, callbackJobStatus));
         }
 
     }
@@ -819,6 +858,19 @@ public class JobServiceImpl implements JobService {
                 .createdAt(now)
                 .build());
         eventPublisher.publishEvent(new JobDispatchRequestedEvent(outboxId));
+    }
+
+    private void logAfterCommit(Runnable event) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            event.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                event.run();
+            }
+        });
     }
 
     private boolean ownsExecution(Job job, UUID executionId) {

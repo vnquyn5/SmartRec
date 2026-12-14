@@ -10,5 +10,11 @@ public record ArtifactRegistrationResponse(
         String objectKey,
         String sha256,
         Long sizeBytes,
-        String mimeType) {
+        String mimeType,
+        RegistrationOutcome registrationOutcome) {
+
+    public enum RegistrationOutcome {
+        REGISTERED,
+        IDEMPOTENT_REPLAY
+    }
 }

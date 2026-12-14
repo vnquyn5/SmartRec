@@ -41,6 +41,7 @@ import com.example.smartrec.enums.ObjectState;
 import com.example.smartrec.enums.PipelineStage;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.ArtifactRegistrationRequest;
+import com.example.smartrec.model.dto.ArtifactRegistrationResponse;
 import com.example.smartrec.repository.JobRepository;
 import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingRepository;
@@ -113,6 +114,8 @@ class ArtifactRegistryServiceTest {
 
         assertEquals(meetingId, response.meetingId());
         assertEquals(jobId, response.jobId());
+        assertEquals(ArtifactRegistrationResponse.RegistrationOutcome.REGISTERED,
+                response.registrationOutcome());
         ArgumentCaptor<ObjectRegistry> objectCaptor = ArgumentCaptor.forClass(ObjectRegistry.class);
         verify(registryRepository).saveAndFlush(objectCaptor.capture());
         ObjectRegistry stored = objectCaptor.getValue();
@@ -146,11 +149,11 @@ class ArtifactRegistryServiceTest {
         when(registryRepository.findByArtifactIntentKey(request.idempotencyKey()))
                 .thenReturn(Optional.of(existing));
 
-        var first = service.register(executionId, request);
         var retry = service.register(executionId, request);
 
-        assertEquals(artifactId, first.artifactId());
-        assertEquals(first, retry);
+        assertEquals(artifactId, retry.artifactId());
+        assertEquals(ArtifactRegistrationResponse.RegistrationOutcome.IDEMPOTENT_REPLAY,
+                retry.registrationOutcome());
         verify(registryRepository, never()).saveAndFlush(any());
         verify(auditLogRepository, never()).save(any(ObjectAuditLog.class));
     }
@@ -193,6 +196,37 @@ class ArtifactRegistryServiceTest {
                 () -> service.register(executionId, request));
 
         assertEquals("ARTIFACT_OBJECT_INTEGRITY_MISMATCH", error.getCode());
+        verify(registryRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void rejectsOversizedArtifactBeforeReadingStorage() throws Exception {
+        long tooLarge = ArtifactRegistrationRequest.MAX_ARTIFACT_SIZE_BYTES + 1;
+        ArtifactRegistrationRequest oversized = new ArtifactRegistrationRequest(
+                request.meetingId(), request.jobId(), request.idempotencyKey(), request.stage(),
+                request.outputRole(), request.model(), request.modelVersion(), request.inputIdentities(),
+                request.revision(), request.outputIdentity(), request.parentArtifactIds(), request.sha256(),
+                request.bucket(), request.objectKey(), tooLarge, request.mimeType());
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.register(executionId, oversized));
+
+        assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, error.getStatus());
+        assertEquals("ARTIFACT_SIZE_LIMIT_EXCEEDED", error.getCode());
+        verify(minioService, never()).getObject(any(), any());
+        verify(registryRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void stopsVerificationAfterDeclaredSizePlusOneByte() throws Exception {
+        ByteArrayInputStream oversizedStream = new ByteArrayInputStream(new byte[1024 * 1024]);
+        when(minioService.getObject("smartrec-media", request.objectKey())).thenReturn(oversizedStream);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.register(executionId, request));
+
+        assertEquals("ARTIFACT_OBJECT_INTEGRITY_MISMATCH", error.getCode());
+        assertEquals(1024 * 1024 - bytes.length - 1, oversizedStream.available());
         verify(registryRepository, never()).saveAndFlush(any());
     }
 

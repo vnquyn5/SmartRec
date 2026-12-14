@@ -36,6 +36,29 @@ def test_stt_callback_uses_internal_endpoint():
     assert kwargs["headers"]["X-Internal-Token"] == "test-token"
 
 
+def test_stage_callback_logs_status_without_callback_url_or_response_body(caplog):
+    client = CallbackClient(max_retries=1)
+    response = SimpleNamespace(
+        status_code=503,
+        text="transcript=private-payload token=private-token",
+    )
+    with patch("app.services.callback_client.requests.post", return_value=response):
+        result = client.send_callback(
+            "https://backend.example/internal/callback?X-Amz-Signature=private-signature",
+            {"stage": "OUTPUT", "status": "FAILED", "transcript": "private-payload"},
+            job_id="opaque-job-id",
+            internal_token="private-token",
+        )
+
+    assert result is False
+    assert "job_callback_http_rejected" in caplog.text
+    assert "job_id=unknown" in caplog.text
+    assert "http_status=503" in caplog.text
+    assert "private-payload" not in caplog.text
+    assert "private-token" not in caplog.text
+    assert "private-signature" not in caplog.text
+
+
 @pytest.mark.parametrize("base, expected", [
     ("http://localhost:8082/api/v1/", "http://localhost:8082/api/v1/internal/stt/callback"),
     ("http://localhost:8082", "http://localhost:8082/internal/stt/callback"),

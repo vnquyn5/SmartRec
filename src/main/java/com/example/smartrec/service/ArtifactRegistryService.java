@@ -113,7 +113,7 @@ public class ArtifactRegistryService {
                 .reason("AI_ARTIFACT_REGISTERED")
                 .contextMetadata(metadata)
                 .build());
-        return toResponse(saved);
+        return toResponse(saved, ArtifactRegistrationResponse.RegistrationOutcome.REGISTERED);
     }
 
     private UUID requireTrustedOwner(
@@ -139,6 +139,10 @@ public class ArtifactRegistryService {
         if (request == null || request.meetingId() == null || request.jobId() == null
                 || request.inputIdentities() == null || request.parentArtifactIds() == null) {
             throw failure(HttpStatus.BAD_REQUEST, "ARTIFACT_REGISTRATION_INVALID");
+        }
+        if (request.sizeBytes() == null || request.sizeBytes() <= 0
+                || request.sizeBytes() > ArtifactRegistrationRequest.MAX_ARTIFACT_SIZE_BYTES) {
+            throw failure(HttpStatus.PAYLOAD_TOO_LARGE, "ARTIFACT_SIZE_LIMIT_EXCEEDED");
         }
         if (!"OCR".equals(request.stage())) {
             throw failure(HttpStatus.BAD_REQUEST, "ARTIFACT_STAGE_UNSUPPORTED");
@@ -178,7 +182,14 @@ public class ArtifactRegistryService {
             byte[] buffer = new byte[16 * 1024];
             long actualSize = 0;
             int read;
-            while ((read = input.read(buffer)) != -1) {
+            while (true) {
+                long remaining = request.sizeBytes() - actualSize;
+                int readLimit = (int) Math.min(buffer.length, remaining + 1);
+                read = input.read(buffer, 0, readLimit);
+                if (read == -1) break;
+                if (read > remaining) {
+                    throw failure(HttpStatus.CONFLICT, "ARTIFACT_OBJECT_INTEGRITY_MISMATCH");
+                }
                 digest.update(buffer, 0, read);
                 actualSize = Math.addExact(actualSize, read);
             }
@@ -224,7 +235,7 @@ public class ArtifactRegistryService {
                 || !java.util.Objects.equals(existing.getMetadata(), metadata)) {
             throw failure(HttpStatus.CONFLICT, "ARTIFACT_IDENTITY_CONFLICT");
         }
-        return toResponse(existing);
+        return toResponse(existing, ArtifactRegistrationResponse.RegistrationOutcome.IDEMPOTENT_REPLAY);
     }
 
     private String safeMetadata(ArtifactRegistrationRequest request) {
@@ -274,10 +285,11 @@ public class ArtifactRegistryService {
         };
     }
 
-    private ArtifactRegistrationResponse toResponse(ObjectRegistry object) {
+    private ArtifactRegistrationResponse toResponse(
+            ObjectRegistry object, ArtifactRegistrationResponse.RegistrationOutcome outcome) {
         return new ArtifactRegistrationResponse(object.getId(), object.getMeetingId(), object.getJobId(),
                 object.getBucket(), object.getObjectKey(), object.getChecksum(), object.getSizeBytes(),
-                object.getMimeType());
+                object.getMimeType(), outcome);
     }
 
     private BusinessException failure(HttpStatus status, String code) {

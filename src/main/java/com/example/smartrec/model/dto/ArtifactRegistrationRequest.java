@@ -6,6 +6,7 @@ import java.util.UUID;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -26,6 +27,9 @@ public record ArtifactRegistrationRequest(
         @NotBlank @Pattern(regexp = "[0-9a-f]{64}") String sha256,
         @NotBlank @Size(max = 100) String bucket,
         @NotBlank @Size(max = 1000) String objectKey,
-        @NotNull @Positive Long sizeBytes,
+        @NotNull @Positive @Max(MAX_ARTIFACT_SIZE_BYTES) Long sizeBytes,
         @NotBlank @Size(max = 100) String mimeType) {
+
+    /** Reuses the existing 2 GiB upload limit for streamed artifact verification. */
+    public static final long MAX_ARTIFACT_SIZE_BYTES = 2L * 1024 * 1024 * 1024;
 }

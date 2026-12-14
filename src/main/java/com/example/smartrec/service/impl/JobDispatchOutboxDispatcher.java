@@ -68,7 +68,10 @@ public class JobDispatchOutboxDispatcher {
     /** Enqueue work only after the Job and its Outbox row have committed. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onDispatchRequested(JobDispatchRequestedEvent event) {
-        if (event != null && event.outboxId() != null) submit(event.outboxId());
+        if (event != null && event.outboxId() != null) {
+            log.info("job_outbox_after_commit outboxId={}", event.outboxId());
+            submit(event.outboxId());
+        }
     }
 
     /** Recover due durable rows immediately after restart. */
@@ -100,7 +103,8 @@ public class JobDispatchOutboxDispatcher {
                     Instant retryAt = processor.dispatch(outboxId);
                     if (retryAt != null) scheduleRetry(outboxId, retryAt);
                 } catch (RuntimeException exception) {
-                    log.warn("Outbox {} dispatch transaction failed; scheduling recovery retry", outboxId, exception);
+                    log.warn("job_outbox_dispatch_transaction_failed outboxId={} errorType={}",
+                            outboxId, safeFailureType(exception));
                     scheduleRetry(outboxId, Instant.now().plusSeconds(EXECUTOR_REJECTION_RETRY_SECONDS));
                 } finally {
                     inFlight.remove(outboxId);
@@ -108,7 +112,8 @@ public class JobDispatchOutboxDispatcher {
             });
         } catch (RuntimeException exception) {
             inFlight.remove(outboxId);
-            log.warn("Dispatch executor rejected Outbox {}; scheduled retry", outboxId, exception);
+            log.warn("job_outbox_executor_rejected outboxId={} errorType={}",
+                    outboxId, safeFailureType(exception));
             scheduleRetry(outboxId, Instant.now().plusSeconds(EXECUTOR_REJECTION_RETRY_SECONDS));
         }
     }
@@ -116,7 +121,7 @@ public class JobDispatchOutboxDispatcher {
     private void scheduleRetry(UUID outboxId, Instant retryAt) {
         if (scheduledRetries.contains(outboxId)) return;
         if (scheduledRetries.size() >= MAX_SCHEDULED_RETRIES) {
-            log.warn("In-memory dispatch retry capacity is full; Outbox {} will be picked up by recovery", outboxId);
+            log.warn("job_outbox_retry_capacity_reached outboxId={} recovery=database_scan", outboxId);
             return;
         }
         if (!scheduledRetries.add(outboxId)) return;
@@ -128,7 +133,7 @@ public class JobDispatchOutboxDispatcher {
             }, delayMillis, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException exception) {
             scheduledRetries.remove(outboxId);
-            log.warn("Retry scheduler rejected Outbox {}; sparse recovery will retry it", outboxId, exception);
+            log.warn("job_outbox_retry_scheduler_rejected outboxId={} recovery=database_scan", outboxId);
         }
     }
 
@@ -161,7 +166,16 @@ public class JobDispatchOutboxDispatcher {
             job.setUpdatedAt(now);
             jobRepository.save(job);
             eventPublisher.publishEvent(new JobDispatchRequestedEvent(record.getId()));
-            log.warn("Re-enqueued orphaned queued Job {} after dispatch/claim timeout", job.getId());
+            log.info("job_dispatch_reconciliation_recorded jobId={} reason=orphaned_queued_job phase=transaction",
+                    job.getId());
         }
+    }
+
+    private String safeFailureType(Throwable exception) {
+        Throwable cause = exception;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause.getClass().getSimpleName();
     }
 }
