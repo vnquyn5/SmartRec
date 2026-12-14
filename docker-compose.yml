@@ -52,9 +52,11 @@ services:
       sleep 5;
       /usr/bin/mc config host add myminio http://minio:9000 ${MINIO_USER:-minioadmin} ${MINIO_PASSWORD:-minioadmin};
       /usr/bin/mc mb myminio/${MINIO_BUCKET:-smartrec-media} --ignore-existing;
+      /usr/bin/mc mb myminio/${MINIO_SLIDE_BUCKET:-smartrec-slides} --ignore-existing;
       printf '%s\n' '[{\"AllowedOrigins\":[\"http://localhost:5173\",\"http://127.0.0.1:5173\"],\"AllowedMethods\":[\"GET\",\"PUT\",\"HEAD\"],\"AllowedHeaders\":[\"Content-Type\",\"Authorization\",\"x-amz-date\",\"x-amz-content-sha256\"],\"ExposeHeaders\":[\"ETag\"],\"MaxAgeSeconds\":3000}]' > /tmp/minio-cors.json;
       /usr/bin/mc cors set myminio/${MINIO_BUCKET:-smartrec-media} /tmp/minio-cors.json;
-      /usr/bin/mc anonymous set public myminio/${MINIO_BUCKET:-smartrec-media};
+      /usr/bin/mc anonymous set none myminio/${MINIO_BUCKET:-smartrec-media};
+      /usr/bin/mc anonymous set none myminio/${MINIO_SLIDE_BUCKET:-smartrec-slides};
       exit 0;
       "
     networks:

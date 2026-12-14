@@ -86,6 +86,7 @@ public class SecurityConfig {
                 // Storage Admin remains denyAll from WP-01B.
                 .requestMatchers("/admin/storage", "/admin/storage/**").denyAll()
                 .requestMatchers(HttpMethod.POST, "/meetings/*/slides/metadata").permitAll()
+                .requestMatchers(HttpMethod.GET, "/meetings/files/access").permitAll()
                 .requestMatchers("/meetings/upload").authenticated()
                 .requestMatchers("/meetings", "/meetings/**").authenticated()
                 .requestMatchers("/folders", "/folders/**").authenticated()

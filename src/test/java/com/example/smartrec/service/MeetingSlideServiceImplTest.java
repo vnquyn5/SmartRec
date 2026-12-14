@@ -19,7 +19,7 @@ class MeetingSlideServiceImplTest {
     MeetingSlideRepository slides = mock(MeetingSlideRepository.class);
     JobRepository jobs = mock(JobRepository.class);
     MeetingRepository meetings = mock(MeetingRepository.class);
-    MeetingSlideServiceImpl service = new MeetingSlideServiceImpl(slides, jobs, meetings);
+    MeetingSlideServiceImpl service = new MeetingSlideServiceImpl(slides, jobs, meetings, mock(UserRepository.class));
     UUID meetingId = UUID.randomUUID(), jobId = UUID.randomUUID(), execution = UUID.randomUUID();
     Job job;
     Meeting meeting;

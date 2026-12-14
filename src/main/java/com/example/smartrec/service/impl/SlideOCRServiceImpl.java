@@ -5,10 +5,13 @@ import org.springframework.stereotype.Service;
 import com.example.smartrec.entity.Meeting;
 import com.example.smartrec.entity.OCRResult;
 import com.example.smartrec.entity.SlideKeyframe;
+import com.example.smartrec.entity.User;
+import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.SlideOCRResponse;
 import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.OCRResultRepository;
 import com.example.smartrec.repository.SlideKeyframeRepository;
+import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.MinioService;
 import com.example.smartrec.service.SlideOCRService;
 
@@ -33,6 +36,7 @@ public class SlideOCRServiceImpl implements SlideOCRService {
     private final SlideKeyframeRepository slideKeyframeRepository;
     private final OCRResultRepository ocrResultRepository;
     private final MeetingRepository meetingRepository;
+    private final UserRepository userRepository;
     private final MinioService minioService;
     @Value ("${minio.slide-bucket-name}")
     private String slideBucketName;
@@ -40,12 +44,29 @@ public class SlideOCRServiceImpl implements SlideOCRService {
     @Override
     @Transactional (readOnly=true)
     public List<SlideOCRResponse> getMeetingSlides(UUID meetingId){
-        Meeting meeting =meetingRepository.findById(meetingId).orElseThrow(()-> new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy Meeting"));
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication(); // kiem tra nguoi dung da dang nhap
+        User currentUser = getCurrentUser();
+        Meeting meeting = meetingRepository.findById(meetingId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy Meeting"));
+        if (meeting.getWorkspace_id() == null || !meeting.getWorkspace_id().equals(currentUser.getId())) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "MEETING_ACCESS_DENIED",
+                    "Bạn không có quyền truy cập cuộc họp này");
+        }
         // lay slide theo meeting sap xep timestamp tang dan
         List<SlideKeyframe> slides = slideKeyframeRepository.findByMeetingIdOrderByTimestampMsAsc(meetingId);
         return slides.stream().map(this::toReponse)
                               .collect(Collectors.toList());
+    }
+
+    private User getCurrentUser() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Yêu cầu đăng nhập");
+        }
+        String identifier = authentication.getName();
+        return userRepository.findByEmail(identifier)
+                .or(() -> userRepository.findByPhone(identifier))
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.UNAUTHORIZED, "USER_NOT_FOUND", "Không tìm thấy người dùng đăng nhập"));
     }
     private SlideOCRResponse toReponse(SlideKeyframe slide){
         // lay ocr theo keyframe ID
