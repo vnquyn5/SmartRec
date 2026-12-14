@@ -29,6 +29,7 @@ import java.util.UUID;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String PREPARED_OWNER_AUTHENTICATION = JwtAuthenticationFilter.class.getName() + ".owner";
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
@@ -53,6 +54,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
+        Object prepared = request.getAttribute(PREPARED_OWNER_AUTHENTICATION);
+        if (prepared instanceof UsernamePasswordAuthenticationToken authentication) {
+            SecurityContextHolder.getContext().setAuthentication(authentication);
+            filterChain.doFilter(request, response);
+            return;
+        }
+
         String authorizationHeader = request.getHeader(HttpHeaders.AUTHORIZATION); // Đọc Bearer token từ request.
 
         if (authorizationHeader == null || !authorizationHeader.startsWith(BEARER_PREFIX)) {
@@ -126,6 +134,42 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /** Pre-verifies an owner JWT for upload quota selection without changing the security context. */
+    boolean prepareVerifiedOwner(HttpServletRequest request) {
+        Object prepared = request.getAttribute(PREPARED_OWNER_AUTHENTICATION);
+        if (prepared instanceof UsernamePasswordAuthenticationToken) {
+            return true;
+        }
+        String authorizationHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
+        if (authorizationHeader == null || !authorizationHeader.startsWith(BEARER_PREFIX)) {
+            return false;
+        }
+        try {
+            String token = authorizationHeader.substring(BEARER_PREFIX.length());
+            if (!jwtService.isTokenValid(token)) {
+                return false;
+            }
+            Claims claims = jwtService.parseClaims(token);
+            if ("GUEST".equals(claims.get("type", String.class))) {
+                return false;
+            }
+            User user = userRepository.findByEmail(claims.getSubject())
+                    .orElseThrow(() -> new IllegalArgumentException("Owner is unavailable"));
+            if (jwtService.extractTokenVersion(claims) != user.getToken_version()) {
+                return false;
+            }
+            var authorities = jwtService.extractRoles(claims).stream()
+                    .map(SimpleGrantedAuthority::new)
+                    .toList();
+            var authentication = new UsernamePasswordAuthenticationToken(claims.getSubject(), null, authorities);
+            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+            request.setAttribute(PREPARED_OWNER_AUTHENTICATION, authentication);
+            return true;
+        } catch (RuntimeException exception) {
+            return false;
+        }
     }
 
     private static String tokenHash(String token) {

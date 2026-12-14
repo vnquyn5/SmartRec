@@ -9,37 +9,40 @@ import org.junit.jupiter.api.Test;
 
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.JobSnapshotDTO;
+import com.example.smartrec.service.JobProgressAccessService;
 import com.example.smartrec.service.JobProgressService;
-import com.example.smartrec.service.JobService;
+import java.security.Principal;
 
 class JobProgressControllerTest {
     private final JobProgressService progressService = mock(JobProgressService.class);
-    private final JobService jobService = mock(JobService.class);
+    private final JobProgressAccessService accessService = mock(JobProgressAccessService.class);
     private final JobProgressController controller =
-            new JobProgressController(progressService, jobService);
+            new JobProgressController(progressService, accessService);
 
     @Test
     void snapshotChecksCurrentUserMeetingAccessBeforeReturningProgress() {
         UUID jobId = UUID.randomUUID();
+        Principal principal = () -> "owner@example.test";
         JobSnapshotDTO snapshot = new JobSnapshotDTO();
         when(progressService.getSnapshot(jobId)).thenReturn(snapshot);
 
-        assertSame(snapshot, controller.getSnapshot(jobId).getBody());
+        assertSame(snapshot, controller.getSnapshot(jobId, principal).getBody());
 
-        verify(jobService).getJobForCurrentUser(jobId);
+        verify(accessService).assertCanReadJob(jobId, principal.getName());
         verify(progressService).getSnapshot(jobId);
     }
 
     @Test
     void deniedMeetingAccessNeverReadsJobSnapshot() {
         UUID jobId = UUID.randomUUID();
-        when(jobService.getJobForCurrentUser(jobId))
-                .thenThrow(new BusinessException(org.springframework.http.HttpStatus.FORBIDDEN,
-                        "MEETING_ACCESS_DENIED", "Meeting management access denied"));
+        Principal principal = () -> "owner@example.test";
+        doThrow(new BusinessException(org.springframework.http.HttpStatus.FORBIDDEN,
+                "MEETING_ACCESS_DENIED", "Meeting management access denied"))
+                .when(accessService).assertCanReadJob(jobId, principal.getName());
 
-        assertThrows(BusinessException.class, () -> controller.getSnapshot(jobId));
+        assertThrows(BusinessException.class, () -> controller.getSnapshot(jobId, principal));
 
-        verify(jobService).getJobForCurrentUser(jobId);
+        verify(accessService).assertCanReadJob(jobId, principal.getName());
         verifyNoInteractions(progressService);
     }
 }

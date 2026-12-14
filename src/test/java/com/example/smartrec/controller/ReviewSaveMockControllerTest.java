@@ -2,7 +2,6 @@ package com.example.smartrec.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
-import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -87,8 +86,7 @@ class ReviewSaveMockControllerTest {
     String bearer;
 
     @BeforeEach void setUp() throws Exception {
-        mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(context)
-                .apply(springSecurity()).build();
+        mvc = ControllerTestMvc.forNewClient(context);
         draft = (ObjectNode) JSON.readTree(ReviewSaveMockController.SAMPLE_REQUEST);
         meetingId = UUID.fromString(draft.path("meetingId").asText());
         jobId = UUID.fromString(draft.path("jobId").asText());
@@ -171,7 +169,8 @@ class ReviewSaveMockControllerTest {
     @Test void rejectsMissingInvalidAndGuestTokens() throws Exception {
         submit(draft.toString(), null).andExpect(status().isForbidden());
         submit(draft.toString(), "Bearer invalid").andExpect(status().isUnauthorized());
-        String guest = new JwtService(KEY).generateGuestToken(UUID.randomUUID(), meetingId, new Date(System.currentTimeMillis() + 60_000));
+        String guest = new JwtService(KEY).generateGuestToken(
+                UUID.randomUUID(), meetingId, "test-passcode-hash", new Date(System.currentTimeMillis() + 60_000));
         submit(draft.toString(), "Bearer " + guest).andExpect(status().isForbidden());
         verifyNoInteractions(meetings, jobs, items);
     }
