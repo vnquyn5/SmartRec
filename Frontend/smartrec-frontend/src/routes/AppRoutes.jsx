@@ -51,7 +51,7 @@ function GuardedRouteSection({ children }) {
 
   return (
     <ErrorBoundary
-      level="page"
+      level="route"
       resetKeys={[location.pathname, location.search]}
       onNavigateHome={() => navigate("/history")}
     >
