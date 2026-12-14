@@ -791,6 +791,7 @@ def test_inprocess_model_initialization_failure_keeps_retry_contract(batch, monk
         pipeline.publish_job_ocr(
             meeting_id=str(uuid4()), job_id=str(uuid4()), video_path=batch.root / "unused.mp4",
             output_dir=batch.root / "unused-attempt", storage_client=Mock(), callback_client=Mock(),
+            registry_client=Mock(),
             backend_base_url="http://unused", internal_token="dummy-token",
             execution_id="execution", checkpoint=Mock(),
         )
@@ -807,6 +808,7 @@ def test_unconfigured_inprocess_models_keep_current_error_code(batch, monkeypatc
         pipeline.publish_job_ocr(
             meeting_id=str(uuid4()), job_id=str(uuid4()), video_path=batch.root / "unused.mp4",
             output_dir=batch.root / "unused-attempt", storage_client=Mock(), callback_client=Mock(),
+            registry_client=Mock(),
             backend_base_url="http://unused", internal_token="dummy-token",
             execution_id="execution", checkpoint=Mock(),
         )
@@ -902,7 +904,8 @@ def test_pipeline_passes_checkpoint_to_selected_runtime_and_keeps_publication_or
     with pytest.raises(RuntimeError, match="stop before publication"):
         pipeline.publish_job_ocr(meeting_id=str(uuid4()), job_id=str(uuid4()),
             video_path=batch.root / "unused.mp4", output_dir=batch.root / "unused-attempt",
-            storage_client=storage, callback_client=callback, backend_base_url="http://unused",
+            storage_client=storage, callback_client=callback, registry_client=Mock(),
+            backend_base_url="http://unused",
             internal_token="test-only", execution_id="execution", checkpoint=checkpoint)
     factory.assert_called_once_with(checkpoint=checkpoint)
     assert local.call_args.kwargs["ocr_service"] is selected

@@ -1069,10 +1069,13 @@ def process_job(job_id: str):
             heartbeat.checkpoint()
             if file_ext in {".mp4", ".mkv"}:
                 from app.services.multimodal_pipeline import publish_job_ocr
+                from app.services.artifact_registry import BackendArtifactRegistry
                 publish_job_ocr(
                     meeting_id=meeting_id, job_id=job_id, video_path=raw_input_path,
                     output_dir=Path(workspace_dir) / f"ocr_{uuid4().hex}",
                     storage_client=storage_client, callback_client=callback_client,
+                    registry_client=BackendArtifactRegistry(
+                        BACKEND_BASE_URL, INTERNAL_TOKEN, str(execution_id)),
                     backend_base_url=BACKEND_BASE_URL, internal_token=INTERNAL_TOKEN,
                     execution_id=execution_id, checkpoint=heartbeat.checkpoint,
                 )

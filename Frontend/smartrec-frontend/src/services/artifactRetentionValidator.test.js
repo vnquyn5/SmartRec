@@ -12,6 +12,7 @@ import {
   fetchArtifactVersionsWithClient,
   isValidSemVer,
   isValidSha256,
+  normalizeArtifactRecord,
   redactSensitiveObjectRef,
 } from './artifactRetentionValidator.js';
 
@@ -135,6 +136,30 @@ test('TC06: Destructive purge is BLOCKED when retention policy is not approved',
   assert.equal(guard.decision, RETENTION_PURGE_DECISION.BLOCKED);
   assert.equal(guard.allowed, false);
   assert.ok(guard.reasons.some((r) => r.includes('retention policy')));
+});
+
+test('Missing Legal Hold is UNKNOWN and blocks purge; missing retention duration stays unavailable', () => {
+  const { legalHold, legalHoldStatus } = normalizeArtifactRecord({ id: 'missing-policy' });
+  assert.equal(legalHold, null);
+  assert.equal(legalHoldStatus, 'UNKNOWN');
+
+  const guard = evaluateRetentionPurgeGuard({
+    artifact: {
+      lifecycleStatus: ARTIFACT_LIFECYCLE.TRASHED,
+      retainUntil: '2026-10-01T00:00:00Z',
+      purgeAt: '2026-11-01T00:00:00Z',
+    },
+    policyApproved: true,
+    user: { role: 'ADMIN' },
+    nowMs: FIXED_NOW_MS,
+  });
+  assert.equal(guard.allowed, false);
+  assert.ok(guard.reasons.some((reason) => reason.includes('Legal Hold')));
+
+  const snapshot = evaluateArtifactRegistrySnapshot({ items: [] });
+  assert.equal(snapshot.defaultRetentionDays, null);
+  const unapproved = evaluateArtifactRegistrySnapshot({ policyApproved: false, defaultRetentionDays: 30, items: [] });
+  assert.equal(unapproved.defaultRetentionDays, null);
 });
 
 test('TC07: Purge is BLOCKED when legalHold, ACTIVE lifecycle, or retainUntil not expired (BR02)', () => {

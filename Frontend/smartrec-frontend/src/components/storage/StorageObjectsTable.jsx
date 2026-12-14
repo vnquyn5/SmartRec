@@ -19,6 +19,7 @@ export default function StorageObjectsTable({
   orphans,
   artifactState,
   loadingArtifacts,
+  managementAvailable = false,
   onRefreshArtifacts,
   filters,
   loadingObjects,
@@ -44,6 +45,7 @@ export default function StorageObjectsTable({
     orphanList.length > 0 && selectedOrphanKeys.length === orphanList.length;
 
   const openDeletePrompt = (item) => {
+    if (!managementAvailable) return;
     setForceChecked(false);
     setPendingDelete({
       id: item.id,
@@ -59,7 +61,7 @@ export default function StorageObjectsTable({
   };
 
   const confirmDelete = async () => {
-    if (!pendingDelete) return;
+    if (!managementAvailable || !pendingDelete) return;
     const mustForce = pendingDelete.requiresForceHint ? forceChecked : false;
     const ok = await onDeleteObject(pendingDelete.id, mustForce);
     if (ok) {
@@ -83,7 +85,7 @@ export default function StorageObjectsTable({
   };
 
   const handleBulkDeleteOrphans = async () => {
-    if (selectedOrphanKeys.length === 0) return;
+    if (!managementAvailable || selectedOrphanKeys.length === 0) return;
     const ok = await onDeleteOrphans(selectedOrphanKeys);
     if (ok) {
       setSelectedOrphanKeys([]);
@@ -135,7 +137,7 @@ export default function StorageObjectsTable({
           <div className="flex items-center justify-end shrink-0">
             <button
               type="button"
-              disabled={selectedOrphanKeys.length === 0 || deletingOrphans}
+              disabled={!managementAvailable || selectedOrphanKeys.length === 0 || deletingOrphans}
               onClick={handleBulkDeleteOrphans}
               className="px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white transition"
             >
@@ -220,6 +222,7 @@ export default function StorageObjectsTable({
             <button
               type="button"
               disabled={
+                !managementAvailable ||
                 Boolean(deletingId) ||
                 (pendingDelete.requiresForceHint && !forceChecked)
               }
@@ -309,7 +312,7 @@ export default function StorageObjectsTable({
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={deletingId === item.id}
+                          disabled={!managementAvailable || deletingId === item.id}
                           onClick={() => openDeletePrompt(item)}
                           className="px-3 py-1.5 rounded-lg border border-rose-500/35 text-rose-300 hover:bg-rose-500/15 disabled:opacity-45 text-[11px] font-medium whitespace-nowrap transition"
                         >
@@ -419,7 +422,7 @@ export default function StorageObjectsTable({
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
                         type="button"
-                        disabled={deletingOrphans}
+                        disabled={!managementAvailable || deletingOrphans}
                         onClick={() => onDeleteOrphans([orphan.objectKey])}
                         className="px-3 py-1.5 rounded-lg border border-rose-500/35 text-rose-300 hover:bg-rose-500/15 disabled:opacity-45 text-[11px] whitespace-nowrap transition"
                       >

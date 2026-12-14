@@ -15,7 +15,6 @@ import {
   getOrphanObjects,
   getStorageObjects,
   getStorageOverview,
-  resetStorageMockState,
   runStorageCleanup,
 } from '../../services/storageAdminService';
 
@@ -26,6 +25,9 @@ const DEFAULT_FILTERS = {
   page: 0,
   size: 8,
 };
+
+// Storage Admin remains denyAll until the project confirms its authority contract.
+const STORAGE_MANAGEMENT_AUTHORITY_CONFIRMED = false;
 
 export default function StorageAdminPage() {
   const { user } = useAuth() || {};
@@ -40,7 +42,8 @@ export default function StorageAdminPage() {
   }));
   const [loadingArtifacts, setLoadingArtifacts] = useState(false);
 
-  const [dataSource, setDataSource] = useState('api');
+  const [dataSource, setDataSource] = useState('unavailable');
+  const managementAvailable = STORAGE_MANAGEMENT_AUTHORITY_CONFIRMED && dataSource === 'api';
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingObjects, setLoadingObjects] = useState(true);
   const [loadingOrphans, setLoadingOrphans] = useState(true);
@@ -72,6 +75,9 @@ export default function StorageAdminPage() {
       setOrphans(orphRes.data);
       setDataSource(ovRes.source);
     } catch (err) {
+      setOverview(null);
+      setOrphans([]);
+      setDataSource('unavailable');
       showNotice('error', err?.response?.data?.message || 'Không thể tải tổng quan Storage');
     } finally {
       setLoadingOverview(false);
@@ -86,6 +92,8 @@ export default function StorageAdminPage() {
       setObjectsPage(res.data);
       setDataSource(res.source);
     } catch (err) {
+      setObjectsPage(null);
+      setDataSource('unavailable');
       showNotice('error', err?.response?.data?.message || 'Không thể tải danh sách file');
     } finally {
       setLoadingObjects(false);
@@ -166,13 +174,6 @@ export default function StorageAdminPage() {
     }
   };
 
-  const handleResetDemo = async () => {
-    resetStorageMockState();
-    setLastCleanupResult(null);
-    showNotice('success', 'Đã khôi phục dữ liệu demo Storage mặc định.');
-    await refreshAll();
-  };
-
   const minioHealthy = overview?.minioConnected && overview?.bucketHealthy;
 
   return (
@@ -196,7 +197,7 @@ export default function StorageAdminPage() {
               MinIO: {minioHealthy ? 'Healthy' : 'Offline / Degraded'}
             </span>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#0d152a] text-slate-300 border border-[#1d2a49]">
-              {dataSource === 'api' ? 'Live API' : 'Local Mock Mode'}
+              {dataSource === 'api' ? 'Live API' : 'Unavailable'}
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1.5">
@@ -205,15 +206,6 @@ export default function StorageAdminPage() {
         </div>
 
         <div className="flex items-center gap-2 self-start md:self-auto">
-          {dataSource === 'local' && (
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[#1d2a49] bg-[#0b1222] text-slate-300 hover:text-white transition"
-            >
-              Reset Demo Data
-            </button>
-          )}
           <button
             type="button"
             onClick={refreshAll}
@@ -259,6 +251,7 @@ export default function StorageAdminPage() {
 
       <StorageCleanupPanel
         overview={overview}
+        managementAvailable={managementAvailable}
         runningTask={runningTask}
         lastCleanupResult={lastCleanupResult}
         onRunCleanup={handleRunCleanup}
@@ -269,6 +262,7 @@ export default function StorageAdminPage() {
         orphans={orphans}
         artifactState={artifactState}
         loadingArtifacts={loadingArtifacts}
+        managementAvailable={managementAvailable}
         onRefreshArtifacts={loadArtifactVersions}
         filters={filters}
         loadingObjects={loadingObjects}

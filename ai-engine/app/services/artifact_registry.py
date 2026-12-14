@@ -7,11 +7,20 @@ lineage and reconciliation contracts. Existing StorageClient is unchanged.
 
 import hashlib
 import json
+import time
 from dataclasses import asdict, dataclass, replace
 from typing import Callable, Protocol
+from urllib.parse import urlsplit, urlunsplit
+
+import requests
 
 
 class RegistryBlockedError(RuntimeError):
+    pass
+
+
+class RegistryRejectedError(RegistryBlockedError):
+    """A permanent Backend contract/auth response; never retry as success."""
     pass
 
 
@@ -28,6 +37,7 @@ class ArtifactIntent:
     revision: str = "1"
     parent_artifact_ids: tuple[str, ...] = ()
     owner_reference: str | None = None
+    output_identity: str | None = None
 
     def __post_init__(self):
         for name in ("meeting_id", "job_id", "stage", "output_role", "model", "model_version", "revision"):
@@ -62,6 +72,8 @@ class UploadedObject:
     bucket: str
     object_key: str
     sha256: str
+    size_bytes: int | None = None
+    mime_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +90,96 @@ class RegistryPort(Protocol):
     def resolve(self, artifact_id: str) -> ArtifactReference: ...
     def update_status(self, artifact_id: str, backend_status: str) -> None: ...
     def record_lineage(self, artifact_id: str, parent_artifact_ids: tuple[str, ...]) -> None: ...
+
+
+class BackendArtifactRegistry:
+    """Internal-token adapter for the Job-scoped Backend registration contract."""
+
+    def __init__(self, backend_base_url: str, internal_token: str, execution_id: str,
+                 *, timeout_sec: float = 10.0, max_attempts: int = 3, http_client=None):
+        parsed = urlsplit((backend_base_url or "").strip())
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.query or parsed.fragment or parsed.path.rstrip("/") not in {"", "/api/v1"}):
+            raise ValueError("Invalid Backend base URL for artifact registration")
+        if not internal_token or not internal_token.strip() or not execution_id:
+            raise RegistryBlockedError("Backend artifact registration credentials are unavailable")
+        self.url = urlunsplit((parsed.scheme, parsed.netloc,
+                               parsed.path.rstrip("/") + "/internal/artifacts/register", "", ""))
+        self.internal_token = internal_token
+        self.execution_id = str(execution_id)
+        self.timeout_sec = timeout_sec
+        self.max_attempts = max(1, min(max_attempts, 3))
+        self.http_client = http_client or requests
+
+    def register(self, intent: ArtifactIntent, uploaded: UploadedObject) -> ArtifactReference:
+        if uploaded.size_bytes is None or uploaded.size_bytes <= 0 or not uploaded.mime_type:
+            raise RegistryRejectedError("Uploaded object is missing verified size or MIME metadata")
+        if intent.owner_reference is not None:
+            raise RegistryRejectedError("Client-supplied owner references are not accepted")
+        payload = {
+            "meetingId": intent.meeting_id,
+            "jobId": intent.job_id,
+            "idempotencyKey": intent.idempotency_key,
+            "stage": intent.stage,
+            "outputRole": intent.output_role,
+            "model": intent.model,
+            "modelVersion": intent.model_version,
+            "inputIdentities": list(intent.input_identities),
+            "revision": intent.revision,
+            "outputIdentity": intent.output_identity,
+            "parentArtifactIds": list(intent.parent_artifact_ids),
+            "sha256": uploaded.sha256,
+            "bucket": uploaded.bucket,
+            "objectKey": uploaded.object_key,
+            "sizeBytes": uploaded.size_bytes,
+            "mimeType": uploaded.mime_type,
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "X-Internal-Token": self.internal_token,
+            "X-Execution-Id": self.execution_id,
+        }
+        for attempt in range(self.max_attempts):
+            try:
+                response = self.http_client.post(
+                    self.url, json=payload, headers=headers, timeout=self.timeout_sec)
+                if 200 <= response.status_code < 300:
+                    return self._parse_ack(response, intent, uploaded)
+                if 400 <= response.status_code < 500 and response.status_code not in {408, 429}:
+                    raise RegistryRejectedError(
+                        f"Backend rejected artifact registration (HTTP {response.status_code})")
+            except RegistryRejectedError:
+                raise
+            except requests.RequestException:
+                pass
+            if attempt + 1 < self.max_attempts:
+                time.sleep(min(2 ** attempt, 5))
+        raise TimeoutError("Backend artifact registration did not acknowledge the artifact")
+
+    def _parse_ack(self, response, intent: ArtifactIntent, uploaded: UploadedObject) -> ArtifactReference:
+        try:
+            body = response.json()
+            ack = ArtifactReference(
+                str(body["artifactId"]), str(body["meetingId"]), str(body["jobId"]),
+                UploadedObject(
+                    str(body["bucket"]), str(body["objectKey"]), str(body["sha256"]),
+                    int(body["sizeBytes"]), str(body["mimeType"])))
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise RegistryRejectedError("Backend artifact acknowledgement is malformed") from exc
+        if (not ack.artifact_id or ack.meeting_id != intent.meeting_id or ack.job_id != intent.job_id
+                or ack.object != uploaded):
+            raise RegistryRejectedError("Backend artifact acknowledgement does not match the request")
+        return ack
+
+    def resolve(self, artifact_id: str) -> ArtifactReference:
+        raise RegistryRejectedError("Artifact resolution is not exposed by the current Backend contract")
+
+    def update_status(self, artifact_id: str, backend_status: str) -> None:
+        raise RegistryRejectedError("Artifact lifecycle mutation is blocked pending policy and authority")
+
+    def record_lineage(self, artifact_id: str, parent_artifact_ids: tuple[str, ...]) -> None:
+        raise RegistryRejectedError("Artifact lineage mutation is not exposed by the current Backend contract")
 
 
 class BlockedRegistry:
@@ -155,6 +257,8 @@ def _validate_checkpoint(state: PublicationCheckpoint) -> None:
             raise ValueError("Storage ACK needs bucket and object key")
         if state.uploaded.sha256 != state.intent.content_sha256:
             raise ValueError("Uploaded content differs from artifact intent")
+        if state.uploaded.size_bytes is not None and state.uploaded.size_bytes < 0:
+            raise ValueError("Storage ACK size must be non-negative")
     if state.registry_ack:
         ack = state.registry_ack
         if (not ack.artifact_id or ack.object != state.uploaded or
@@ -192,6 +296,10 @@ def register_uploaded_output(
                 registry.record_lineage(state.registry_ack.artifact_id, state.intent.parent_artifact_ids)
             state = replace(state, lineage_ack=True)
         state = replace(state, reconciliation_required=False, last_error=None)
+    except RegistryRejectedError:
+        # Preserve the uploaded checkpoint, but do not downgrade a permanent
+        # auth/scope/identity rejection into a retryable success-like state.
+        raise
     except Exception as exc:
         # Registration/lineage may have committed before a timeout. Never claim
         # rollback or remove shared source/output objects on this ambiguous path.

@@ -3,6 +3,7 @@ import { CLEANUP_TASK_TYPES, formatBytes } from '../../services/storageAdminServ
 
 export default function StorageCleanupPanel({
   overview,
+  managementAvailable = false,
   runningTask,
   lastCleanupResult,
   onRunCleanup,
@@ -60,11 +61,14 @@ export default function StorageCleanupPanel({
           <p className="text-xs text-slate-400 mt-0.5">
             Kích hoạt dọn dẹp rác lưu trữ an toàn — không chạm tới file <code className="text-[#38bdf8]">UPLOADED</code> đang hoạt động.
           </p>
+          {!managementAvailable && (
+            <p className="text-[11px] text-amber-300 mt-1">API quản trị Storage chưa khả dụng; thao tác dọn dẹp đang bị khóa.</p>
+          )}
         </div>
 
         <button
           type="button"
-          disabled={Boolean(runningTask) || totalPendingGarbage === 0}
+          disabled={!managementAvailable || Boolean(runningTask) || totalPendingGarbage === 0}
           onClick={() => setConfirmTask({ taskType: CLEANUP_TASK_TYPES.ALL_SAFE, label: 'toàn bộ 4 tác vụ dọn dẹp an toàn' })}
           className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-45 disabled:cursor-not-allowed text-white transition shadow-sm self-start md:self-auto"
         >
@@ -146,7 +150,7 @@ export default function StorageCleanupPanel({
                 </span>
                 <button
                   type="button"
-                  disabled={Boolean(runningTask) || task.count === 0}
+                  disabled={!managementAvailable || Boolean(runningTask) || task.count === 0}
                   onClick={() => setConfirmTask({ taskType: task.taskType, label: task.title })}
                   className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[#13203d] hover:bg-[#1e325c] text-[#38bdf8] disabled:opacity-40 disabled:cursor-not-allowed transition"
                 >

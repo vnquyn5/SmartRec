@@ -7,8 +7,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.services.artifact_registry import (
-    ArtifactIntent, ArtifactReference, BlockedRegistry, PublicationCheckpoint,
-    RegistryBlockedError, UploadedObject, register_uploaded_output,
+    ArtifactIntent, ArtifactReference, BackendArtifactRegistry, BlockedRegistry,
+    PublicationCheckpoint, RegistryBlockedError, RegistryRejectedError,
+    UploadedObject, register_uploaded_output,
 )
 from app.services.storage_client import StorageClient
 
@@ -64,6 +65,7 @@ def test_stable_key_does_not_depend_on_attempt_or_input_order(state):
     {"job_id": "other-job"}, {"stage": "another-stage"}, {"output_role": "another-output"},
     {"revision": "2"}, {"model_version": "next-model"},
     {"input_identities": ("video:sha256:other",)}, {"content_sha256": "a" * 64},
+    {"output_identity": "slide-2"},
 ])
 def test_new_output_identity_changes_key(state, change):
     assert replace(state.intent, **change).idempotency_key != state.intent.idempotency_key
@@ -238,3 +240,119 @@ def test_unknown_upload_outcome_cannot_silently_allocate_another_key(state):
         "timeout", bucket="test-bucket", object_key="allocated-key")
     with pytest.raises(ValueError, match="Reconcile"):
         pending.upload_succeeded(replace(state.uploaded, object_key="new-random-key"))
+
+
+def test_backend_adapter_posts_scoped_registration_and_validates_ack():
+    from uuid import uuid4
+
+    meeting_id, job_id = str(uuid4()), str(uuid4())
+    digest = hashlib.sha256(b"output").hexdigest()
+    intent = ArtifactIntent(meeting_id, job_id, "OCR", "normalized-ocr", "paddleocr", "3.7.0",
+                            (digest,), digest)
+    uploaded = UploadedObject(
+        "smartrec-media", f"meetings/{meeting_id}/jobs/{job_id}/ocr.postprocessed.{digest}.json",
+        digest, 6, "application/json")
+    response = MagicMock(status_code=200)
+    response.json.return_value = {
+        "artifactId": str(uuid4()), "meetingId": meeting_id, "jobId": job_id,
+        "bucket": uploaded.bucket, "objectKey": uploaded.object_key, "sha256": uploaded.sha256,
+        "sizeBytes": uploaded.size_bytes, "mimeType": uploaded.mime_type,
+    }
+    http = MagicMock()
+    http.post.return_value = response
+    adapter = BackendArtifactRegistry(
+        "http://backend:8082/api/v1", "internal-secret", str(uuid4()), http_client=http)
+
+    ack = adapter.register(intent, uploaded)
+
+    assert ack.artifact_id == response.json.return_value["artifactId"]
+    args, kwargs = http.post.call_args
+    assert args == ("http://backend:8082/api/v1/internal/artifacts/register",)
+    assert kwargs["headers"] == {
+        "Content-Type": "application/json", "X-Internal-Token": "internal-secret",
+        "X-Execution-Id": adapter.execution_id,
+    }
+    assert kwargs["json"]["idempotencyKey"] == intent.idempotency_key
+    assert kwargs["json"]["sha256"] == digest
+    assert "ownerReference" not in kwargs["json"]
+    assert kwargs["json"]["outputIdentity"] is None
+
+
+def test_backend_adapter_never_retries_permanent_authority_rejection():
+    digest = hashlib.sha256(b"output").hexdigest()
+    intent = ArtifactIntent("meeting", "job", "OCR", "normalized-ocr", "paddleocr", "3.7.0",
+                            (digest,), digest)
+    uploaded = UploadedObject("smartrec-media", "key", digest, 6, "application/json")
+    http = MagicMock()
+    http.post.return_value = MagicMock(status_code=403)
+    adapter = BackendArtifactRegistry("http://backend", "internal-secret", "execution", http_client=http)
+
+    with pytest.raises(RegistryRejectedError, match="HTTP 403"):
+        adapter.register(intent, uploaded)
+    assert http.post.call_count == 1
+
+
+def test_backend_adapter_retries_transient_failure_and_reuses_same_identity(monkeypatch):
+    import requests
+    from uuid import uuid4
+
+    digest = hashlib.sha256(b"output").hexdigest()
+    meeting_id, job_id = str(uuid4()), str(uuid4())
+    intent = ArtifactIntent(meeting_id, job_id, "OCR", "normalized-ocr", "paddleocr", "3.7.0",
+                            (digest,), digest)
+    uploaded = UploadedObject("smartrec-media", "key", digest, 6, "application/json")
+    response = MagicMock(status_code=200)
+    response.json.return_value = {
+        "artifactId": str(uuid4()), "meetingId": meeting_id, "jobId": job_id,
+        "bucket": uploaded.bucket, "objectKey": uploaded.object_key, "sha256": digest,
+        "sizeBytes": 6, "mimeType": "application/json",
+    }
+    http = MagicMock()
+    http.post.side_effect = [requests.Timeout("slow"), response]
+    sleeps = []
+    monkeypatch.setattr("app.services.artifact_registry.time.sleep", sleeps.append)
+    adapter = BackendArtifactRegistry("http://backend", "internal-secret", "execution", http_client=http)
+
+    adapter.register(intent, uploaded)
+
+    assert http.post.call_count == 2
+    assert http.post.call_args_list[0].kwargs["json"] == http.post.call_args_list[1].kwargs["json"]
+    assert sleeps == [1]
+
+
+def test_backend_adapter_rejects_acknowledgement_for_different_job():
+    from uuid import uuid4
+
+    digest = hashlib.sha256(b"output").hexdigest()
+    meeting_id, job_id = str(uuid4()), str(uuid4())
+    intent = ArtifactIntent(meeting_id, job_id, "OCR", "normalized-ocr", "paddleocr", "3.7.0",
+                            (digest,), digest)
+    uploaded = UploadedObject("smartrec-media", "key", digest, 6, "application/json")
+    response = MagicMock(status_code=200)
+    response.json.return_value = {
+        "artifactId": str(uuid4()), "meetingId": meeting_id, "jobId": str(uuid4()),
+        "bucket": uploaded.bucket, "objectKey": uploaded.object_key, "sha256": digest,
+        "sizeBytes": 6, "mimeType": uploaded.mime_type,
+    }
+    http = MagicMock()
+    http.post.return_value = response
+    adapter = BackendArtifactRegistry("http://backend", "internal-secret", "execution", http_client=http)
+
+    with pytest.raises(RegistryRejectedError, match="does not match"):
+        adapter.register(intent, uploaded)
+
+
+def test_storage_existing_object_verification_hashes_bytes_without_writing(tmp_path):
+    source = tmp_path / "source.json"
+    source.write_bytes(b"output")
+    response = MagicMock()
+    response.read.side_effect = [b"output", b""]
+    client = MagicMock()
+    client.get_object.return_value = response
+    storage = StorageClient(client=client, bucket="test-bucket")
+
+    assert storage.object_matches_file("existing-key", source) is True
+    client.get_object.assert_called_once_with("test-bucket", "existing-key")
+    client.fput_object.assert_not_called()
+    response.close.assert_called_once()
+    response.release_conn.assert_called_once()

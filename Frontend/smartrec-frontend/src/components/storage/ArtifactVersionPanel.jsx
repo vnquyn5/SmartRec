@@ -130,7 +130,11 @@ export default function ArtifactVersionPanel({
             </span>
             <span className="text-[10px] font-mono text-slate-400">
               Bucket: {snapshot?.bucketName || 'smartrec-media'} · Retention mặc định:{' '}
-              {snapshot?.defaultRetentionDays ?? 30} ngày
+              {!snapshot?.policyApproved
+                ? 'Chưa được xác nhận'
+                : snapshot?.defaultRetentionDays == null
+                  ? 'Chưa xác định'
+                  : `${snapshot.defaultRetentionDays} ngày`}
             </span>
           </div>
           <p className="text-[11px] text-slate-400">
@@ -343,9 +347,14 @@ export default function ArtifactVersionPanel({
                         >
                           {item.lifecycleStatus}
                         </span>
-                        {item.legalHold && (
+                        {item.legalHoldStatus === 'ACTIVE' && (
                           <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/35">
                             Legal Hold
+                          </span>
+                        )}
+                        {item.legalHoldStatus === 'UNKNOWN' && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-500/15 text-slate-300 border border-slate-500/35">
+                            Legal Hold chưa xác định
                           </span>
                         )}
                       </div>

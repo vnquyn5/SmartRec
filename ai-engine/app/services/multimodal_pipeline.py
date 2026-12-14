@@ -7,17 +7,161 @@ and sends fenced metadata callbacks; neither function invokes an LLM.
 """
 
 import json
+import hashlib
 import logging
+import os
+import tempfile
 import time
 from pathlib import Path
 
-from app.core.path_security import get_workspace_root
+from app.core.path_security import get_workspace_root, validate_safe_write_path
 from app.schemas.stt_schemas import TranscriptPayload
-from app.services.artifact_provenance import capture_local_source, verify_local_source
+from app.services.artifact_provenance import capture_local_source, verify_local_source, workspace_file
 from app.services.multimodal_context import build_local_context
 from app.services.ocr_postprocessor import OCRPostProcessor
 
 logger = logging.getLogger("smartrec.multimodal")
+
+
+def _artifact_checkpoint_path(root: Path, output_dir: Path, idempotency_key: str) -> Path:
+    """Use a durable job-local checkpoint, rejecting symlinked workspace paths."""
+    root = root.resolve(strict=True)
+    job_dir = Path(output_dir).absolute().parent
+    try:
+        relative = job_dir.relative_to(root)
+    except ValueError as exc:
+        raise PermissionError("Artifact checkpoint must remain in the job workspace") from exc
+    if ".." in relative.parts:
+        raise PermissionError("Artifact checkpoint path traversal is not allowed")
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise PermissionError("Artifact checkpoint symlinks are not allowed")
+    if not job_dir.is_dir():
+        raise FileNotFoundError("Job workspace is unavailable for artifact checkpoints")
+    checkpoint_dir = job_dir / ".artifact_registry"
+    if checkpoint_dir.is_symlink():
+        raise PermissionError("Artifact checkpoint directory cannot be a symlink")
+    checkpoint_dir.mkdir(exist_ok=True)
+    filename = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest() + ".json"
+    checkpoint_path = checkpoint_dir / filename
+    if checkpoint_path.is_symlink():
+        raise PermissionError("Artifact checkpoint file cannot be a symlink")
+    return validate_safe_write_path(checkpoint_path)
+
+
+def _save_artifact_checkpoint(root: Path, path: Path, state) -> None:
+    """Atomically persist retry state before/after external storage and BE calls."""
+    from app.services.artifact_registry import PublicationCheckpoint
+
+    if not isinstance(state, PublicationCheckpoint):
+        raise TypeError("Expected a publication checkpoint")
+    validate_safe_write_path(path)
+    fd, temporary_name = tempfile.mkstemp(prefix=".artifact-", suffix=".json", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(state.to_dict(), stream, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+
+def _load_artifact_checkpoint(root: Path, path: Path):
+    from app.services.artifact_registry import PublicationCheckpoint
+
+    relative = path.relative_to(root).as_posix()
+    safe_path = workspace_file(root, relative)
+    return PublicationCheckpoint.from_dict(json.loads(safe_path.read_text(encoding="utf-8")))
+
+
+def _publish_registry_artifact(
+    *, root: Path, output_dir: Path, source, object_key: str, mime_type: str,
+    stage: str, output_role: str, model: str, model_version: str,
+    input_identities: tuple[str, ...], output_identity: str | None,
+    storage_client, registry_client,
+):
+    from app.services.artifact_registry import (
+        ArtifactIntent, PublicationCheckpoint, RegistryRejectedError,
+        UploadedObject, register_uploaded_output,
+    )
+    from app.workers.processing_errors import NonRetryableProcessingError, RetryableProcessingError
+
+    local_path = workspace_file(root, source.workspace_path)
+    size_bytes = local_path.stat().st_size
+    intent = ArtifactIntent(
+        meeting_id=source.meeting_id,
+        job_id=source.job_id,
+        stage=stage,
+        output_role=output_role,
+        model=model,
+        model_version=model_version,
+        input_identities=tuple(sorted(set(input_identities))),
+        content_sha256=source.sha256,
+        revision="1",
+        parent_artifact_ids=(),
+        owner_reference=None,
+        output_identity=output_identity,
+    )
+    uploaded = UploadedObject(storage_client.bucket, object_key, source.sha256, size_bytes, mime_type)
+    checkpoint_path = _artifact_checkpoint_path(root, output_dir, intent.idempotency_key)
+
+    if checkpoint_path.exists():
+        state = _load_artifact_checkpoint(root, checkpoint_path)
+        if state.intent != intent or state.attempted_bucket not in {None, uploaded.bucket} \
+                or state.attempted_object_key not in {None, uploaded.object_key}:
+            raise NonRetryableProcessingError(
+                "ARTIFACT_CHECKPOINT_IDENTITY_CONFLICT", "Stored artifact checkpoint does not match this output")
+    else:
+        state = PublicationCheckpoint(intent)
+
+    save = lambda current: _save_artifact_checkpoint(root, checkpoint_path, current)
+    if state.uploaded is None:
+        if state.attempted_bucket is None:
+            state = state.upload_failed("upload pending", bucket=uploaded.bucket, object_key=uploaded.object_key)
+            save(state)
+        try:
+            if storage_client.object_exists(object_key):
+                if not storage_client.object_matches_file(object_key, local_path):
+                    raise NonRetryableProcessingError(
+                        "ARTIFACT_OBJECT_KEY_CONFLICT", "Existing object bytes differ from this artifact")
+            else:
+                storage_client.upload_file(str(local_path), object_key)
+            state = state.upload_succeeded(uploaded)
+            save(state)
+        except NonRetryableProcessingError as exc:
+            state = state.upload_failed(str(exc), bucket=uploaded.bucket, object_key=uploaded.object_key)
+            save(state)
+            raise
+        except Exception as exc:
+            state = state.upload_failed(type(exc).__name__, bucket=uploaded.bucket, object_key=uploaded.object_key)
+            save(state)
+            if isinstance(exc, RetryableProcessingError):
+                raise
+            if isinstance(exc, NonRetryableProcessingError):
+                raise
+            raise RetryableProcessingError(
+                "ARTIFACT_UPLOAD_RECONCILIATION_REQUIRED", error_code="ARTIFACT_UPLOAD_RECONCILIATION_REQUIRED"
+            ) from exc
+
+    try:
+        state = register_uploaded_output(state, registry_client, save)
+    except RegistryRejectedError as exc:
+        raise NonRetryableProcessingError("ARTIFACT_REGISTRY_REJECTED", str(exc)) from exc
+    if state.reconciliation_required:
+        raise RetryableProcessingError(
+            "ARTIFACT_REGISTRY_RECONCILIATION_REQUIRED",
+            error_code="ARTIFACT_REGISTRY_RECONCILIATION_REQUIRED",
+        )
+    return state.registry_ack
 
 
 def run_local_multimodal(
@@ -118,7 +262,7 @@ def run_local_multimodal(
 
 def publish_job_ocr(
     *, meeting_id, job_id, video_path, output_dir, storage_client,
-    callback_client, backend_base_url, internal_token, execution_id,
+    callback_client, registry_client, backend_base_url, internal_token, execution_id,
     checkpoint, ocr_service=None,
 ):
     """Persist verified OCR before LLM; failures retain STT via worker retry policy.
@@ -279,17 +423,30 @@ def publish_job_ocr(
             slide_id = str(uuid5(NAMESPACE_URL, f"{prefix}/{timestamp}"))
             pending.append((source, {
                 "slideId": slide_id, "meetingId": meeting_id, "jobId": job_id,
-                "timestampMs": timestamp, "objectKey": f"{prefix}/{slide_id}.jpg",
+            "timestampMs": timestamp, "objectKey": f"{prefix}/{slide_id}-{source.sha256}.jpg",
                 "ocrText": slide["normalized_text"], "keywords": [],
             }))
     checkpoint()
-    storage_client.upload_file(
-        str(workspace_file(root, result["ocr_source"].workspace_path)),
-        f"{prefix}/ocr.postprocessed.json",
+    video_identity = video_source.sha256
+    manifest_identity = result["keyframe_source"].sha256
+    _publish_registry_artifact(
+        root=root, output_dir=Path(output_dir), source=result["ocr_source"],
+        object_key=f"{prefix}/ocr.postprocessed.{result['ocr_source'].sha256}.json",
+        mime_type="application/json", stage="OCR", output_role="normalized-ocr",
+        model="paddleocr", model_version="3.7.0",
+        input_identities=(video_identity, manifest_identity), output_identity=None,
+        storage_client=storage_client, registry_client=registry_client,
     )
     for source, metadata in pending:
         checkpoint()
-        storage_client.upload_file(str(workspace_file(root, source.workspace_path)), metadata["objectKey"])
+        _publish_registry_artifact(
+            root=root, output_dir=Path(output_dir), source=source,
+            object_key=metadata["objectKey"], mime_type="image/jpeg",
+            stage="OCR", output_role="keyframe-image", model="ffmpeg-opencv-keyframe",
+            model_version="manifest-1.1", input_identities=(video_identity, manifest_identity),
+            output_identity=metadata["slideId"], storage_client=storage_client,
+            registry_client=registry_client,
+        )
         checkpoint()
         callback_client.send_ocr_metadata(
             backend_base_url, metadata, internal_token=internal_token,

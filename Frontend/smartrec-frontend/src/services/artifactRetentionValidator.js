@@ -107,7 +107,10 @@ export function normalizeArtifactRecord(raw) {
     baselineChecksumSha256: normalizeHashToken(raw.baselineChecksumSha256),
     sizeBytes: Number.isFinite(sizeValue) && sizeValue >= 0 ? sizeValue : 0,
     lifecycleStatus,
-    legalHold: Boolean(raw.legalHold),
+    legalHold: typeof raw.legalHold === 'boolean' ? raw.legalHold : null,
+    legalHoldStatus: typeof raw.legalHold === 'boolean'
+      ? (raw.legalHold ? 'ACTIVE' : 'CLEAR')
+      : 'UNKNOWN',
     retainUntil: raw.retainUntil || null,
     purgeAt: raw.purgeAt || null,
     linkedJobId: redactSensitiveObjectRef(raw.linkedJobId),
@@ -293,8 +296,10 @@ export function evaluateRetentionPurgeGuard({
     reasons.push('Chưa có retention policy được phê duyệt — chặn mọi thao tác xóa vĩnh viễn.');
   }
 
-  if (artifact.legalHold || artifact.lifecycleStatus === ARTIFACT_LIFECYCLE.PINNED_BASELINE) {
+  if (artifact.legalHoldStatus === 'ACTIVE' || artifact.lifecycleStatus === ARTIFACT_LIFECYCLE.PINNED_BASELINE) {
     reasons.push('Artifact đang được khóa bảo vệ (Legal Hold / Pinned Baseline).');
+  } else if (artifact.legalHoldStatus === 'UNKNOWN') {
+    reasons.push('Chưa xác định trạng thái Legal Hold — giữ artifact ở trạng thái được bảo vệ.');
   }
 
   if (artifact.lifecycleStatus === ARTIFACT_LIFECYCLE.PURGED) {
@@ -338,7 +343,7 @@ export function evaluateArtifactRegistrySnapshot(
       bucketName: 'smartrec-media',
       policyApproved: false,
       policyVersion: null,
-      defaultRetentionDays: 30,
+      defaultRetentionDays: null,
       items: [],
       counts: {
         total: 0,
@@ -355,7 +360,9 @@ export function evaluateArtifactRegistrySnapshot(
   const policyApproved = Boolean(rawSnapshot.policyApproved);
   const retentionDays = Number(rawSnapshot.defaultRetentionDays);
   const defaultRetentionDays =
-    Number.isFinite(retentionDays) && retentionDays > 0 ? Math.floor(retentionDays) : 30;
+    policyApproved && Number.isFinite(retentionDays) && retentionDays > 0
+      ? Math.floor(retentionDays)
+      : null;
 
   const counts = {
     total: 0,

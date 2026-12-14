@@ -8,7 +8,31 @@ import pytest
 from app.services import multimodal_pipeline as pipeline
 from app.services.artifact_provenance import capture_local_source
 from app.services.callback_client import CallbackClient
+from app.services.artifact_registry import ArtifactReference
 from app.workers.processing_errors import RetryableProcessingError, NonRetryableProcessingError
+
+
+class MemoryArtifactRegistry:
+    """Explicit test fake; production publication uses the internal Backend adapter."""
+    def __init__(self):
+        self.rows = {}
+
+    def register(self, intent, uploaded):
+        current = self.rows.get(intent.idempotency_key)
+        if current is None:
+            current = ArtifactReference(
+                f"fixture-{len(self.rows)}", intent.meeting_id, intent.job_id, uploaded)
+            self.rows[intent.idempotency_key] = current
+        return current
+
+    def resolve(self, artifact_id):
+        return next(row for row in self.rows.values() if row.artifact_id == artifact_id)
+
+    def update_status(self, artifact_id, backend_status):
+        raise AssertionError("Lifecycle operations are not part of OCR publication")
+
+    def record_lineage(self, artifact_id, parent_artifact_ids):
+        raise AssertionError("OCR publication has no parent artifacts")
 
 
 def fixture_job(tmp_path, monkeypatch, statuses=("SUCCESS",), failure_code="OCR_INFERENCE_FAILED"):
@@ -61,8 +85,12 @@ def fixture_job(tmp_path, monkeypatch, statuses=("SUCCESS",), failure_code="OCR_
     monkeypatch.setattr(pipeline, "run_local_multimodal", Mock(return_value={
         "ocr_source": ocr_source, "keyframe_source": manifest_source,
     }))
+    storage = Mock()
+    storage.bucket = "test-bucket"
+    storage.object_exists.return_value = False
     return dict(meeting_id=meeting, job_id=job, video_path=video_path,
-                output_dir=tmp_path / "output", storage_client=Mock(), callback_client=Mock(),
+                output_dir=tmp_path / "output", storage_client=storage, callback_client=Mock(),
+                registry_client=MemoryArtifactRegistry(),
                 backend_base_url="http://backend/api/v1", internal_token="test-token",
                 execution_id=str(uuid4()), checkpoint=Mock(), ocr_service=Mock())
 
@@ -80,17 +108,22 @@ def test_one_and_multiple_recognized_keyframes_publish_deterministic_metadata(tm
         pipeline.publish_job_ocr(**args)
         second = [call.args[1] for call in args["callback_client"].send_ocr_metadata.call_args_list][count * 2:]
         assert first == second
+        assert args["storage_client"].upload_file.call_count == 1 + count * 2
+        assert len(args["registry_client"].rows) == 1 + count * 2
 
 
 def test_valid_empty_manifest_persists_empty_artifact_without_fake_callback(tmp_path, monkeypatch):
     args = fixture_job(tmp_path, monkeypatch, ())
     assert pipeline.publish_job_ocr(**args) == 0
     args["storage_client"].upload_file.assert_called_once()
-    assert args["storage_client"].upload_file.call_args.args[1].endswith("ocr.postprocessed.json")
+    assert "ocr.postprocessed." in args["storage_client"].upload_file.call_args.args[1]
+    assert args["storage_client"].upload_file.call_args.args[1].endswith(".json")
     uploaded_artifact = json.loads(Path(args["storage_client"].upload_file.call_args.args[0]).read_text())
     assert uploaded_artifact["ocr_status"] == "NO_SLIDES_DETECTED"
     assert uploaded_artifact["slides"] == []
     args["callback_client"].send_ocr_metadata.assert_not_called()
+    assert len(args["registry_client"].rows) == 1
+    assert len(list((tmp_path / ".artifact_registry").glob("*.json"))) == 1
 
 
 @pytest.mark.parametrize("statuses", [("NO_TEXT_DETECTED",), ("NO_TEXT_DETECTED", "NO_TEXT_DETECTED")])
@@ -172,6 +205,36 @@ def test_lease_loss_after_upload_prevents_metadata(tmp_path, monkeypatch):
     args["checkpoint"].side_effect = [None, None, None, Lost()]
     with pytest.raises(Lost):
         pipeline.publish_job_ocr(**args)
+    args["callback_client"].send_ocr_metadata.assert_not_called()
+
+
+def test_registry_timeout_keeps_uploaded_object_and_durable_checkpoint(tmp_path, monkeypatch):
+    from app.services.artifact_registry import BlockedRegistry
+
+    args = fixture_job(tmp_path, monkeypatch, ())
+    args["registry_client"] = BlockedRegistry()
+    with pytest.raises(RetryableProcessingError, match="ARTIFACT_REGISTRY_RECONCILIATION_REQUIRED"):
+        pipeline.publish_job_ocr(**args)
+    args["storage_client"].upload_file.assert_called_once()
+    args["callback_client"].send_ocr_metadata.assert_not_called()
+    checkpoint_files = list((tmp_path / ".artifact_registry").glob("*.json"))
+    assert len(checkpoint_files) == 1
+    checkpoint = json.loads(checkpoint_files[0].read_text())
+    assert checkpoint["uploaded"]["object_key"].endswith(".json")
+    assert checkpoint["registry_ack"] is None
+    assert checkpoint["reconciliation_required"] is True
+
+
+def test_existing_different_object_bytes_are_never_overwritten(tmp_path, monkeypatch):
+    args = fixture_job(tmp_path, monkeypatch, ())
+    args["storage_client"].object_exists.return_value = True
+    args["storage_client"].object_matches_file.return_value = False
+
+    with pytest.raises(NonRetryableProcessingError) as caught:
+        pipeline.publish_job_ocr(**args)
+
+    assert caught.value.error_code == "ARTIFACT_OBJECT_KEY_CONFLICT"
+    args["storage_client"].upload_file.assert_not_called()
     args["callback_client"].send_ocr_metadata.assert_not_called()
 
 

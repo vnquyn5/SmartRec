@@ -74,6 +74,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/jobs/*/snapshot").authenticated()
                 .requestMatchers("/jobs/*/callback").permitAll()
                 .requestMatchers(HttpMethod.POST, "/internal/jobs/*/ai-result").permitAll()
+                .requestMatchers(HttpMethod.POST, "/internal/artifacts/register").permitAll()
                 .requestMatchers(HttpMethod.POST, "/internal/stt/callback").permitAll()
                 .requestMatchers(HttpMethod.POST, "/internal/ai-usage").permitAll()
                 .requestMatchers(HttpMethod.POST, "/jobs/*/heartbeat").permitAll()

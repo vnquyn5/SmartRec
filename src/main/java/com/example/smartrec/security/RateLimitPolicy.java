@@ -26,7 +26,8 @@ public final class RateLimitPolicy {
             "/jobs/{id:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}}");
     private static final List<PathPattern> WORKER_TRIMMED_TOKEN = paths(
             "/jobs/{id}/callback", "/jobs/{id}/heartbeat", "/internal/jobs/{id}/ai-result");
-    private static final List<PathPattern> WORKER_EXACT_TOKEN = paths("/internal/ai-usage", "/meetings/{id}/slides/metadata");
+    private static final List<PathPattern> WORKER_EXACT_TOKEN = paths(
+            "/internal/ai-usage", "/internal/artifacts/register", "/meetings/{id}/slides/metadata");
     private static final PathPattern STT_CALLBACK = pattern("/internal/stt/callback");
 
     static final Quota GENERAL = new Quota(10);

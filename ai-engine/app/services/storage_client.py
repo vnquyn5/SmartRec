@@ -1,4 +1,5 @@
 import logging
+import hashlib
 from pathlib import Path
 
 from minio import Minio
@@ -189,7 +190,6 @@ class StorageClient:
             )
             self._handle_storage_error(exc, "stat")
             raise
-
         except Exception as exc:
             logger.error(
                 "Object check failed: bucket=%s, key=%s, error=%s",
@@ -199,3 +199,42 @@ class StorageClient:
             )
             self._handle_storage_error(exc, "stat")
             raise
+
+    def object_matches_file(self, object_key: str, source_path: str | Path) -> bool:
+        """Compare an existing object byte-for-byte without overwriting it."""
+        if not object_key or not object_key.strip():
+            raise ValueError("object_key must not be empty")
+        source = Path(source_path)
+        if not source.is_file():
+            raise FileNotFoundError(f"Source file does not exist: {source}")
+
+        digest = hashlib.sha256()
+        size = 0
+        response = None
+        try:
+            response = self.client.get_object(self.bucket, object_key)
+            for chunk in iter(lambda: response.read(1024 * 1024), b""):
+                digest.update(chunk)
+                size += len(chunk)
+        except S3Error as exc:
+            if exc.code in {"NoSuchKey", "NoSuchObject", "NotFound"}:
+                return False
+            self._handle_storage_error(exc, "verify")
+            raise
+        except Exception as exc:
+            self._handle_storage_error(exc, "verify")
+            raise
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                finally:
+                    response.release_conn()
+
+        local_digest = hashlib.sha256()
+        local_size = 0
+        with source.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                local_digest.update(chunk)
+                local_size += len(chunk)
+        return size == local_size and digest.digest() == local_digest.digest()
