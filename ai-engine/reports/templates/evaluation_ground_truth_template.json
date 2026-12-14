@@ -1,0 +1,67 @@
+{
+  "template_schema": "smartrec.evaluation.ground-truth-template.v1",
+  "sample_id": null,
+  "input_type": null,
+  "source_provenance": {
+    "source_record_reference": null,
+    "media_sha256": null,
+    "provenance_status": "UNVERIFIED",
+    "language": null,
+    "duration_ms": null
+  },
+  "approvals": {
+    "internal_benchmark": "UNKNOWN",
+    "external_provider": "UNKNOWN",
+    "training": "UNKNOWN",
+    "retention_and_storage": "UNKNOWN",
+    "generated_report_sharing": "UNKNOWN",
+    "policy_owner_reference": null,
+    "scope_and_expiry": null
+  },
+  "annotation_status": "NONE",
+  "ground_truth_kinds": [],
+  "transcript": {
+    "reference_text": null,
+    "language": null,
+    "normalization_policy_id": "WP04_NFKC_CASEFOLD_WHITESPACE_TOKENS",
+    "policy_confirmation_status": "PENDING_QA_BA_REVIEW",
+    "segments": []
+  },
+  "speaker_annotations": {
+    "segments": [],
+    "overlap_annotations": [],
+    "metric_overlap_policy": "REJECT_CURRENT_DER_ZERO_COLLAR"
+  },
+  "ocr_annotations": {
+    "frames": [],
+    "aggregation_policy": null
+  },
+  "summary_review": {
+    "generated_output_sha256": null,
+    "reviewer_reference": null,
+    "label_source": "NONE",
+    "rating_scale": "INTEGER_1_TO_5; dimension anchors require an approved reviewer guideline",
+    "ratings": {
+      "factual_correctness": null,
+      "coverage": null,
+      "unsupported_claims": null,
+      "evidence_consistency": null,
+      "clarity": null
+    },
+    "review_notes_reference": null
+  },
+  "action_items": [],
+  "annotation_provenance": {
+    "annotation_protocol_version": null,
+    "annotator_role": null,
+    "reviewer_role": null,
+    "validated_at_utc": null,
+    "validation_status": "NOT_VALIDATED"
+  },
+  "template_notes": [
+    "This file is blank; it contains no ground truth or approval.",
+    "An empty action_items list is a valid label only after a reviewer confirms that no action items exist.",
+    "Do not set VALIDATED_GROUND_TRUTH until references and annotations pass QA.",
+    "Do not infer external-provider, training, retention, or report-sharing permission from internal benchmark approval."
+  ]
+}

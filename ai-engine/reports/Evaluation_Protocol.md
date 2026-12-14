@@ -2,19 +2,19 @@
 
 **Status:** TOOLING VERIFIED; empirical benchmark NOT RUN.
 
-**Scope:** WP-04/WP-05E, SCRUM-191, SCRUM-396, SCRUM-397, SCRUM-494, SCRUM-534, SCRUM-545, SCRUM-546.
+**Scope:** WP-04/WP-05E/WP-06A.1/WP-06A.2, SCRUM-191, SCRUM-395, SCRUM-396, SCRUM-397, SCRUM-400, SCRUM-401, SCRUM-402, SCRUM-494, SCRUM-534, SCRUM-545, SCRUM-546.
 
 ## 1. Purpose and limits
 
-This protocol defines a reproducible dataset manifest, an offline mock A/B harness, metric calculators, run comparison, error labels, and machine-readable/Markdown reporting. The runner remains mock-only and uses deterministic adapters against synthetic fixtures. The LocalLLMClient evaluation adapter is prepared for explicit isolated use, but it is not enabled through the runner. No Ollama, Gemini, ASR, OCR, Backend callback, or production usage persistence was invoked in WP-05E.
+This protocol defines a reproducible dataset manifest, an offline mock A/B harness, metric calculators, run comparison, error labels, and machine-readable reporting. Mock remains the default and paired A/B accepts mock adapters only. WP-06A.1 added a separate Local-only execution path restricted at runtime to the checksum-pinned synthetic fixture and an approved loopback endpoint. That path was verified with a mocked transport and CLI dry-run; no Ollama inference, Gemini call, or actual benchmark was run.
 
-The runner is LLM-level only: each arm receives the same verified transcript/OCR context and output schema. It does not accept media for a full-pipeline run. A 50-video evaluation, hardware measurements, quality acceptance, and a final empirical report remain NOT RUN until the dataset, labels, permissions, provider approvals, and target environment are available.
+The paired runner is LLM-level only: each arm receives the same transcript/OCR context and output schema. It does not accept media for a full-pipeline run. A 50-video evaluation, hardware measurements, quality acceptance, and a final empirical report remain NOT RUN until eligible data, labels, permissions, provider approvals, and the target environment are available.
 
 ## 2. Dataset and permissions
 
 Create a versioned `smartrec.evaluation.dataset.v1` JSON manifest. Every sample declares its stable ID, input type, local JSON artifact reference, provenance, annotation status, ground-truth kinds, usage permission, external-provider approval, and applicable metrics. References use `relative/path.json#sample_id`; paths must remain inside the manifest directory and symlinks are rejected. Optional SHA-256 is verified against the referenced input file.
 
-Metrics that require labels accept only `VALIDATED_GROUND_TRUTH` or `SYNTHETIC_EXPECTED`. `HUMAN_REVIEWED` alone is not ground truth. External approval requires an explicit `APPROVED_INTERNAL` permission declaration. The WP-04 runner remains mock-only even when those fields are set; its external call count is always zero.
+Metrics that require labels accept only `VALIDATED_GROUND_TRUTH` or `SYNTHETIC_EXPECTED`. `HUMAN_REVIEWED` alone is not ground truth. Internal benchmark permission and external-provider permission are separate: an external run requires `APPROVED_INTERNAL` plus `external_provider_approved=true`. Neither grants training, retention, or report-sharing permission. Missing/unknown permission remains ineligible. Paired A/B stays mock-only; the isolated Local-only path accepts only the pinned synthetic fixture.
 
 The checked-in fixture under `tests/fixtures/evaluation/` has two synthetic LLM-context samples and expected Action Item labels. It is a contract fixture, not a quality dataset. Do not add meeting media or sensitive transcripts to this repository.
 
@@ -24,9 +24,9 @@ The runner uses the existing `app.services.prompt_registry.render_prompt` releas
 
 For a run, provide explicit provider, model identifier, model version when verified, model configuration version, inference parameters, prompt identifier/version, and output schema version. Unknown model versions stay null. The runner hashes the rendered prompt and records source revision plus whether the working tree was clean. It never records raw model output or evidence text in the result artifact; output is represented by SHA-256.
 
-To compare prompt releases, run the same manifest twice with the same model arms and pinned prompt release inputs. `compare_runs()` rejects different dataset ID/version, reports right-minus-left metric deltas only where both values exist, and counts paired sample/provider contexts using a prompt-independent context fingerprint. The exact input fingerprint still changes when the rendered prompt changes. Deltas are descriptive and are not statistical significance or acceptance claims.
+For mock prompt-release comparisons, run the same manifest twice with the same mock arms and pinned prompt release inputs. `compare_runs()` rejects different dataset ID/version, reports right-minus-left metric deltas only where both values exist, and counts paired sample/provider contexts using a prompt-independent context fingerprint. The exact input fingerprint still changes when the rendered prompt changes. Deltas are descriptive and are not statistical significance or acceptance claims. Local-only synthetic runs cannot be compared with this function.
 
-Provider failures remain attached to their arm. The runner does not fallback between providers. Non-mock adapters are blocked before invocation, and requesting `execution_mode="REAL"` raises `EvaluationBlocked`.
+Provider failures remain attached to their arm. The runner does not fallback between providers. Paired A/B rejects non-mock adapters before loading the manifest. The explicit Local-only entry point independently checks the pinned synthetic fixture, frozen configuration, request bound, timeout, and endpoint before invocation; it does not create a Gemini arm.
 
 ## 4. Metrics and calculation rules
 
@@ -60,7 +60,7 @@ PYTHONPATH="$PWD" ./.venv/bin/python -m benchmarks.run_synthetic_evaluation \
   --output-dir /private/tmp/smartrec-evaluation
 ```
 
-The command writes a UUID-named JSON result and Markdown report only to the explicit output directory. It labels the result `MOCK_EVALUATION`; harness duration is not model latency. Repeated runs do not overwrite historical report artifacts.
+The command writes UUID-named JSON, Markdown, and CSV reports only to the explicit output directory. It labels the run `MOCK_EVALUATION`; harness duration is not model latency. Repeated runs do not overwrite historical report artifacts.
 
 Focused validation uses the existing virtual environment and excludes the full AI Engine suite:
 
@@ -69,10 +69,13 @@ PYTHONPATH="$PWD" ./.venv/bin/pytest -q \
   tests/test_evaluation_manifest.py tests/test_evaluation_metrics.py \
   tests/test_evaluation_runner.py tests/test_conditional_poc_gates.py \
   tests/test_evaluation_taxonomy.py tests/test_prompt_registry.py \
-  tests/test_internal_llm_routes.py
+  tests/test_full_pipeline_results.py tests/test_evaluation_preflight.py \
+  tests/test_local_llm_client.py tests/test_internal_llm_routes.py \
+  tests/test_local_synthetic_execution.py tests/test_local_llm_evaluation_adapter.py \
+  tests/test_dataset_readiness_artifacts.py
 ```
 
-The report generator emits JSON and Markdown; `write_csv_report()` additionally emits safe per-sample metric rows without raw prompt/output fields. CSV cells that begin with spreadsheet formula characters are escaped. Report writers refuse to overwrite an existing run artifact. PDF generation is pending: the current environment has no approved existing PDF exporter, so no PDF dependency is installed. Do not present a mock report as `A_B_Evaluation_Result.pdf`, production acceptance, or a final benchmark result.
+The report generator emits JSON, Markdown, and CSV. CSV contains safe per-sample metric rows without raw prompt/output fields; cells that begin with spreadsheet formula characters are escaped. Local-only reports use separate labels and filenames, explicitly record Gemini as `NOT_RUN`, and cannot be passed to `compare_runs()`. Report writers refuse to overwrite an existing run artifact. PDF generation is pending: no approved existing PDF exporter is available, so no PDF dependency is installed. Do not present a mock or Local-only synthetic report as `A_B_Evaluation_Result.pdf`, production acceptance, or a final benchmark result.
 
 ## 7. Server-run acceptance checklist (NOT RUN in WP-04)
 
@@ -87,14 +90,22 @@ The report generator emits JSON and Markdown; `write_csv_report()` additionally 
 - [ ] Metric denominators, failed samples, invalid labels, and missing values reviewed by QA.
 - [ ] JSON/Markdown/PDF deliverables reviewed; reviewer/QA acceptance recorded.
 
-## 8. WP-05E readiness contracts
+## 8. WP-06A.1 Local synthetic execution boundary
 
-`benchmarks/local_llm_evaluation_adapter.py` prepares the existing `LocalLLMClient` call contract with explicit model/configuration, prompt release fingerprint, schema version, loopback target endpoint, inference parameters, and bounded timeouts. It uses the trusted system prompt, existing prompt-injection assessment, evidence reference allowlist validation, and the MeetingSummary contract. It does not invoke LocalLLMClient: `generate()` remains BLOCKED because no trusted data/endpoint approval verifier is integrated. Existing LocalLLMClient mocked-transport tests cover request construction and unavailable token semantics. Model tag identity does not claim a verified weights checksum.
+`benchmarks/evaluation_authorization.py` authorizes only the canonical two-sample synthetic fixture by repository identity and pinned SHA-256 values for the manifest and both JSON artifacts. It binds a single-use runtime grant to the sample context, model/config, prompt/schema, inference parameters, timeout, and endpoint. Manifest permission text alone is not authorization.
 
-`benchmarks/evaluation_preflight.py` validates manifest/config metadata without provider calls, output writes, or reading referenced sample artifacts. It always returns BLOCKED because the repository has no trusted data/endpoint approval verifier. `run_ab_evaluation` also continues to reject REAL execution and blocks non-mock adapters before invocation. Endpoint or credential presence cannot enable real execution.
+`benchmarks/local_llm_evaluation_adapter.py` reuses `LocalLLMClient`, the trusted system prompt, Prompt Guardrail, evidence allowlist, and `MeetingSummary` validation. The scoped transport disables environment proxies and redirects and requires the fixed loopback endpoint. `run_local_synthetic_evaluation()` is the runtime caller. Its tests use an injected HTTP session; this verifies the adapter/client path, not inference. The 7B Qwen model remains the primary candidate and 3B remains an explicit model selection. Model tag identity does not claim a verified weights checksum.
+
+Real meeting data, arbitrary fixture paths, Gemini, and external providers remain fail-closed. The real execution preflight still requires trusted approval/provenance verification. The Local-only run reports one arm and Gemini `NOT_RUN`; mock A/B behavior remains unchanged. No production callback, usage write, or active model configuration is performed by this evaluation path.
 
 Gemini remains a Backend Java fallback contract. `DenyAllGeminiFallbackPolicy` denies by default, and no isolated explicit-provider benchmark contract exists. No Gemini client was added to Python and no Java authorization, redaction, fallback, or routing policy was changed.
 
 `benchmarks/full_pipeline_results.py` validates synthetic fixture result artifacts against a local media manifest, including dataset identity, exact sample coverage, verified fixture media checksums, input fingerprints, required stage outcomes, and pipeline/config identity. REAL result ingestion remains blocked until trusted approval/provenance verification exists. It is an ingestion contract only; it does not launch the Worker, contact Backend/Redis/MinIO, read meeting records, or run media inference.
 
-The repository currently has two synthetic LLM-context samples, 11 local POC media inputs without verified usage permission, and zero eligible real benchmark samples. The requested 50-video benchmark remains EVIDENCE REQUIRED. Full-pipeline execution, centralized telemetry correlation, and final empirical reporting remain NOT RUN.
+## 9. WP-06A.2 dataset readiness
+
+The metadata-only inventory and blank annotation template are in [Dataset_Readiness_Inventory.md](Dataset_Readiness_Inventory.md), [benchmark_candidate_inventory.json](benchmark_candidate_inventory.json), and [templates/evaluation_ground_truth_template.json](templates/evaluation_ground_truth_template.json). The 11 files under the local POC input directory are unverified file candidates, not 11 verified meetings. Their media bytes were not opened or hashed. No candidate has verified internal/external/training permission or validated ground truth.
+
+The checked-in fixture contains two synthetic LLM-context samples with expected Action Item labels. They are useful for contract tests only and do not count toward the video requirement. There are zero eligible real benchmark videos; the gap to 50 is 50.
+
+Keep per-metric eligibility separate. A missing OCR label must not erase an otherwise valid WER or Action Item denominator. Existing manifest validation enforces unique IDs, metric/input compatibility, declared ground-truth kinds, checksum format, and artifact path/key boundaries. Existing metric code preserves missing references as unavailable and rejects unsupported DER overlap with zero collar. The inventory report records data that still needs approval, reviewer annotation, checksum verification after approval, and QA decisions. No metric thresholds or coverage quotas are set by this package.
