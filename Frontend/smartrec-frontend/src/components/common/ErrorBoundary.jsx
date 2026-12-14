@@ -1,4 +1,5 @@
 import React from 'react';
+import { envConfig } from '../../config/env.js';
 import {
   buildDiagnosticReport,
   buildErrorBoundaryViewModel,
@@ -42,13 +43,13 @@ export default class ErrorBoundary extends React.Component {
   }
 
   componentDidMount() {
-    if (typeof window !== 'undefined' && import.meta.env?.DEV === true) {
+    if (typeof window !== 'undefined' && envConfig.enableDebugEvents) {
       window.addEventListener('smartrec:simulate-error', this.handleSimulatedError);
     }
   }
 
   componentWillUnmount() {
-    if (typeof window !== 'undefined' && import.meta.env?.DEV === true) {
+    if (typeof window !== 'undefined' && envConfig.enableDebugEvents) {
       window.removeEventListener('smartrec:simulate-error', this.handleSimulatedError);
     }
     if (this.copyFeedbackTimer) {

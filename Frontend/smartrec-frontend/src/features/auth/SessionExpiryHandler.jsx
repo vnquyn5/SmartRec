@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { authEvents } from "../../lib/auth/tokenStore.js";
 import { useAuth } from "./AuthProvider.jsx";
 import { toast } from "../../store/toastStore.js";
+import { envConfig } from "../../config/env.js";
 import {
   isPublicAuthOrGuestPath,
   redactSensitiveText,
@@ -113,7 +114,7 @@ export default function SessionExpiryHandler() {
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
-    if (import.meta.env?.DEV !== true) return undefined;
+    if (!envConfig.enableDebugEvents) return undefined;
     const handleSimulateExpiry = (event) => {
       const reason = redactSensitiveText(event?.detail?.reason) || DEFAULT_SESSION_EXPIRED_REASON;
       setSimulatedReason(reason);

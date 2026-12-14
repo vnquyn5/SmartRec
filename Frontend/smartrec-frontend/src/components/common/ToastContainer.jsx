@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { toast, useToastStore } from "../../store/toastStore.js";
 import { TOAST_TYPES } from "../../utils/toastPolicy.js";
 import { formatRetryCountdown } from "../../utils/rateLimitPolicy.js";
+import { envConfig } from "../../config/env.js";
 import "./ToastContainer.css";
 
 function ToastIcon({ type, isRateLimit }) {
@@ -180,7 +181,7 @@ export default function ToastContainer() {
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
-    if (import.meta.env?.DEV !== true) return undefined;
+    if (!envConfig.enableDebugEvents) return undefined;
 
     const handleSimulateToast = (event) => {
       const detail = event?.detail || {};

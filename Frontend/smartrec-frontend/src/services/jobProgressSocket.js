@@ -1,8 +1,9 @@
 import StompModule from "stompjs/lib/stomp.js";
 import { tokenStore } from "../lib/auth/tokenStore.js";
+import { envConfig } from "../config/env.js";
 import { getReconnectDelay } from "./jobProgressState.js";
 
-const API_BASE = import.meta.env?.VITE_API_BASE_URL || "http://localhost:8082/api/v1";
+const API_BASE = envConfig.apiBaseUrl;
 const subscriptions = new Map();
 const Stomp = StompModule.Stomp ?? StompModule;
 let client = null;
@@ -49,6 +50,10 @@ function scheduleReconnect() {
 
 function connect() {
   if (connected || client || subscriptions.size === 0 || !tokenStore.get()) return;
+  if (!API_BASE) {
+    notifyConnectionListeners(false);
+    return;
+  }
   const generation = ++connectionGeneration;
   const current = Stomp.client(websocketUrl());
   current.debug = () => {};
