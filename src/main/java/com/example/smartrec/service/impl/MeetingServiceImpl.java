@@ -80,7 +80,7 @@ public class MeetingServiceImpl implements MeetingService {
     @Value("${minio.presign-max-expiry-seconds:3600}")
     private int presignMaxExpirySeconds;
 
-    @Value("${smartrec.file-access.token-secret:${jwt.secret:}}")
+    @Value("${smartrec.file-access.token-secret:}")
     private String fileAccessTokenSecret;
 
     @Value("${trash.retention-days:30}")

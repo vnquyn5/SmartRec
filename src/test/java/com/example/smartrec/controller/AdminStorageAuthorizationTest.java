@@ -50,4 +50,22 @@ class AdminStorageAuthorizationTest {
 
         verifyNoInteractions(adminStorageService);
     }
+
+    @Test
+    void storageManagementRemainsDeniedEvenForAdminNamedAuthority() throws Exception {
+        mvc.perform(get("/api/v1/admin/storage/overview").contextPath("/api/v1").with(user("admin").roles("ADMIN")))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/admin/storage/cleanup")
+                .contextPath("/api/v1")
+                .with(user("admin").roles("ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"taskType\":\"ORPHAN_MINIO_OBJECTS\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/admin/storage/objects/00000000-0000-0000-0000-000000000001")
+                .contextPath("/api/v1")
+                .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(adminStorageService);
+    }
 }

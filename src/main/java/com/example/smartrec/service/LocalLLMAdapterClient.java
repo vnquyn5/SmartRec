@@ -1,6 +1,7 @@
 package com.example.smartrec.service;
 
 import java.net.URI;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 
@@ -34,6 +35,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class LocalLLMAdapterClient {
+    private static final Pattern SAFE_ERROR_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,95}");
+
     private final AIEngineConfig config;
     private final RestTemplate aiEngineRestTemplate;
     private final ObjectMapper objectMapper;
@@ -116,8 +119,9 @@ public class LocalLLMAdapterClient {
         } catch (HttpStatusCodeException ex) {
             String code = responseCode(ex);
             boolean modelOutputFailure = inferenceRequest && isGeneratedOutputFailure(code, ex);
-            boolean eligible = inferenceRequest && (isFallbackEligible(code)
-                    || modelOutputFailure);
+            boolean eligible = inferenceRequest && (modelOutputFailure
+                    || (hasStructuredErrorCode(ex) && isProviderFailureFallbackEligible(
+                            code, ex.getStatusCode().value())));
             throw new AdapterException(code, eligible, modelOutputFailure, ex);
         } catch (ResourceAccessException ex) {
             throw new AdapterException(
@@ -125,20 +129,17 @@ public class LocalLLMAdapterClient {
                     inferenceRequest,
                     ex);
         } catch (RestClientException ex) {
-            throw new AdapterException("LOCAL_ADAPTER_INVALID_RESPONSE", inferenceRequest, ex);
+            // Response extraction/decoding failures are ambiguous: the remote service
+            // may have returned an unclassified security rejection. Do not send that
+            // request to another provider based on a transport status alone.
+            throw new AdapterException("LOCAL_ADAPTER_INVALID_RESPONSE", false, ex);
         }
     }
 
     private String responseCode(HttpStatusCodeException exception) {
-        try {
-            JsonNode body = objectMapper.readTree(exception.getResponseBodyAsString());
-            JsonNode detail = body.path("detail");
-            JsonNode code = detail.isObject() ? detail.path("code") : body.path("code");
-            if (code.isTextual() && !code.asText().isBlank()) {
-                return code.asText();
-            }
-        } catch (JsonProcessingException ignored) {
-            // Response bodies are untrusted; HTTP status remains the safe fallback signal.
+        String structuredCode = structuredResponseCode(exception);
+        if (structuredCode != null) {
+            return structuredCode;
         }
         int status = exception.getStatusCode().value();
         return switch (status) {
@@ -147,16 +148,38 @@ public class LocalLLMAdapterClient {
             case 409 -> "AI_ENGINE_CONFLICT";
             case 422 -> "AI_ENGINE_VALIDATION_FAILED";
             case 502 -> "AI_ENGINE_BAD_GATEWAY";
-            case 503, 504 -> "LOCAL_ADAPTER_UNAVAILABLE";
+            // A bare 503/504 cannot distinguish model unavailability from a
+            // guardrail, auth, or other security failure.
+            case 503, 504 -> "AI_ENGINE_UNCLASSIFIED_FAILURE";
             default -> "LOCAL_ADAPTER_REJECTED";
         };
     }
 
-    private boolean isFallbackEligible(String code) {
+    private String structuredResponseCode(HttpStatusCodeException exception) {
+        try {
+            JsonNode body = objectMapper.readTree(exception.getResponseBodyAsString());
+            JsonNode detail = body.path("detail");
+            JsonNode code = detail.isObject() ? detail.path("code") : body.path("code");
+            if ((!code.isTextual() || code.asText().isBlank()) && body.isObject()) {
+                code = body.path("code");
+            }
+            if (code.isTextual() && SAFE_ERROR_CODE.matcher(code.asText()).matches()) {
+                return code.asText();
+            }
+        } catch (JsonProcessingException ignored) {
+            // Response bodies are untrusted. An unparseable body is not fallback approval.
+        }
+        return null;
+    }
+
+    private boolean hasStructuredErrorCode(HttpStatusCodeException exception) {
+        return structuredResponseCode(exception) != null;
+    }
+
+    private boolean isProviderFailureFallbackEligible(String code, int status) {
         return switch (code) {
-            case "LOCAL_MODEL_TIMEOUT", "LOCAL_MODEL_UNAVAILABLE", "LOCAL_MODEL_INVALID_RESPONSE",
-                    "LOCAL_MODEL_TRUNCATED", "LOCAL_ADAPTER_UNAVAILABLE", "JSON_PARSE_ERROR",
-                    "SCHEMA_VALIDATION_ERROR" -> true;
+            case "LOCAL_MODEL_TIMEOUT", "LOCAL_MODEL_UNAVAILABLE" -> status == 503;
+            case "LOCAL_MODEL_INVALID_RESPONSE", "LOCAL_MODEL_TRUNCATED" -> status == 502;
             default -> false;
         };
     }

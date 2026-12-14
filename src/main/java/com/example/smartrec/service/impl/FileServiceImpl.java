@@ -168,10 +168,11 @@ public class FileServiceImpl implements FileService {
     }
 
     @Override
+    @Transactional
     public void discardPendingSimpleUpload(String objectKey) {
         User user = getCurrentUser();
         validatePendingObjectKey(objectKey, user, null);
-        PendingMediaUpload pending = pendingUploadRepository.findByObjectKeyAndUserId(objectKey, user.getId())
+        PendingMediaUpload pending = pendingUploadRepository.findByObjectKeyAndUserIdForUpdate(objectKey, user.getId())
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "PENDING_UPLOAD_NOT_FOUND",
                         "Không tìm thấy tệp đang chờ lưu"));
         if (!"PENDING".equals(pending.getStatus())) return;

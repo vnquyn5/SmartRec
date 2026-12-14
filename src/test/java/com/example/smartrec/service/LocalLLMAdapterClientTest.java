@@ -10,6 +10,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import java.util.List;
 import java.util.UUID;
+import java.io.IOException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -83,8 +84,8 @@ class LocalLLMAdapterClientTest {
             "409,AI_ENGINE_CONFLICT",
             "422,AI_ENGINE_VALIDATION_FAILED",
             "502,AI_ENGINE_BAD_GATEWAY",
-            "503,LOCAL_ADAPTER_UNAVAILABLE",
-            "504,LOCAL_ADAPTER_UNAVAILABLE"
+            "503,AI_ENGINE_UNCLASSIFIED_FAILURE",
+            "504,AI_ENGINE_UNCLASSIFIED_FAILURE"
     })
     void retainsAiEngineHttpFailureCategory(int statusCode, String expectedCode) {
         RestTemplate restTemplate = new RestTemplate();
@@ -116,6 +117,87 @@ class LocalLLMAdapterClientTest {
                     () -> client(restTemplate).generate(generateRequest()));
             assertEquals(body.contains("MODEL_OUTPUT"), error.isFallbackEligible());
             assertEquals(body.contains("MODEL_OUTPUT"), error.isModelOutputValidationFailure());
+            server.verify();
+        }
+    }
+
+    @Test
+    void unknownOrMalformedServiceErrorsCannotAuthorizeFallback() {
+        for (String body : List.of(
+                "", "not-json", "{}", "{\"detail\":{}}",
+                "{\"detail\":{\"code\":\"untrusted error message\"}}")) {
+            RestTemplate restTemplate = new RestTemplate();
+            MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+            var response = MockRestResponseCreators.withStatus(HttpStatus.SERVICE_UNAVAILABLE);
+            if (!body.isEmpty()) {
+                response.contentType(MediaType.APPLICATION_JSON).body(body);
+            }
+            server.expect(requestTo("http://127.0.0.1:8000/api/v1/internal/llm/generate"))
+                    .andRespond(response);
+
+            var error = assertThrows(LocalLLMAdapterClient.AdapterException.class,
+                    () -> client(restTemplate).generate(generateRequest()));
+            assertEquals("AI_ENGINE_UNCLASSIFIED_FAILURE", error.getCode());
+            assertEquals(false, error.isFallbackEligible());
+            server.verify();
+        }
+    }
+
+    @Test
+    void onlyKnownStructuredProviderErrorsWithExpectedStatusesCanAuthorizeFallback() {
+        for (var failure : List.of(
+                new StructuredFailure(503, "LOCAL_MODEL_TIMEOUT"),
+                new StructuredFailure(503, "LOCAL_MODEL_UNAVAILABLE"),
+                new StructuredFailure(502, "LOCAL_MODEL_INVALID_RESPONSE"),
+                new StructuredFailure(502, "LOCAL_MODEL_TRUNCATED"))) {
+            RestTemplate restTemplate = new RestTemplate();
+            MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+            server.expect(requestTo("http://127.0.0.1:8000/api/v1/internal/llm/generate"))
+                    .andRespond(MockRestResponseCreators.withStatus(HttpStatus.valueOf(failure.status()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body("{\"detail\":{\"code\":\"" + failure.code() + "\"}}"));
+
+            var error = assertThrows(LocalLLMAdapterClient.AdapterException.class,
+                    () -> client(restTemplate).generate(generateRequest()));
+            assertEquals(true, error.isFallbackEligible());
+            server.verify();
+        }
+    }
+
+    @Test
+    void ordinaryTransportFailureRetainsExistingInferenceFallbackEligibility() {
+        RestTemplate restTemplate = new RestTemplate();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        server.expect(requestTo("http://127.0.0.1:8000/api/v1/internal/llm/generate"))
+                .andRespond(MockRestResponseCreators.withException(new IOException("simulated timeout")));
+
+        var error = assertThrows(LocalLLMAdapterClient.AdapterException.class,
+                () -> client(restTemplate).generate(generateRequest()));
+
+        assertEquals("LOCAL_ADAPTER_UNAVAILABLE", error.getCode());
+        assertEquals(true, error.isFallbackEligible());
+        server.verify();
+    }
+
+    @Test
+    void securityAndUnmarkedOutputErrorsAreNeverFallbackEligible() {
+        for (var failure : List.of(
+                new StructuredFailure(503, "PROMPT_GUARDRAIL_ASSESSMENT_FAILED"),
+                new StructuredFailure(409, "TRUSTED_SYSTEM_PROMPT_MISMATCH"),
+                new StructuredFailure(401, "INVALID_INTERNAL_TOKEN"),
+                new StructuredFailure(503, "UNKNOWN_SECURITY_STATE"),
+                new StructuredFailure(502, "JSON_PARSE_ERROR"),
+                new StructuredFailure(502, "SCHEMA_VALIDATION_ERROR"))) {
+            RestTemplate restTemplate = new RestTemplate();
+            MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+            server.expect(requestTo("http://127.0.0.1:8000/api/v1/internal/llm/generate"))
+                    .andRespond(MockRestResponseCreators.withStatus(HttpStatus.valueOf(failure.status()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body("{\"detail\":{\"code\":\"" + failure.code() + "\"}}"));
+
+            var error = assertThrows(LocalLLMAdapterClient.AdapterException.class,
+                    () -> client(restTemplate).generate(generateRequest()));
+            assertEquals(false, error.isFallbackEligible());
             server.verify();
         }
     }
@@ -212,5 +294,8 @@ class LocalLLMAdapterClientTest {
                 InternalLLMContracts.VERSION, REQUEST_ID, JOB_ID, MEETING_ID,
                 "MEETING_ANALYSIS", "system", "prompt", List.of("S1"),
                 request().evidence(), 0.1, 2048);
+    }
+
+    private record StructuredFailure(int status, String code) {
     }
 }

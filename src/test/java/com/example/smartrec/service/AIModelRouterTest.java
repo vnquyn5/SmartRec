@@ -77,16 +77,8 @@ class AIModelRouterTest {
     private AIModelRouter router;
 
     private void stubLiveJobContextAndPreparation() {
+        stubLiveJobContext();
         when(properties.getLocalMaxAttempts()).thenReturn(1);
-        ExecutionLeaseView currentLease = liveLease();
-        when(jobRepository.findExecutionLeaseById(JOB_ID)).thenReturn(Optional.of(currentLease));
-        org.mockito.Mockito.lenient()
-                .when(jobRepository.pinAiConfigurationIfAbsent(any(), any(), any(), any(), any()))
-                .thenReturn(1);
-        when(contextPayloadService.createJobContext(MEETING_ID, JOB_ID, true))
-                .thenReturn(new JobContext(MEETING_ID, JOB_ID, List.of(
-                        new JobContext.Evidence("TRANSCRIPT", TRANSCRIPT_ID,
-                                UUID.randomUUID(), 1000L, 2000L, "Discuss the launch plan."))));
         when(localClient.prepare(any())).thenReturn(new InternalLLMContracts.PrepareResponse(
                 InternalLLMContracts.VERSION,
                 stableRequestId(),
@@ -101,6 +93,18 @@ class AIModelRouterTest {
                 PROMPT_VERSION,
                 MODEL_CONFIG_VERSION,
                 MODEL_IDENTIFIER));
+    }
+
+    private void stubLiveJobContext() {
+        ExecutionLeaseView currentLease = liveLease();
+        when(jobRepository.findExecutionLeaseById(JOB_ID)).thenReturn(Optional.of(currentLease));
+        org.mockito.Mockito.lenient()
+                .when(jobRepository.pinAiConfigurationIfAbsent(any(), any(), any(), any(), any()))
+                .thenReturn(1);
+        when(contextPayloadService.createJobContext(MEETING_ID, JOB_ID, true))
+                .thenReturn(new JobContext(MEETING_ID, JOB_ID, List.of(
+                        new JobContext.Evidence("TRANSCRIPT", TRANSCRIPT_ID,
+                                UUID.randomUUID(), 1000L, 2000L, "Discuss the launch plan."))));
     }
 
     @Test
@@ -265,6 +269,67 @@ class AIModelRouterTest {
     }
 
     @Test
+    void adapterResponseBodyIsNotExposedInInferenceFailure() {
+        stubLiveJobContextAndPreparation();
+        String sensitiveMarker = "private meeting transcript marker";
+        when(localClient.generate(any())).thenThrow(new LocalLLMAdapterClient.AdapterException(
+                "AI_ENGINE_UNCLASSIFIED_FAILURE", false, new RuntimeException(sensitiveMarker)));
+
+        BusinessException error = assertThrows(
+                BusinessException.class,
+                () -> router.generate(JOB_ID, EXECUTION_ID));
+
+        assertEquals("AI_LOCAL_INFERENCE_FAILED", error.getCode());
+        assertEquals("AI inference failed", error.getMessage());
+        org.junit.jupiter.api.Assertions.assertFalse(error.getMessage().contains(sensitiveMarker));
+        verify(geminiFallbackService, never()).generate(any(), any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "PROMPT_GUARDRAIL_ASSESSMENT_FAILED",
+            "TRUSTED_SYSTEM_PROMPT_MISMATCH",
+            "INVALID_INTERNAL_TOKEN",
+            "AI_ENGINE_UNCLASSIFIED_FAILURE",
+            "UNKNOWN_SECURITY_STATE",
+            "JSON_PARSE_ERROR",
+            "SCHEMA_VALIDATION_ERROR"
+    })
+    void securityAndUnknownFailuresCannotReachGeminiEvenIfAdapterMarksThemEligible(String code) {
+        stubLiveJobContextAndPreparation();
+        when(localClient.generate(any())).thenThrow(
+                new LocalLLMAdapterClient.AdapterException(code, true));
+
+        BusinessException error = assertThrows(
+                BusinessException.class,
+                () -> router.generate(JOB_ID, EXECUTION_ID));
+
+        String expectedCode = switch (code) {
+            case "PROMPT_GUARDRAIL_ASSESSMENT_FAILED", "TRUSTED_SYSTEM_PROMPT_MISMATCH",
+                    "INVALID_INTERNAL_TOKEN" -> code;
+            default -> "AI_LOCAL_INFERENCE_FAILED";
+        };
+        assertEquals(expectedCode, error.getCode());
+        verify(geminiFallbackService, never()).generate(any(), any(), any(), any(), any());
+        verify(localClient, never()).validateFallback(any());
+    }
+
+    @Test
+    void guardrailAssessmentFailureDuringPreparationCannotReachGemini() {
+        stubLiveJobContext();
+        when(localClient.prepare(any())).thenThrow(
+                new LocalLLMAdapterClient.AdapterException("PROMPT_GUARDRAIL_ASSESSMENT_FAILED", true));
+
+        BusinessException error = assertThrows(
+                BusinessException.class,
+                () -> router.generate(JOB_ID, EXECUTION_ID));
+
+        assertEquals("PROMPT_GUARDRAIL_ASSESSMENT_FAILED", error.getCode());
+        verify(localClient, never()).generate(any());
+        verify(geminiFallbackService, never()).generate(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void exhaustedFastApiModelRepairRoutesToGeminiWithoutRepeatingLocalGeneration() {
         stubLiveJobContextAndPreparation();
         when(properties.getLocalMaxAttempts()).thenReturn(2);
@@ -308,7 +373,11 @@ class AIModelRouterTest {
         stubLiveJobContextAndPreparation();
         when(properties.getGeminiModel()).thenReturn("mock-gemini");
         when(localClient.generate(any())).thenThrow(
-                new LocalLLMAdapterClient.AdapterException(errorCode, true));
+                new LocalLLMAdapterClient.AdapterException(
+                        errorCode,
+                        true,
+                        "EVIDENCE_CONSISTENCY_ERROR".equals(errorCode),
+                        null));
         when(geminiFallbackService.generate(any(), any(), any(), any(), any()))
                 .thenReturn(new com.example.smartrec.service.impl.GeminiFallbackClient.GeminiGeneration(
                         "mocked fallback output", 1L, 2L));

@@ -21,5 +21,7 @@ public interface PendingMediaUploadRepository extends JpaRepository<PendingMedia
     Optional<PendingMediaUpload> findByObjectKeyAndUserIdForUpdate(
             @Param("objectKey") String objectKey, @Param("userId") UUID userId);
 
+    // Serialize expiry cleanup with FileService confirmation, which locks the same row.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<PendingMediaUpload> findTop100ByStatusAndExpiresAtBeforeOrderByExpiresAtAsc(String status, Instant now);
 }

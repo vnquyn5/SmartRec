@@ -170,7 +170,7 @@ public class AIModelRouter {
                         generated.tokenMetadata() == null ? null : generated.tokenMetadata().outputTokens());
                 return response;
             } catch (AdapterException ex) {
-                if (!ex.isFallbackEligible()) {
+                if (!isFallbackEligible(ex)) {
                     throw inferenceFailure("AI_LOCAL_INFERENCE_FAILED", ex);
                 }
                 localFailure = ex;
@@ -205,6 +205,27 @@ public class AIModelRouter {
         return routeToGemini(
                 jobId, meetingId, executionId, requestId, prepared, evidence,
                 Math.max(0, localAttemptsExecuted - 1), localFailure);
+    }
+
+    /** Defense in depth: only the router's known ordinary failures may leave this process. */
+    private boolean isFallbackEligible(AdapterException failure) {
+        if (failure == null || !failure.isFallbackEligible()) {
+            return false;
+        }
+        String code = failure.getCode();
+        if (failure.isModelOutputValidationFailure()) {
+            return switch (code) {
+                case "EVIDENCE_CONSISTENCY_ERROR", "SOURCE_REFERENCE_ERROR", "JSON_PARSE_ERROR",
+                        "SCHEMA_VALIDATION_ERROR", "LOCAL_MODEL_TIMEOUT", "LOCAL_MODEL_UNAVAILABLE",
+                        "LOCAL_MODEL_INVALID_RESPONSE", "LOCAL_MODEL_TRUNCATED", "LOCAL_MODEL_NOT_CONFIGURED" -> true;
+                default -> false;
+            };
+        }
+        return switch (code) {
+            case "LOCAL_MODEL_TIMEOUT", "LOCAL_MODEL_UNAVAILABLE", "LOCAL_MODEL_INVALID_RESPONSE",
+                    "LOCAL_MODEL_TRUNCATED", "LOCAL_ADAPTER_UNAVAILABLE", "LOCAL_CIRCUIT_OPEN" -> true;
+            default -> false;
+        };
     }
 
     private boolean samePinnedConfiguration(PrepareResponse prepared, JobRepository.ExecutionLeaseView job) {
@@ -691,8 +712,32 @@ public class AIModelRouter {
     }
 
     private BusinessException inferenceFailure(String code, RuntimeException cause) {
+        if (cause instanceof AdapterException adapter && isSecurityRejectionCode(adapter.getCode())) {
+            String securityCode = adapter.getCode();
+            HttpStatus status = switch (securityCode) {
+                case "PROMPT_GUARDRAIL_ASSESSMENT_FAILED" -> HttpStatus.SERVICE_UNAVAILABLE;
+                case "TRUSTED_SYSTEM_PROMPT_MISMATCH" -> HttpStatus.CONFLICT;
+                default -> HttpStatus.BAD_GATEWAY;
+            };
+            log.warn("AI inference rejected by internal security contract: code={}", securityCode);
+            return new BusinessException(
+                    status,
+                    securityCode,
+                    "AI Engine rejected the request under an internal security check");
+        }
         HttpStatus status = cause instanceof GeminiFallbackService.GeminiFallbackDeniedException
                 ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_GATEWAY;
-        return new BusinessException(status, code, cause.getMessage());
+        String safeMessage = cause instanceof GeminiFallbackService.GeminiFallbackDeniedException
+                ? "Gemini fallback is unavailable under the current data-sharing policy"
+                : "AI inference failed";
+        return new BusinessException(status, code, safeMessage);
+    }
+
+    private boolean isSecurityRejectionCode(String code) {
+        return switch (code) {
+            case "PROMPT_GUARDRAIL_ASSESSMENT_FAILED", "TRUSTED_SYSTEM_PROMPT_MISMATCH",
+                    "INVALID_INTERNAL_TOKEN", "AI_ENGINE_UNAUTHORIZED" -> true;
+            default -> false;
+        };
     }
 }

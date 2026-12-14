@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +24,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -205,6 +207,13 @@ class MeetingPlaybackTest {
     }
 
     @Test
+    void fileAccessSecretConfigurationCannotFallBackToJwtSecret() throws Exception {
+        Field secretField = MeetingServiceImpl.class.getDeclaredField("fileAccessTokenSecret");
+
+        assertEquals("${smartrec.file-access.token-secret:}", secretField.getAnnotation(Value.class).value());
+    }
+
+    @Test
     void issuesAndVerifiesTemporaryAccessTokenAndBlocksTamperedOrExpiredTokens() throws Exception {
         givenOwnedMeeting(MediaFileStatus.UPLOADED);
         when(minioService.objectExists("recordings/source.mp4")).thenReturn(true);
@@ -284,6 +293,55 @@ class MeetingPlaybackTest {
 
         assertEquals(HttpStatus.FORBIDDEN, error.getStatus());
         assertEquals("MEETING_ACCESS_DENIED", error.getCode());
+        verify(minioService, never()).getObject(org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
+    void rejectsSignedTokenBoundToDifferentObjectKeyOrPurpose() throws Exception {
+        givenOwnedMeeting(MediaFileStatus.UPLOADED);
+        when(minioService.objectExists("recordings/source.mp4")).thenReturn(true);
+        long now = java.time.Instant.now().getEpochSecond();
+        java.util.Map<String, Object> claims = new java.util.HashMap<>();
+        claims.put("jti", UUID.randomUUID().toString());
+        claims.put("meetingId", meetingId.toString());
+        claims.put("userId", userId.toString());
+        claims.put("objectKey", "recordings/other-owner-file.mp4");
+        claims.put("purpose", "DOWNLOAD");
+        claims.put("iat", now);
+        claims.put("exp", now + 120);
+        String mismatchedObjectToken = ReflectionTestUtils.invokeMethod(
+                meetingService, "signAccessPayload", claims);
+
+        BusinessException mismatch = assertThrows(
+                BusinessException.class,
+                () -> meetingService.accessFileByToken(mismatchedObjectToken));
+        assertEquals("ACCESS_TOKEN_MISMATCH", mismatch.getCode());
+        verify(minioService, never()).getObject(org.mockito.ArgumentMatchers.anyString());
+
+        claims.put("objectKey", "recordings/source.mp4");
+        claims.put("purpose", "ADMIN");
+        String invalidPurposeToken = ReflectionTestUtils.invokeMethod(
+                meetingService, "signAccessPayload", claims);
+        BusinessException invalidPurpose = assertThrows(
+                BusinessException.class,
+                () -> meetingService.accessFileByToken(invalidPurposeToken));
+        assertEquals("INVALID_ACCESS_TOKEN", invalidPurpose.getCode());
+        verify(minioService, never()).getObject(org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
+    void redemptionFailsClosedWhenDedicatedSecretIsUnavailable() throws Exception {
+        givenOwnedMeeting(MediaFileStatus.UPLOADED);
+        when(minioService.objectExists("recordings/source.mp4")).thenReturn(true);
+        PresignedAccessTokenResponse issued = meetingService.createAccessToken(meetingId, 120, "DOWNLOAD");
+        ReflectionTestUtils.setField(meetingService, "fileAccessTokenSecret", "");
+
+        BusinessException error = assertThrows(
+                BusinessException.class,
+                () -> meetingService.accessFileByToken(issued.token()));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatus());
+        assertEquals("FILE_ACCESS_TOKEN_UNAVAILABLE", error.getCode());
         verify(minioService, never()).getObject(org.mockito.ArgumentMatchers.anyString());
     }
 

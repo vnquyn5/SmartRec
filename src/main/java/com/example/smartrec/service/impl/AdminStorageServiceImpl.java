@@ -35,7 +35,6 @@ import com.example.smartrec.entity.User;
 import com.example.smartrec.enums.StorageCleanupTaskType;
 import com.example.smartrec.enums.UploadSessionStatus;
 import com.example.smartrec.exception.BusinessException;
-import com.example.smartrec.exception.MinioOperationException;
 import com.example.smartrec.exception.ResourceNotFoundException;
 import com.example.smartrec.model.dto.AdminStorageObjectResponse;
 import com.example.smartrec.model.dto.MinioObjectSummary;
@@ -281,6 +280,8 @@ public class AdminStorageServiceImpl implements AdminStorageService {
     @Override
     @Transactional(readOnly = true)
     public List<MinioObjectSummary> listOrphanObjects() {
+        // This is a read-only candidate scan, not deletion authorization. It does
+        // not cover every Job/artifact/shared reference or Legal Hold contract.
         List<MediaFile> mediaFiles = mediaFileRepository.findAll();
         List<PendingMediaUpload> pendingUploads = pendingUploadRepository.findAll();
         List<UploadSession> uploadSessions = uploadSessionRepository.findAll();
@@ -332,53 +333,7 @@ public class AdminStorageServiceImpl implements AdminStorageService {
         if (objectKeys == null || objectKeys.isEmpty()) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "EMPTY_OBJECT_KEYS", "Danh sách objectKey trống");
         }
-        if (!minioService.isBucketHealthy()) {
-            throw new MinioOperationException("MinIO hiện không khả dụng để xóa orphan object", null);
-        }
-
-        Set<String> orphanKeyMap = new HashSet<>();
-        Map<String, Long> sizeByKey = new HashMap<>();
-        for (MinioObjectSummary orphan : listOrphanObjects()) {
-            orphanKeyMap.add(orphan.objectKey());
-            sizeByKey.put(orphan.objectKey(), orphan.sizeBytes());
-        }
-
-        int processed = 0;
-        int deleted = 0;
-        int failed = 0;
-        long freedBytes = 0L;
-        List<String> errors = new ArrayList<>();
-
-        for (String key : objectKeys) {
-            if (key == null || key.isBlank()) {
-                continue;
-            }
-            processed++;
-            if (!orphanKeyMap.contains(key)) {
-                failed++;
-                errors.add("Bỏ qua key không còn là orphan (đang được tham chiếu): " + key);
-                continue;
-            }
-            try {
-                minioService.delete(key);
-                deleted++;
-                freedBytes += sizeByKey.getOrDefault(key, 0L);
-            } catch (Exception ex) {
-                failed++;
-                errors.add("Xóa thất bại " + key + ": " + ex.getMessage());
-                log.warn("Admin delete orphan object failed key={}", key, ex);
-            }
-        }
-
-        return new StorageCleanupResponse(
-                StorageCleanupTaskType.ORPHAN_MINIO_OBJECTS,
-                processed,
-                deleted,
-                failed,
-                freedBytes,
-                Instant.now(),
-                String.format("Đã xóa %d/%d orphan object trên MinIO", deleted, processed),
-                errors);
+        throw orphanCleanupBlocked();
     }
 
     private StorageCleanupResponse cleanupExpiredTrash() {
@@ -490,46 +445,26 @@ public class AdminStorageServiceImpl implements AdminStorageService {
     }
 
     private StorageCleanupResponse cleanupOrphanMinioObjects() {
-        if (!minioService.isBucketHealthy()) {
-            return new StorageCleanupResponse(
-                    StorageCleanupTaskType.ORPHAN_MINIO_OBJECTS,
-                    0,
-                    0,
-                    1,
-                    0L,
-                    Instant.now(),
-                    "MinIO không khả dụng, bỏ qua dọn orphan objects",
-                    List.of("MinIO bucket health check failed"));
-        }
+        return blockedOrphanCleanupResponse();
+    }
 
-        List<MinioObjectSummary> orphans = listOrphanObjects();
-        int processed = orphans.size();
-        int deleted = 0;
-        int failed = 0;
-        long freedBytes = 0L;
-        List<String> errors = new ArrayList<>();
+    private BusinessException orphanCleanupBlocked() {
+        return new BusinessException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "ORPHAN_CLEANUP_POLICY_UNAVAILABLE",
+                "Orphan cleanup is disabled until object references, Legal Hold, and authority can be verified");
+    }
 
-        for (MinioObjectSummary orphan : orphans) {
-            try {
-                minioService.delete(orphan.objectKey());
-                deleted++;
-                freedBytes += orphan.sizeBytes();
-            } catch (Exception ex) {
-                failed++;
-                errors.add("Object " + orphan.objectKey() + ": " + ex.getMessage());
-                log.warn("Cleanup orphan MinIO object failed key={}", orphan.objectKey(), ex);
-            }
-        }
-
+    private StorageCleanupResponse blockedOrphanCleanupResponse() {
         return new StorageCleanupResponse(
                 StorageCleanupTaskType.ORPHAN_MINIO_OBJECTS,
-                processed,
-                deleted,
-                failed,
-                freedBytes,
+                0,
+                0,
+                1,
+                0L,
                 Instant.now(),
-                String.format("Đã dọn %d/%d orphan object trên MinIO", deleted, processed),
-                errors);
+                "Orphan cleanup is blocked until object references, Legal Hold, and authority can be verified",
+                List.of("ORPHAN_CLEANUP_POLICY_UNAVAILABLE"));
     }
 
     private StorageCleanupResponse runAllSafeCleanups() {

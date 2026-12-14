@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -40,6 +41,7 @@ import com.example.smartrec.repository.PendingMediaUploadRepository;
 import com.example.smartrec.repository.UploadSessionRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.impl.AdminStorageServiceImpl;
+import com.example.smartrec.service.impl.TrashServiceImpl;
 
 @ExtendWith(MockitoExtension.class)
 class AdminStorageServiceTest {
@@ -205,7 +207,7 @@ class AdminStorageServiceTest {
     }
 
     @Test
-    void deleteStorageObject_blocksLinkedMeetingWithoutForceAndDeletesWhenForced() {
+    void deleteStorageObjectBlocksLinkedMeetingWithoutForceAndDelegatesForceToPurgeGuard() {
         UUID mediaId = UUID.randomUUID();
         MediaFile mf = MediaFile.builder()
                 .id(mediaId)
@@ -228,8 +230,74 @@ class AdminStorageServiceTest {
     }
 
     @Test
-    void runCleanup_allSafe_cleansAllGarbageBucketsSafely() throws Exception {
-        Instant now = Instant.now();
+    void forceDeleteCannotBypassTrashServiceUnknownProtectionChecks() throws Exception {
+        UUID mediaId = UUID.randomUUID();
+        MediaFile mf = MediaFile.builder()
+                .id(mediaId)
+                .object_key("media/linked.mp3")
+                .status(MediaFileStatus.TRASHED)
+                .purge_at(Instant.now().minus(1, ChronoUnit.DAYS))
+                .file_size_bytes(1024L)
+                .build();
+        when(mediaFileRepository.findById(mediaId)).thenReturn(Optional.of(mf));
+        TrashServiceImpl guardedTrashService = new TrashServiceImpl(
+                mediaFileRepository, meetingRepository, userRepository, minioService);
+        AdminStorageServiceImpl guardedService = new AdminStorageServiceImpl(
+                mediaFileRepository,
+                pendingUploadRepository,
+                uploadSessionRepository,
+                meetingRepository,
+                userRepository,
+                minioService,
+                guardedTrashService,
+                chunkMergeAsyncService,
+                uploadSessionRedisService);
+
+        BusinessException error = assertThrows(
+                BusinessException.class,
+                () -> guardedService.deleteStorageObject(mediaId, true));
+
+        assertEquals("PURGE_ELIGIBILITY_UNKNOWN", error.getCode());
+        verify(minioService, never()).delete("media/linked.mp3");
+        verify(mediaFileRepository, never()).delete(mf);
+    }
+
+    @Test
+    void directOrphanDeletionIsBlockedBeforeReferenceScanOrMinioAccess() {
+        BusinessException error = assertThrows(
+                BusinessException.class,
+                () -> service.deleteOrphanObjects(List.of("possibly-shared/artifact.json")));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatus());
+        assertEquals("ORPHAN_CLEANUP_POLICY_UNAVAILABLE", error.getCode());
+        verifyNoInteractions(minioService, mediaFileRepository, pendingUploadRepository, uploadSessionRepository);
+    }
+
+    @Test
+    void scheduledOrphanCleanupIsReportedBlockedWithoutScanningOrDeleting() {
+        StorageCleanupResponse response = service.runCleanup(StorageCleanupTaskType.ORPHAN_MINIO_OBJECTS);
+
+        assertEquals(StorageCleanupTaskType.ORPHAN_MINIO_OBJECTS, response.taskType());
+        assertEquals(0, response.processedCount());
+        assertEquals(0, response.deletedCount());
+        assertEquals(1, response.failedCount());
+        assertEquals(List.of("ORPHAN_CLEANUP_POLICY_UNAVAILABLE"), response.errors());
+        verifyNoInteractions(minioService, mediaFileRepository, pendingUploadRepository, uploadSessionRepository);
+    }
+
+    @Test
+    void expiredPendingUploadCleanupQuerySerializesWithUploadConfirmation() throws Exception {
+        Method query = PendingMediaUploadRepository.class.getMethod(
+                "findTop100ByStatusAndExpiresAtBeforeOrderByExpiresAtAsc", String.class, Instant.class);
+
+        var lock = query.getAnnotation(org.springframework.data.jpa.repository.Lock.class);
+
+        assertNotNull(lock);
+        assertEquals(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE, lock.value());
+    }
+
+    @Test
+    void runCleanup_allSafeKeepsOtherCleanupAndBlocksOrphanDeletion() throws Exception {
         MediaFile expiredTrash = MediaFile.builder()
                 .id(UUID.randomUUID())
                 .object_key("trash/expired.mp3")
@@ -259,24 +327,18 @@ class AdminStorageServiceTest {
                 .thenReturn(List.of(cancelledSession));
         when(chunkMergeAsyncService.cleanupCancelledSession(cancelledSession.getId(), 3)).thenReturn(true);
 
-        when(mediaFileRepository.findAll()).thenReturn(List.of());
-        when(pendingUploadRepository.findAll()).thenReturn(List.of());
-        when(uploadSessionRepository.findAll()).thenReturn(List.of());
-        when(minioService.isBucketHealthy()).thenReturn(true);
-        when(minioService.listObjectsSummary(anyInt())).thenReturn(List.of(
-                new MinioObjectSummary("orphan/stale.tmp", 3000L, now, "e1")));
-
         StorageCleanupResponse response = service.runCleanup(StorageCleanupTaskType.ALL_SAFE);
 
         assertEquals(StorageCleanupTaskType.ALL_SAFE, response.taskType());
-        assertEquals(4, response.processedCount());
-        assertEquals(4, response.deletedCount());
-        assertEquals(0, response.failedCount());
-        assertEquals(6000L, response.freedBytes());
+        assertEquals(3, response.processedCount());
+        assertEquals(3, response.deletedCount());
+        assertEquals(1, response.failedCount());
+        assertEquals(3000L, response.freedBytes());
+        assertTrue(response.errors().contains("ORPHAN_CLEANUP_POLICY_UNAVAILABLE"));
         verify(trashService).deleteMinioThenDatabase(expiredTrash);
         verify(minioService).delete("pending/old.mp3");
         verify(uploadSessionRedisService).delete(cancelledSession.getId());
         verify(uploadSessionRepository).delete(cancelledSession);
-        verify(minioService).delete("orphan/stale.tmp");
+        verify(minioService, never()).delete("orphan/stale.tmp");
     }
 }
