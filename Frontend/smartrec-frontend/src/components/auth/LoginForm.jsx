@@ -6,6 +6,7 @@ import ErrorMessage from "../common/ErrorMessage";
 import { useAuth } from "../../features/auth/AuthProvider.jsx";
 import { toast } from "../../store/toastStore.js";
 import { sanitizeReturnUrl } from "../../utils/toastPolicy.js";
+import { consumeSessionReturnUrl } from "../../utils/sessionExpiryPolicy.js";
 import { validateEmailOrPhone, validatePassword } from "../../utils/validators";
 
 const initialValues = {
@@ -39,10 +40,13 @@ const LoginForm = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { login, googleLogin } = useAuth();
-  const returnDestination = sanitizeReturnUrl(
-    location.state?.from?.pathname,
-    location.state?.from?.search,
-  );
+  const [returnDestination] = useState(() => {
+    const stateFrom = location.state?.from;
+    if (stateFrom?.pathname) {
+      return sanitizeReturnUrl(stateFrom.pathname, stateFrom.search);
+    }
+    return consumeSessionReturnUrl();
+  });
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);

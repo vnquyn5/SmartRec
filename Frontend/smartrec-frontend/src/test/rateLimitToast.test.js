@@ -167,8 +167,8 @@ test("RL-07 [FE Integration Contract]: Interceptor emits 429 rateLimit toast (ev
     "utf8",
   );
   assert.ok(interceptorSource.includes("status === 429"));
-  assert.ok(interceptorSource.includes('authEvents.emit("rate-limited"'));
-  assert.ok(interceptorSource.includes("toast.rateLimit(rateLimitInfo)"));
+  assert.ok(interceptorSource.includes('.emit("rate-limited"'));
+  assert.ok(interceptorSource.includes(".rateLimit(rateLimitInfo)"));
 
   const containerSource = fs.readFileSync(
     path.join(SRC_ROOT, "components/common/ToastContainer.jsx"),

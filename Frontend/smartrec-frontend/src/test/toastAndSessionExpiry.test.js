@@ -224,6 +224,11 @@ test("AUTO-06 [FE Integration Contract]: Workspace removes window.alert and wire
     "utf8",
   );
   assert.ok(requireAuthSource.includes('status === "session-expired"'));
+  assert.match(
+    requireAuthSource,
+    /status === "session-expired"\)\s*\{\s*return null;/,
+    "Protected route content must unmount immediately after session expiry",
+  );
 
   const loginFormSource = fs.readFileSync(
     path.join(SRC_ROOT, "components/auth/LoginForm.jsx"),
