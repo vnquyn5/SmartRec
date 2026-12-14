@@ -7,7 +7,7 @@ const normalizePageResponse = (response) => {
   const totalElements = Number(response?.totalElements ?? content.length);
   const totalPages = Number(
     response?.totalPages ??
-      (totalElements ? Math.ceil(totalElements / pageSize) : 0),
+    (totalElements ? Math.ceil(totalElements / pageSize) : 0),
   );
 
   return {
@@ -27,8 +27,10 @@ export async function getMeetings({
   status = "",
   keyword = "",
   folderId,
+  silentErrorToast = false,
 } = {}) {
   const response = await httpClient.get("/meetings", {
+    silentErrorToast,
     params: {
       page,
       size,
@@ -45,8 +47,9 @@ export async function getAllMeetings({
   keyword = "",
   folderId,
   size = 100,
+  silentErrorToast = false,
 } = {}) {
-  const filters = { status, keyword, folderId, size };
+  const filters = { status, keyword, folderId, size, silentErrorToast };
   const firstPage = await getMeetings({ page: 0, ...filters });
   if (firstPage.totalPages <= 1) return firstPage;
 
@@ -65,8 +68,8 @@ export async function getAllMeetings({
   };
 }
 
-export async function deleteMeeting(id) {
-  return httpClient.delete(`/meetings/${id}`);
+export async function deleteMeeting(id, options = {}) {
+  return httpClient.delete(`/meetings/${id}`, options);
 }
 
 export async function getMeetingPlaybackUrl(id, signal) {
@@ -95,26 +98,26 @@ export async function startMeetingProcessing(id) {
   return httpClient.post(`/meetings/${id}/process`);
 }
 
-export async function getJob(id) {
-  return httpClient.get(`/jobs/${id}`);
+export async function getJob(id, options = {}) {
+  return httpClient.get(`/jobs/${id}`, options);
 }
 
-export async function getJobSnapshot(id) {
-  return httpClient.get(`/jobs/${id}/snapshot`);
+export async function getJobSnapshot(id, options = {}) {
+  return httpClient.get(`/jobs/${id}/snapshot`, options);
 }
 
-export async function pauseJob(id) {
-  return httpClient.post(`/jobs/${id}/pause`);
+export async function pauseJob(id, options = {}) {
+  return httpClient.post(`/jobs/${id}/pause`, {}, options);
 }
 
-export async function resumeJob(id) {
-  return httpClient.post(`/jobs/${id}/resume`);
+export async function resumeJob(id, options = {}) {
+  return httpClient.post(`/jobs/${id}/resume`, {}, options);
 }
 
-export async function cancelJob(id) {
-  return httpClient.post(`/jobs/${id}/cancel`);
+export async function cancelJob(id, options = {}) {
+  return httpClient.post(`/jobs/${id}/cancel`, {}, options);
 }
 
-export async function retryJob(id) {
-  return httpClient.post(`/jobs/${id}/retry`);
+export async function retryJob(id, options = {}) {
+  return httpClient.post(`/jobs/${id}/retry`, {}, options);
 }

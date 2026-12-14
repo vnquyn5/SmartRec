@@ -1,4 +1,8 @@
 import axios from "axios";
+import {
+  redactSensitiveText,
+  resolveHttpErrorMessage,
+} from "../../utils/toastPolicy.js";
 
 export function toAppError(err) {
   if (axios.isCancel(err)) {
@@ -9,26 +13,33 @@ export function toAppError(err) {
     if (e.code === "ECONNABORTED") {
       return {
         kind: "timeout",
-        message: "Yêu cầu quá thời gian chờ.",
+        message: "Yêu cầu quá thời gian chờ. Vui lòng thử lại.",
         cause: err,
       };
     }
     if (!e.response) {
       return {
         kind: "network",
-        message: "Không kết nối được tới máy chủ.",
+        message: "Không kết nối được tới máy chủ. Vui lòng kiểm tra kết nối mạng.",
         cause: err,
       };
     }
+    const status = e.response.status;
+    const rawMessage = e.response.data?.message || e.response.data?.error;
     return {
       kind: "http",
-      status: e.response.status,
+      status,
       code: e.response.data?.code,
-      message: e.response.data?.message ?? "Đã có lỗi xảy ra.",
-      detail: e.response.data?.detail,
+      message: resolveHttpErrorMessage(status, rawMessage),
+      detail: redactSensitiveText(e.response.data?.detail || ""),
       requestId: e.config?.headers?.["X-Request-Id"],
       cause: err,
     };
   }
-  return { kind: "unknown", message: "Đã có lỗi không xác định.", cause: err };
+  const fallbackMessage = redactSensitiveText(err?.message);
+  return {
+    kind: "unknown",
+    message: fallbackMessage || "Đã có lỗi không xác định.",
+    cause: err,
+  };
 }

@@ -1,6 +1,8 @@
 import { api } from "./client.js";
 import { tokenStore, refreshTokenStore, authEvents } from "../auth/tokenStore.js";
 import { toAppError } from "./errors.js";
+import { toast } from "../../store/toastStore.js";
+import { toUserErrorNotification } from "../../utils/toastPolicy.js";
 
 // Polyfill uuid for fallback
 const uuidv4 = () => {
@@ -13,18 +15,45 @@ const uuidv4 = () => {
 };
 
 let refreshPromise = null;
-const AUTH_ENDPOINTS = ["/api/auth/login", "/api/auth/register", "/api/auth/google", "/api/auth/refresh-token"];
+const AUTH_ENDPOINTS = [
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/google",
+  "/api/auth/refresh-token",
+];
 
 function isAuthEndpoint(url = "") {
   return AUTH_ENDPOINTS.some((endpoint) => url.includes(endpoint));
+}
+
+function shouldEmitGlobalErrorToast(appError, config) {
+  if (!appError || config?.silentErrorToast) return false;
+  if (isAuthEndpoint(config?.url)) return false;
+  if (appError.kind === "network" || appError.kind === "timeout") return true;
+  if (appError.kind === "http") {
+    return appError.status === 429 || appError.status >= 500;
+  }
+  return false;
+}
+
+function expireCurrentSession(reason) {
+  tokenStore.set(null);
+  refreshTokenStore.set(null);
+  authEvents.emit("session-expired", { reason });
 }
 
 async function refreshAccessToken() {
   const refreshToken = refreshTokenStore.get();
   if (!refreshToken) throw new Error("Missing refresh token");
 
-  const response = await api.post("/api/auth/refresh-token", { refreshToken }, { skipAuth: true });
-  if (!response?.accessToken) throw new Error("Refresh response did not include an access token");
+  const response = await api.post(
+    "/api/auth/refresh-token",
+    { refreshToken },
+    { skipAuth: true, silentErrorToast: true },
+  );
+  if (!response?.accessToken) {
+    throw new Error("Refresh response did not include an access token");
+  }
   tokenStore.set(response.accessToken);
   if (response.refreshToken) refreshTokenStore.set(response.refreshToken);
   return response.accessToken;
@@ -60,9 +89,27 @@ api.interceptors.response.use(
   async (error) => {
     const config = error.config;
     const status = error.response?.status;
+    const appError = toAppError(error);
 
-    if (status === 403) authEvents.emit("forbidden");
-    if (status === 401 && config && !config.skipAuth && !config._retry && !isAuthEndpoint(config.url)) {
+    if (status === 403 && !config?.silentErrorToast) {
+      authEvents.emit("forbidden", {
+        status,
+        message: appError.message,
+      });
+    }
+
+    if (
+      status === 401 &&
+      config &&
+      !config.skipAuth &&
+      !isAuthEndpoint(config.url)
+    ) {
+      if (config._retry) {
+        expireCurrentSession(
+          "Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại để tiếp tục.",
+        );
+        return Promise.reject(appError);
+      }
       config._retry = true;
       try {
         let accessToken;
@@ -81,12 +128,20 @@ api.interceptors.response.use(
         config.headers.Authorization = `Bearer ${accessToken}`;
         return api.request(config);
       } catch {
-        tokenStore.set(null);
-        refreshTokenStore.set(null);
-        authEvents.emit("session-expired");
+        expireCurrentSession(
+          "Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại để tiếp tục.",
+        );
+        return Promise.reject(appError);
       }
     }
 
-    return Promise.reject(toAppError(error));
+    if (shouldEmitGlobalErrorToast(appError, config)) {
+      const notification = toUserErrorNotification(appError);
+      if (notification) {
+        toast.show(notification.type, notification);
+      }
+    }
+
+    return Promise.reject(appError);
   },
 );

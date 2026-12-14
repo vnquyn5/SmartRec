@@ -1,12 +1,16 @@
-import React from "react";
+import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import LoginForm from "../../components/auth/LoginForm";
 import LoginVisual from "../../components/auth/LoginVisual";
 import AuthBrand from "../../components/auth/AuthBrand";
+import { consumeSessionExpiredNotice } from "../../features/auth/SessionExpiryHandler.jsx";
 
 const LoginPage = () => {
   const location = useLocation();
   const authNotice = location.state?.authNotice;
+  const [sessionExpiredNotice] = useState(
+    () => location.state?.sessionExpiredNotice || consumeSessionExpiredNotice(),
+  );
 
   return (
     <main className="auth-shell login-shell">
@@ -24,6 +28,13 @@ const LoginPage = () => {
             <h1>Welcome back to SmartRec</h1>
             <p>Your Smart AI Meeting Assistant</p>
           </div>
+
+          {sessionExpiredNotice && (
+            <div className="sr-auth-warning-banner" role="alert">
+              <span aria-hidden="true">⚠</span>
+              <span>{sessionExpiredNotice}</span>
+            </div>
+          )}
 
           {authNotice && (
             <div className="auth-success-message" role="status">

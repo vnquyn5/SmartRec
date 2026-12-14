@@ -5,6 +5,7 @@ import { PauseIcon, PlayIcon, RefreshIcon } from "../../components/common/icons.
 import { subscribeToJobProgress } from "../../services/jobProgressSocket.js";
 import { acceptJobProgressMessage, mergeWorkspaceJobProgress } from "../../services/jobProgressState.js";
 import WorkspaceSearchBar from "../../components/workspace/WorkspaceSearchBar";
+import { toast } from "../../store/toastStore.js";
 import "./WorkspacePage.css";
 
 const ExportModal = lazy(() => import("../../components/exporter/ExportModal"));
@@ -83,7 +84,7 @@ export default function WorkspacePage() {
     if (requestRef.current) return requestRef.current;
     if (initial) setLoading(true);
 
-    const request = getAllMeetings()
+    const request = getAllMeetings({ silentErrorToast: true })
       .then((response) => {
         if (!mountedRef.current) return;
         const data = Array.isArray(response?.content) ? response.content : [];
@@ -145,7 +146,7 @@ export default function WorkspacePage() {
 
     const syncSnapshot = async ({ meetingId, jobId }) => {
       try {
-        const snapshot = await getJobSnapshot(jobId);
+        const snapshot = await getJobSnapshot(jobId, { silentErrorToast: true });
         applyProgress(meetingId, jobId, snapshot);
       } catch {
         // The last meeting state remains visible; reconnect requests another snapshot.
@@ -180,10 +181,19 @@ export default function WorkspacePage() {
     event.stopPropagation();
     if (!window.confirm("Bạn có chắc muốn xóa cuộc họp này?")) return;
     try {
-      await deleteMeeting(id);
+      await deleteMeeting(id, { silentErrorToast: true });
       setMeetings((current) => current.filter((meeting) => meeting.id !== id));
+      toast.success({
+        title: "Đã xóa cuộc họp",
+        message: "Cuộc họp đã được gỡ khỏi không gian làm việc.",
+        dedupeKey: `workspace:delete-${id}`,
+      });
     } catch (deleteError) {
-      window.alert(deleteError?.response?.data?.message || "Không thể xóa cuộc họp.");
+      toast.error({
+        title: "Không thể xóa cuộc họp",
+        message: deleteError?.message || "Không thể xóa cuộc họp. Vui lòng thử lại.",
+        dedupeKey: `workspace:delete-error-${id}`,
+      });
     }
   };
 
@@ -191,9 +201,17 @@ export default function WorkspacePage() {
     event.stopPropagation();
     try {
       await navigator.clipboard.writeText(`${window.location.origin}/meeting/${id}`);
-      window.alert("Đã sao chép liên kết cuộc họp.");
+      toast.success({
+        title: "Đã sao chép liên kết",
+        message: "Liên kết cuộc họp đã được lưu vào bộ nhớ tạm.",
+        dedupeKey: "workspace:share-copy",
+      });
     } catch {
-      window.alert("Không thể sao chép liên kết cuộc họp.");
+      toast.error({
+        title: "Không thể sao chép liên kết",
+        message: "Trình duyệt chưa cấp quyền truy cập bộ nhớ tạm.",
+        dedupeKey: "workspace:share-copy-error",
+      });
     }
   };
 
@@ -203,11 +221,20 @@ export default function WorkspacePage() {
     jobActionInFlightRef.current = true;
     setBusyJobId(meeting.activeJobId);
     try {
-      await action(meeting.activeJobId);
+      await action(meeting.activeJobId, { silentErrorToast: true });
       terminalJobIdsRef.current.delete(meeting.activeJobId);
       setMeetings((current) => current.map((item) => item.id === meeting.id ? { ...item, status: nextStatus } : item));
+      toast.info({
+        title: "Đã cập nhật trạng thái xử lý",
+        message: `Yêu cầu ${STATUS_PRESENTATION[nextStatus]?.label?.toLowerCase() || "điều khiển tiến trình"} đã được tiếp nhận.`,
+        dedupeKey: `workspace:job-${meeting.activeJobId}-${nextStatus}`,
+      });
     } catch (actionError) {
-      window.alert(actionError?.response?.data?.message || "Không thể cập nhật trạng thái xử lý.");
+      toast.error({
+        title: "Thao tác tiến trình thất bại",
+        message: actionError?.message || "Không thể cập nhật trạng thái xử lý. Vui lòng thử lại.",
+        dedupeKey: `workspace:job-error-${meeting.activeJobId}`,
+      });
     } finally {
       jobActionInFlightRef.current = false;
       setBusyJobId(null);

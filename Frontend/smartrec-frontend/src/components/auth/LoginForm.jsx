@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Button from "../common/Button";
 import Input from "../common/Input";
 import ErrorMessage from "../common/ErrorMessage";
 import { useAuth } from "../../features/auth/AuthProvider.jsx";
+import { toast } from "../../store/toastStore.js";
+import { sanitizeReturnUrl } from "../../utils/toastPolicy.js";
 import { validateEmailOrPhone, validatePassword } from "../../utils/validators";
 
 const initialValues = {
@@ -35,7 +37,12 @@ const GoogleIcon = () => (
 
 const LoginForm = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login, googleLogin } = useAuth();
+  const returnDestination = sanitizeReturnUrl(
+    location.state?.from?.pathname,
+    location.state?.from?.search,
+  );
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
@@ -63,7 +70,12 @@ const LoginForm = () => {
       setFormError("");
       try {
         await googleLogin(credential);
-        navigate("/");
+        toast.success({
+          title: "Đăng nhập thành công",
+          message: "Chào mừng bạn quay trở lại không gian làm việc SmartRec.",
+          dedupeKey: "auth:login-success",
+        });
+        navigate(returnDestination, { replace: true });
       } catch (error) {
         setFormError(
           error.message || "Đăng nhập Google thất bại. Vui lòng thử lại.",
@@ -73,7 +85,7 @@ const LoginForm = () => {
         setGoogleLoading(false);
       }
     },
-    [googleLogin, navigate],
+    [googleLogin, navigate, returnDestination],
   );
 
   useEffect(() => {
@@ -179,7 +191,12 @@ const LoginForm = () => {
     setFormError("");
     try {
       await login(values.emailOrPhone, values.password);
-      navigate("/");
+      toast.success({
+        title: "Đăng nhập thành công",
+        message: "Chào mừng bạn quay trở lại không gian làm việc SmartRec.",
+        dedupeKey: "auth:login-success",
+      });
+      navigate(returnDestination, { replace: true });
     } catch (error) {
       setFormError(error.message || "Đăng nhập thất bại. Vui lòng thử lại.");
     } finally {
