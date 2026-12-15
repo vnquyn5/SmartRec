@@ -35,6 +35,59 @@ def build_report(run: dict[str, Any]) -> dict[str, Any]:
             "report_status": run.get("report_status", "EVIDENCE_REQUIRED")}
 
 
+def full_pipeline_result_to_run(artifact: dict[str, Any]) -> dict[str, Any]:
+    """Adapt the existing full-pipeline result contract to the existing reporter."""
+    if artifact.get("result_schema") != "smartrec.evaluation.full-pipeline-result.v1":
+        raise ValueError("unsupported full-pipeline result schema")
+    provider = artifact.get("provider") or "UNKNOWN"
+    mode = artifact.get("execution_mode")
+    results = []
+    for item in artifact.get("results", []):
+        results.append({
+            "sample_id": item.get("sample_id"),
+            "provider": provider,
+            "status": item.get("outcome", "UNKNOWN"),
+            "failure_classification": None,
+            "failure_code": item.get("failure_code"),
+            "input_fingerprint": item.get("input_fingerprint"),
+            "metrics": {},
+        })
+    return {
+        "report_kind": "FULL_PIPELINE",
+        "report_status": "MOCK_EXECUTION" if mode == "MOCK_FIXTURE" else "EVIDENCE_REQUIRED",
+        # The existing report builder needs an arm list. A single UNKNOWN/mock
+        # arm is descriptive only and is never a Local-vs-Gemini comparison.
+        "execution_mode": "MOCK",
+        "source_execution_mode": mode,
+        "run_id": artifact.get("run_id"),
+        "started_at": None,
+        "completed_at": None,
+        "source_revision": artifact.get("source_revision"),
+        "source_tree_clean": artifact.get("source_tree_clean"),
+        "dataset": {
+            "dataset_id": artifact.get("dataset_id"),
+            "dataset_version": artifact.get("dataset_version"),
+            "sample_count": len(results),
+        },
+        "prompt": {
+            "identifier": artifact.get("prompt_identifier"),
+            "version": artifact.get("prompt_version"),
+            "output_schema_version": artifact.get("schema_version"),
+        },
+        "arms": [{"provider": provider}],
+        "results": results,
+        "full_pipeline": {
+            "pipeline_version": artifact.get("pipeline_version"),
+            "provenance_status": artifact.get("provenance_status", "UNAVAILABLE"),
+            "model_config_version": artifact.get("model_config_version"),
+            "prompt_release_fingerprint": artifact.get("prompt_release_fingerprint"),
+            "created_resources": artifact.get("created_resources", []),
+            "empirical_metrics": "UNAVAILABLE",
+        },
+        "external_provider_calls": "NOT_RUN",
+    }
+
+
 def compare_runs(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     """Compare two recorded runs over the same dataset and matching input contexts."""
     if (left.get("execution_mode") == "LOCAL_SYNTHETIC"
@@ -96,6 +149,58 @@ def compare_runs(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
 
 def render_markdown(report: dict[str, Any]) -> str:
     run = report["run"]
+    if run.get("report_kind") == "FULL_PIPELINE":
+        pipeline = run.get("full_pipeline", {})
+        lines = [
+            "# SmartRec Full-Pipeline Execution Report",
+            "",
+            f"**Status:** `{report['report_status']}`",
+            "",
+            "Mock transport evidence validates the API sequence and result contract only. It is not a live SmartRec run, model inference, or empirical benchmark.",
+            "",
+            "## Run metadata",
+            "",
+            f"- Run ID: `{run.get('run_id')}`",
+            f"- Dataset: `{run.get('dataset', {}).get('dataset_id')}` / `{run.get('dataset', {}).get('dataset_version')}`",
+            f"- Samples: {run.get('dataset', {}).get('sample_count', 0)}",
+            f"- Source revision: `{run.get('source_revision') or 'UNAVAILABLE'}`",
+            f"- Pipeline version: `{pipeline.get('pipeline_version') or 'UNAVAILABLE'}`",
+            f"- Provenance: `{pipeline.get('provenance_status', 'UNAVAILABLE')}`",
+            f"- Provider: `{run.get('arms', [{}])[0].get('provider', 'UNKNOWN')}`",
+            "- External provider calls: `NOT_RUN`",
+            "- Empirical metrics: `UNAVAILABLE`",
+            "",
+            "## Per-sample outcomes",
+            "",
+            "| Sample | Outcome | Failure code | Input fingerprint |",
+            "|---|---|---|---|",
+        ]
+        for item in run.get("results", []):
+            lines.append(
+                f"| `{item.get('sample_id')}` | {item.get('status')} | "
+                f"{item.get('failure_code') or '—'} | `{item.get('input_fingerprint') or '—'}` |"
+            )
+        lines.extend(["", "## Aggregate metrics", "", "No empirical quality or performance metrics are calculated from mock API responses.", ""])
+        resources = pipeline.get("created_resources", [])
+        if resources:
+            lines.extend(["## Test resource inventory", "", "| Sample | Type | Resource ID | State | Follow-up |", "|---|---|---|---|---|"])
+            for resource in resources:
+                lines.append(
+                    f"| `{resource.get('sample_id')}` | {resource.get('resource_type')} | "
+                    f"`{resource.get('resource_id') or 'UNKNOWN'}` | {resource.get('state')} | "
+                    f"{resource.get('cleanup_action')} |"
+                )
+            lines.append("")
+        lines.extend([
+            "## Interpretation",
+            "",
+            "- Job completion does not establish every pipeline stage outcome; stages absent from the API remain UNKNOWN.",
+            "- Raw transcript, summary, action-item text, credentials, and signed URLs are not written to this report.",
+            "- Real result ingestion remains blocked until trusted data, target, and provenance verification is available.",
+            "",
+        ])
+        return "\n".join(lines)
+
     local_only = run.get("execution_mode") == "LOCAL_SYNTHETIC"
     title = "SmartRec Local-only Synthetic Evaluation Report" if local_only else "SmartRec A/B Evaluation Report"
     lines = [
@@ -179,7 +284,10 @@ def write_report(report: dict[str, Any], output_dir: str | Path) -> tuple[Path, 
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     run_id = str(report["run"].get("run_id", "run"))
-    prefix = "local_synthetic_evaluation" if report["run"].get("execution_mode") == "LOCAL_SYNTHETIC" else "ab_evaluation"
+    if report["run"].get("report_kind") == "FULL_PIPELINE":
+        prefix = "full_pipeline_execution"
+    else:
+        prefix = "local_synthetic_evaluation" if report["run"].get("execution_mode") == "LOCAL_SYNTHETIC" else "ab_evaluation"
     json_path = destination / f"{prefix}_{run_id}.json"
     markdown_path = destination / f"{prefix}_{run_id}.md"
     if json_path.exists() or markdown_path.exists():
@@ -209,7 +317,10 @@ def write_csv_report(report: dict[str, Any], output_dir: str | Path) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
     run = report["run"]
     run_id = str(run.get("run_id", "run"))
-    prefix = "local_synthetic_evaluation" if run.get("execution_mode") == "LOCAL_SYNTHETIC" else "ab_evaluation"
+    if run.get("report_kind") == "FULL_PIPELINE":
+        prefix = "full_pipeline_execution"
+    else:
+        prefix = "local_synthetic_evaluation" if run.get("execution_mode") == "LOCAL_SYNTHETIC" else "ab_evaluation"
     path = destination / f"{prefix}_{run_id}.csv"
     headers = [
         "report_status", "run_id", "dataset_id", "dataset_version", "requested_samples",

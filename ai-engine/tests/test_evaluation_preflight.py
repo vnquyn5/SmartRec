@@ -59,3 +59,26 @@ def test_invalid_execution_bounds_are_blocked():
     assert "REQUEST_COUNT_OUT_OF_BOUNDS" in result.blockers
     assert "TIMEOUT_OUT_OF_BOUNDS" in result.blockers
     assert "ABSOLUTE_OUTPUT_DIRECTORY_REQUIRED" in result.blockers
+
+
+def test_gemini_preflight_requires_isolated_contract_and_external_approval(tmp_path):
+    result = check_real_execution_preflight(
+        MANIFEST,
+        execution_mode="REAL",
+        provider="GEMINI",
+        model_identifier="gemini-explicit-test",
+        model_config_version="pinned-config",
+        prompt_identifier="meeting-summary",
+        prompt_version="pinned-release-1",
+        prompt_release_fingerprint="sha256:pinned",
+        endpoint="https://provider-test.invalid/v1",
+        max_requests=2,
+        timeout_seconds=60,
+        output_dir=tmp_path,
+    )
+
+    assert result.status == "BLOCKED"
+    assert "TRUSTED_APPROVAL_VERIFIER_UNAVAILABLE" in result.blockers
+    assert "EXTERNAL_PROVIDER_APPROVAL_REQUIRED" in result.blockers
+    assert "JAVA_EXPLICIT_PROVIDER_EVALUATION_CONTRACT_UNAVAILABLE" in result.blockers
+    assert result.checks["gemini_isolated_contract"] == "BLOCKED"

@@ -25,7 +25,9 @@ StageName = Literal[
     "MEDIA_PREPROCESSING", "ASR", "DIARIZATION", "OCR",
     "CONTEXT_PREPARATION", "LLM", "STRUCTURED_VALIDATION", "ARTIFACT_PUBLICATION",
 ]
-Outcome = Literal["SUCCESS", "FAILED", "SKIPPED", "BLOCKED", "INVALID_INPUT"]
+Outcome = Literal[
+    "SUCCESS", "FAILED", "SKIPPED", "BLOCKED", "INVALID_INPUT", "CANCELLED", "TIMEOUT", "UNKNOWN"
+]
 
 
 class StageResult(ResultModel):
@@ -37,8 +39,9 @@ class StageResult(ResultModel):
 
     @model_validator(mode="after")
     def validate_outcome_metadata(self):
-        if self.outcome in {"FAILED", "BLOCKED", "INVALID_INPUT"} and not self.failure_code:
-            raise ValueError("failed, blocked and invalid stages require failure_code")
+        if self.outcome in {"FAILED", "BLOCKED", "INVALID_INPUT", "CANCELLED", "TIMEOUT", "UNKNOWN"} \
+                and not self.failure_code:
+            raise ValueError("non-successful stages require failure_code")
         if self.outcome == "SKIPPED" and not self.skip_reason:
             raise ValueError("skipped stages require skip_reason")
         if self.outcome == "SUCCESS" and (self.failure_code is not None or self.skip_reason is not None):
@@ -57,19 +60,40 @@ class PipelineSampleResult(ResultModel):
     input_fingerprint: StrictStr = Field(pattern=r"sha256:[0-9a-f]{64}")
     outcome: Outcome
     overall_duration_ms: StrictInt | None = Field(default=None, ge=0)
-    pipeline_version: StrictStr = Field(min_length=1, max_length=120)
+    pipeline_version: StrictStr | None = Field(default=None, max_length=120)
     stages: list[StageResult] = Field(min_length=1)
     artifacts: list[ArtifactReference] = Field(default_factory=list)
     failure_code: StrictStr | None = None
+    skip_reason: StrictStr | None = None
+    meeting_id: StrictStr | None = None
+    media_file_id: StrictStr | None = None
+    job_id: StrictStr | None = None
+    observed_job_status: StrictStr | None = None
+    result_components: list[StrictStr] = Field(default_factory=list)
+    llm_status: StrictStr | None = None
+    llm_provider: StrictStr | None = None
 
     @model_validator(mode="after")
     def validate_sample(self):
         names = [stage.stage for stage in self.stages]
         if len(names) != len(set(names)):
             raise ValueError("stage names must be unique per sample")
-        if self.outcome in {"FAILED", "BLOCKED", "INVALID_INPUT"} and not self.failure_code:
+        if self.outcome == "SUCCESS" and any(stage.outcome != "SUCCESS" for stage in self.stages):
+            raise ValueError("successful samples require successful outcomes for every recorded stage")
+        if self.outcome in {"FAILED", "BLOCKED", "INVALID_INPUT", "CANCELLED", "TIMEOUT", "UNKNOWN"} \
+                and not self.failure_code:
             raise ValueError("non-successful sample outcome requires failure_code")
+        if self.outcome == "SKIPPED" and not self.skip_reason:
+            raise ValueError("skipped samples require skip_reason")
         return self
+
+
+class CreatedResource(ResultModel):
+    sample_id: StrictStr = Field(min_length=1, max_length=120)
+    resource_type: Literal["PENDING_UPLOAD", "OBJECT", "MEDIA_FILE", "MEETING", "JOB"]
+    resource_id: StrictStr | None = Field(default=None, max_length=512)
+    state: Literal["CREATED", "CONFIRMED", "OUTCOME_UNKNOWN"]
+    cleanup_action: Literal["MANUAL_REVIEW_REQUIRED"] = "MANUAL_REVIEW_REQUIRED"
 
 
 class FullPipelineResultArtifact(ResultModel):
@@ -79,19 +103,22 @@ class FullPipelineResultArtifact(ResultModel):
     dataset_version: StrictStr = Field(min_length=1, max_length=80)
     execution_mode: Literal["MOCK_FIXTURE", "REAL"]
     runtime_environment: Literal["TEST_FIXTURE", "STAGING_ISOLATED"]
-    provider: Literal["LOCAL", "GEMINI"]
-    model_identifier: StrictStr = Field(min_length=1, max_length=120)
+    provider: Literal["LOCAL", "GEMINI", "UNKNOWN"]
+    model_identifier: StrictStr | None = Field(default=None, max_length=120)
     model_version: StrictStr | None = None
     model_weight_sha256: StrictStr | None = Field(default=None, pattern=r"sha256:[0-9a-f]{64}")
-    model_config_version: StrictStr = Field(min_length=1, max_length=120)
+    model_config_version: StrictStr | None = Field(default=None, max_length=120)
+    provenance_status: Literal["VERIFIED", "PARTIAL", "UNAVAILABLE"] = "PARTIAL"
     source_revision: StrictStr
-    pipeline_version: StrictStr = Field(min_length=1, max_length=120)
-    model_config_fingerprint: StrictStr = Field(pattern=r"sha256:[0-9a-f]{64}")
-    prompt_identifier: StrictStr = Field(min_length=1, max_length=120)
-    prompt_version: StrictStr = Field(min_length=1, max_length=120)
-    prompt_release_fingerprint: StrictStr = Field(pattern=r"sha256:[0-9a-f]{64}")
-    schema_version: StrictStr = Field(min_length=1, max_length=120)
+    source_tree_clean: bool | None = None
+    pipeline_version: StrictStr | None = Field(default=None, max_length=120)
+    model_config_fingerprint: StrictStr | None = Field(default=None, pattern=r"sha256:[0-9a-f]{64}")
+    prompt_identifier: StrictStr | None = Field(default=None, max_length=120)
+    prompt_version: StrictStr | None = Field(default=None, max_length=120)
+    prompt_release_fingerprint: StrictStr | None = Field(default=None, pattern=r"sha256:[0-9a-f]{64}")
+    schema_version: StrictStr | None = Field(default=None, max_length=120)
     results: list[PipelineSampleResult] = Field(min_length=1)
+    created_resources: list[CreatedResource] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_run(self):
@@ -101,6 +128,17 @@ class FullPipelineResultArtifact(ResultModel):
             raise ValueError("real full-pipeline artifacts must declare STAGING_ISOLATED")
         if not re.fullmatch(r"[0-9a-f]{40,64}", self.source_revision):
             raise ValueError("source_revision must be a full git revision")
+        if self.provenance_status == "VERIFIED" and not all((
+            self.model_identifier,
+            self.model_config_version,
+            self.pipeline_version,
+            self.model_config_fingerprint,
+            self.prompt_identifier,
+            self.prompt_version,
+            self.prompt_release_fingerprint,
+            self.schema_version,
+        )):
+            raise ValueError("verified provenance requires explicit pinned model, prompt, schema and pipeline fields")
         ids = [item.sample_id for item in self.results]
         if len(ids) != len(set(ids)):
             raise ValueError("result sample_id values must be unique")
@@ -195,6 +233,7 @@ def ingest_full_pipeline_results(
             required_stages.add("OCR")
         if not required_stages.issubset({stage.stage for stage in result.stages}):
             raise ValueError(f"required pipeline stage outcomes are missing for {sample_id}")
-        if result.pipeline_version != artifact.pipeline_version:
+        if (artifact.pipeline_version is not None
+                and result.pipeline_version != artifact.pipeline_version):
             raise ValueError(f"pipeline version mismatch for {sample_id}")
     return artifact

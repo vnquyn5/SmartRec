@@ -106,3 +106,13 @@ def test_real_result_ingestion_stays_blocked_without_trusted_provenance_verifier
 
     with pytest.raises(ValueError, match="trusted approval/provenance verifier"):
         ingest_full_pipeline_results(manifest_path, result_path)
+
+
+def test_success_outcome_cannot_hide_unknown_pipeline_stage(tmp_path):
+    manifest_path, result_path, data = _fixture(tmp_path)
+    data["results"][0]["stages"][0]["outcome"] = "UNKNOWN"
+    data["results"][0]["stages"][0]["failure_code"] = "STAGE_EVIDENCE_MISSING"
+    result_path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="successful samples require successful outcomes"):
+        ingest_full_pipeline_results(manifest_path, result_path)
