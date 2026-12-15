@@ -31,9 +31,13 @@ from benchmarks.evaluation_report import (
     write_report,
 )
 from benchmarks.full_pipeline_results import (
+    BackendStageEvidence,
     CreatedResource,
     FullPipelineResultArtifact,
+    JobConfigurationEvidence,
     PipelineSampleResult,
+    PersistedResultInventory,
+    ProviderOutcomeEvidence,
     StageResult,
     ingest_full_pipeline_results,
 )
@@ -57,6 +61,10 @@ PENDING_STATES = {
 }
 JOB_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
 SAFE_CODE = re.compile(r"^[A-Z0-9_]{1,80}$")
+BACKEND_STAGES = {"FFMPEG", "WEBRTC", "PYANNOTE", "OUTPUT"}
+BACKEND_STAGE_STATUSES = {
+    "PENDING", "PROCESSING", "RETRYING", "PAUSED", "CANCELLED", "SUCCESS", "FAILED", "SKIPPED",
+}
 
 
 class ExecutionBlocked(RuntimeError):
@@ -379,6 +387,97 @@ def _fingerprint(value: Any) -> str:
 def _safe_code(value: Any, fallback: str) -> str:
     text = str(value or "")
     return text if SAFE_CODE.fullmatch(text) else fallback
+
+
+def _optional_contract_text(value: Any, maximum: int) -> str | None:
+    if not isinstance(value, str) or len(value) > maximum or any(ord(char) < 32 for char in value):
+        return None
+    return value
+
+
+def _result_contract_evidence(results: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy only bounded, non-payload provenance from the authorized results response."""
+    raw_inventory = results.get("resultInventory")
+    inventory = None
+    if isinstance(raw_inventory, Mapping):
+        transcripts = results.get("transcripts")
+        action_items = results.get("actionItems")
+        transcript_count = len(transcripts) if isinstance(transcripts, list) else None
+        action_item_count = len(action_items) if isinstance(action_items, list) else None
+        summary_present = isinstance(results.get("summary"), Mapping)
+        if (raw_inventory.get("summaryPresent") is summary_present
+                and raw_inventory.get("transcriptCount") == transcript_count
+                and raw_inventory.get("actionItemCount") == action_item_count
+                and transcript_count is not None and action_item_count is not None):
+            inventory = PersistedResultInventory(
+                summary_present=summary_present,
+                transcript_count=transcript_count,
+                action_item_count=action_item_count,
+            )
+
+    raw_pins = results.get("configurationPins")
+    configuration = None
+    if isinstance(raw_pins, Mapping):
+        configuration = JobConfigurationEvidence(
+            prompt_version=_optional_contract_text(raw_pins.get("promptVersion"), 120),
+            model_config_version=_optional_contract_text(raw_pins.get("modelConfigVersion"), 100),
+            model_identifier=_optional_contract_text(raw_pins.get("modelIdentifier"), 255),
+        )
+
+    backend_stages = []
+    raw_stages = results.get("stageOutcomes")
+    if isinstance(raw_stages, list):
+        for item in raw_stages[:16]:
+            if not isinstance(item, Mapping):
+                continue
+            stage = item.get("stage")
+            status = item.get("status")
+            if (not isinstance(stage, str) or stage not in BACKEND_STAGES
+                    or not isinstance(status, str) or status not in BACKEND_STAGE_STATUSES):
+                continue
+            retry_count = item.get("retryCount")
+            if not isinstance(retry_count, int) or isinstance(retry_count, bool) or retry_count < 0:
+                retry_count = None
+            backend_stages.append(BackendStageEvidence(
+                stage=stage,
+                status=status,
+                retry_count=retry_count,
+                error_code=_safe_code(item.get("errorCode"), "") or None,
+                started_at=_optional_contract_text(item.get("startedAt"), 64),
+                completed_at=_optional_contract_text(item.get("completedAt"), 64),
+            ))
+
+    provider_outcomes = []
+    raw_providers = results.get("providerOutcomes")
+    if isinstance(raw_providers, list):
+        for item in raw_providers[:100]:
+            if not isinstance(item, Mapping):
+                continue
+            raw_provider = item.get("provider")
+            provider = raw_provider if isinstance(raw_provider, str) and raw_provider in {"LOCAL", "GEMINI"} else None
+            raw_status = item.get("status")
+            status = raw_status if isinstance(raw_status, str) and raw_status in {"success", "failed"} else None
+            fallback_used = item.get("fallbackUsed")
+            if not isinstance(fallback_used, bool):
+                fallback_used = None
+            provider_outcomes.append(ProviderOutcomeEvidence(
+                task_type=_optional_contract_text(item.get("taskType"), 100),
+                provider=provider,
+                model_name=_optional_contract_text(item.get("modelName"), 255),
+                model_version=_optional_contract_text(item.get("modelVersion"), 100),
+                prompt_version=_optional_contract_text(item.get("promptVersion"), 120),
+                model_config_version=_optional_contract_text(item.get("modelConfigVersion"), 100),
+                status=status,
+                error_code=_safe_code(item.get("errorCode"), "") or None,
+                fallback_used=fallback_used,
+            ))
+
+    return {
+        "persisted_result_inventory": inventory,
+        "job_configuration": configuration,
+        "backend_stage_outcomes": backend_stages,
+        "provider_outcomes": provider_outcomes,
+    }
 
 
 def _uuid_or_none(value: Any) -> str | None:
@@ -978,34 +1077,59 @@ class FullPipelineExecutor:
                 sample, input_data, "TIMEOUT", "JOB_POLLING_LIMIT_REACHED",
                 meeting_id, media_file_id, job_id, observed_status,
             ), []
-        if observed_status in TERMINAL_FAILURE:
-            return self._sample_result(
-                sample, input_data, "FAILED",
-                _safe_code(latest_job.get("errorCode"), "JOB_FAILED"),
-                meeting_id, media_file_id, job_id, observed_status,
-            ), []
-        if observed_status in TERMINAL_CANCELLED:
-            return self._sample_result(
-                sample, input_data, "CANCELLED", "JOB_CANCELLED",
-                meeting_id, media_file_id, job_id, observed_status,
-            ), []
+        results = None
+        try:
+            results = self._api(
+                config, "GET", f"/meetings/{meeting_id}/jobs/{job_id}/results", token, deadline,
+            ).body
+        except (TransportFailure, ApiFailure, ExecutionBlocked):
+            # Preserve the already-observed terminal Job outcome if optional result evidence is unavailable.
+            results = None
 
-        results = self._api(
-            config, "GET", f"/meetings/{meeting_id}/jobs/{job_id}/results", token, deadline,
-        ).body
-        if (_uuid_or_none(results.get("meetingId")) != meeting_id
+        components = []
+        result_evidence = {}
+        if results is not None and (
+                _uuid_or_none(results.get("meetingId")) != meeting_id
                 or _uuid_or_none(results.get("jobId")) != job_id):
             return self._sample_result(
                 sample, input_data, "UNKNOWN", "RESULT_MEETING_JOB_RELATIONSHIP_MISMATCH",
                 meeting_id, media_file_id, job_id, observed_status,
             ), []
-        components = []
-        if isinstance(results.get("transcripts"), list):
-            components.append("TRANSCRIPTS")
-        if isinstance(results.get("summary"), Mapping):
-            components.append("SUMMARY")
-        if isinstance(results.get("actionItems"), list):
-            components.append("ACTION_ITEMS")
+
+        if results is not None:
+            if isinstance(results.get("transcripts"), list):
+                components.append("TRANSCRIPTS")
+            if isinstance(results.get("summary"), Mapping):
+                components.append("SUMMARY")
+            if isinstance(results.get("actionItems"), list):
+                components.append("ACTION_ITEMS")
+            result_evidence = _result_contract_evidence(results)
+
+        if observed_status in TERMINAL_FAILURE:
+            return self._sample_result(
+                sample, input_data, "FAILED",
+                _safe_code(latest_job.get("errorCode"), "JOB_FAILED"),
+                meeting_id, media_file_id, job_id, observed_status,
+                components=components,
+                llm_status=results.get("llmStatus") if results else None,
+                llm_provider=results.get("llmProvider") if results else None,
+                result_evidence=result_evidence,
+            ), []
+        if observed_status in TERMINAL_CANCELLED:
+            return self._sample_result(
+                sample, input_data, "CANCELLED", "JOB_CANCELLED",
+                meeting_id, media_file_id, job_id, observed_status,
+                components=components,
+                llm_status=results.get("llmStatus") if results else None,
+                llm_provider=results.get("llmProvider") if results else None,
+                result_evidence=result_evidence,
+            ), []
+        if results is None:
+            return self._sample_result(
+                sample, input_data, "UNKNOWN", "RESULT_EVIDENCE_UNAVAILABLE",
+                meeting_id, media_file_id, job_id, observed_status,
+            ), []
+
         result_job_status = str(results.get("jobStatus") or "UNKNOWN").upper()
         if result_job_status != "COMPLETED":
             return self._sample_result(
@@ -1014,12 +1138,13 @@ class FullPipelineExecutor:
                 components=components,
                 llm_status=results.get("llmStatus"),
                 llm_provider=results.get("llmProvider"),
+                result_evidence=result_evidence,
             ), []
         return self._sample_result(
             sample,
             input_data,
             "UNKNOWN",
-            "PIPELINE_STAGE_OUTCOMES_NOT_EXPOSED_BY_API",
+            "AI_PIPELINE_STAGE_OUTCOMES_NOT_EXPOSED_BY_API",
             meeting_id,
             media_file_id,
             job_id,
@@ -1027,6 +1152,7 @@ class FullPipelineExecutor:
             components=components,
             llm_status=results.get("llmStatus"),
             llm_provider=results.get("llmProvider"),
+            result_evidence=result_evidence,
         ), []
 
     @staticmethod
@@ -1045,7 +1171,7 @@ class FullPipelineExecutor:
     @staticmethod
     def _sample_result(
         sample, input_data, outcome, failure_code, meeting_id, media_file_id, job_id,
-        observed_status, *, components=None, llm_status=None, llm_provider=None,
+        observed_status, *, components=None, llm_status=None, llm_provider=None, result_evidence=None,
     ):
         return PipelineSampleResult(
             sample_id=sample.sample_id,
@@ -1059,8 +1185,9 @@ class FullPipelineExecutor:
             result_components=components or [],
             llm_status=_safe_code(llm_status, "UNKNOWN"),
             llm_provider=_safe_code(llm_provider, "UNKNOWN"),
+            **(result_evidence or {}),
             pipeline_version=None,
-            stages=_unknown_stages(sample.input_type, "API_DOES_NOT_EXPOSE_PER_STAGE_OUTCOMES"),
+            stages=_unknown_stages(sample.input_type, "AI_PIPELINE_STAGE_OUTCOMES_NOT_EXPOSED_BY_API"),
         )
 
     @staticmethod

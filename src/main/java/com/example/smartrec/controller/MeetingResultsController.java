@@ -18,18 +18,25 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.example.smartrec.entity.ActionItem;
+import com.example.smartrec.entity.AiUsage;
 import com.example.smartrec.entity.MeetingAuditLog;
+import com.example.smartrec.entity.JobStage;
 import com.example.smartrec.entity.Summary;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.JobResponse;
 import com.example.smartrec.model.dto.MeetingResultsResponse;
 import com.example.smartrec.model.dto.MeetingResultsResponse.ActionItemResult;
+import com.example.smartrec.model.dto.MeetingResultsResponse.JobConfigurationPins;
+import com.example.smartrec.model.dto.MeetingResultsResponse.PersistedResultInventory;
+import com.example.smartrec.model.dto.MeetingResultsResponse.ProviderOutcome;
+import com.example.smartrec.model.dto.MeetingResultsResponse.StageOutcome;
 import com.example.smartrec.model.dto.MeetingResultsResponse.SummaryResult;
 import com.example.smartrec.model.dto.MeetingResultsResponse.TranscriptResult;
 import com.example.smartrec.model.dto.TranscriptResponse;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.AiUsageRepository;
 import com.example.smartrec.repository.MeetingAuditLogRepository;
+import com.example.smartrec.repository.JobStageRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.repository.SpeakerRepository;
 import com.example.smartrec.repository.SpeakerSegmentRepository;
@@ -53,6 +60,7 @@ public class MeetingResultsController {
     private final SummaryRepository summaryRepository;
     private final ActionItemRepository actionItemRepository;
     private final AiUsageRepository aiUsageRepository;
+    private final JobStageRepository jobStageRepository;
     private final MeetingAuditLogRepository auditLogRepository;
     private final SpeakerRepository speakerRepository;
     private final SpeakerSegmentRepository speakerSegmentRepository;
@@ -131,8 +139,10 @@ public class MeetingResultsController {
                     .matcher(job.getErrorMessage());
             if (match.find()) failureCode = match.group(1);
         }
-        var usage = summaryEntity == null ? null : aiUsageRepository.findFirstByJobIdOrderByCreatedAtAsc(jobId)
-                .orElse(null);
+        List<com.example.smartrec.entity.AiUsage> jobUsage = aiUsageRepository
+                .findResultOutcomesByMeetingIdAndJobId(meetingId, jobId);
+        if (jobUsage == null) jobUsage = List.of();
+        var usage = summaryEntity == null ? null : jobUsage.stream().findFirst().orElse(null);
         Boolean fallbackUsed = usage == null
                 ? failureCode != null && failureCode.startsWith("GEMINI_")
                         ? !java.util.Set.of("GEMINI_FALLBACK_DENIED", "GEMINI_FALLBACK_NOT_CONFIGURED",
@@ -140,10 +150,41 @@ public class MeetingResultsController {
                         : null
                 : usage.getFallbackUsed();
 
+        List<JobStage> persistedStages = jobStageRepository.findByJobIdOrderByStageAsc(jobId);
+        if (persistedStages == null) persistedStages = List.of();
+        List<StageOutcome> stageOutcomes = persistedStages.stream()
+                .map(this::toStageOutcome)
+                .toList();
+        List<ProviderOutcome> providerOutcomes = jobUsage.stream()
+                .map(this::toProviderOutcome)
+                .toList();
+
         return ResponseEntity.ok(new MeetingResultsResponse(
                 meetingId, jobId, job.getStatus(), transcripts, summary, actionItems,
                 llmStatus, failureCode, fallbackUsed,
-                usage == null ? null : usage.getProvider()));
+                usage == null ? null : usage.getProvider(),
+                new PersistedResultInventory(summaryEntity != null, transcripts.size(), actionItems.size()),
+                new JobConfigurationPins(job.getAiPromptVersion(), job.getAiModelConfigVersion(),
+                        job.getAiModelIdentifier()),
+                stageOutcomes,
+                providerOutcomes));
+    }
+
+    private StageOutcome toStageOutcome(JobStage stage) {
+        return new StageOutcome(stage.getStage() == null ? null : stage.getStage().name(),
+                stage.getStatus() == null ? null : stage.getStatus().name(),
+                stage.getRetryCount(), safeErrorCode(stage.getErrorCode()),
+                stage.getStartedAt(), stage.getCompletedAt());
+    }
+
+    private ProviderOutcome toProviderOutcome(AiUsage usage) {
+        return new ProviderOutcome(usage.getTaskType(), usage.getProvider(), usage.getModelName(),
+                usage.getModelVersion(), usage.getPromptVersion(), usage.getModelConfigVersion(),
+                usage.getStatus(), safeErrorCode(usage.getErrorCode()), usage.getFallbackUsed());
+    }
+
+    private String safeErrorCode(String code) {
+        return code != null && code.matches("[A-Z0-9_]{1,80}") ? code : null;
     }
 
     private TranscriptResult toTranscriptResult(

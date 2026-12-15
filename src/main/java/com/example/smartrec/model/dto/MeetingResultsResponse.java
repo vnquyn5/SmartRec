@@ -18,7 +18,42 @@ public record MeetingResultsResponse(
         String llmStatus,
         String llmFailureCode,
         Boolean llmFallbackUsed,
-        String llmProvider) {
+        String llmProvider,
+        PersistedResultInventory resultInventory,
+        JobConfigurationPins configurationPins,
+        List<StageOutcome> stageOutcomes,
+        List<ProviderOutcome> providerOutcomes) {
+
+    public record PersistedResultInventory(
+            boolean summaryPresent,
+            int transcriptCount,
+            int actionItemCount) {}
+
+    public record JobConfigurationPins(
+            String promptVersion,
+            String modelConfigVersion,
+            String modelIdentifier) {}
+
+    /** Persisted Backend pipeline stages only; this is not a claim about AI sub-stages. */
+    public record StageOutcome(
+            String stage,
+            String status,
+            Integer retryCount,
+            String errorCode,
+            Instant startedAt,
+            Instant completedAt) {}
+
+    /** Persisted provider metadata; prompt bodies, tokens, and raw error messages are excluded. */
+    public record ProviderOutcome(
+            String taskType,
+            String provider,
+            String modelName,
+            String modelVersion,
+            String promptVersion,
+            String modelConfigVersion,
+            String status,
+            String errorCode,
+            Boolean fallbackUsed) {}
 
     public record TranscriptResult(
             UUID id,

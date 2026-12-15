@@ -17,6 +17,17 @@ public interface AiUsageRepository extends JpaRepository<AiUsage, UUID> {
 
     Optional<AiUsage> findFirstByJobIdOrderByCreatedAtAsc(UUID jobId);
 
+    /** Provider evidence scoped to the authorized Job's Meeting, including legacy null-meeting rows. */
+    @Query("""
+            select u from AiUsage u
+            where u.jobId = :jobId
+              and (u.meetingId is null or u.meetingId = :meetingId)
+            order by u.createdAt asc, u.id asc
+            """)
+    java.util.List<AiUsage> findResultOutcomesByMeetingIdAndJobId(
+            @Param("meetingId") UUID meetingId,
+            @Param("jobId") UUID jobId);
+
     /** Returns only telemetry attached to meetings owned by the authenticated workspace user. */
     @Query("""
             select new com.example.smartrec.model.dto.AiUsageDashboardEntry(

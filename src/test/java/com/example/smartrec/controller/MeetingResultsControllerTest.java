@@ -22,16 +22,20 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.example.smartrec.entity.ActionItem;
 import com.example.smartrec.entity.AiUsage;
+import com.example.smartrec.entity.JobStage;
 import com.example.smartrec.entity.MeetingStatus;
 import com.example.smartrec.entity.Speaker;
 import com.example.smartrec.entity.Summary;
 import com.example.smartrec.enums.JobStatus;
+import com.example.smartrec.enums.JobStageStatus;
+import com.example.smartrec.enums.PipelineStage;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.JobResponse;
 import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.model.dto.TranscriptResponse;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.AiUsageRepository;
+import com.example.smartrec.repository.JobStageRepository;
 import com.example.smartrec.repository.MeetingAuditLogRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.repository.SpeakerRepository;
@@ -60,6 +64,8 @@ class MeetingResultsControllerTest {
     private ActionItemRepository actionItemRepository;
     @Mock
     private AiUsageRepository aiUsageRepository;
+    @Mock
+    private JobStageRepository jobStageRepository;
     @Mock
     private MeetingAuditLogRepository auditLogRepository;
     @Mock
@@ -104,8 +110,19 @@ class MeetingResultsControllerTest {
         when(summaryRepository.findByProcessingJobId(JOB_ID)).thenReturn(Optional.of(summary));
         AiUsage usage = new AiUsage();
         usage.setProvider("GEMINI");
+        usage.setTaskType("SUMMARY");
+        usage.setModelName("gemini-test");
+        usage.setModelVersion("model-v1");
+        usage.setPromptVersion("prompt-v3");
+        usage.setModelConfigVersion("config-v2");
+        usage.setStatus("success");
         usage.setFallbackUsed(true);
-        when(aiUsageRepository.findFirstByJobIdOrderByCreatedAtAsc(JOB_ID)).thenReturn(Optional.of(usage));
+        when(aiUsageRepository.findResultOutcomesByMeetingIdAndJobId(MEETING_ID, JOB_ID))
+                .thenReturn(List.of(usage));
+        when(jobStageRepository.findByJobIdOrderByStageAsc(JOB_ID)).thenReturn(List.of(
+                JobStage.builder().stage(PipelineStage.FFMPEG).status(JobStageStatus.SUCCESS)
+                        .retryCount(0).startedAt(Instant.parse("2026-12-14T10:00:00Z"))
+                        .completedAt(Instant.parse("2026-12-14T10:00:05Z")).build()));
 
         ActionItem item = new ActionItem();
         item.setId(UUID.randomUUID());
@@ -143,6 +160,17 @@ class MeetingResultsControllerTest {
         assertEquals("SUCCESS", response.llmStatus());
         assertEquals("GEMINI", response.llmProvider());
         assertEquals(true, response.llmFallbackUsed());
+        assertEquals(true, response.resultInventory().summaryPresent());
+        assertEquals(1, response.resultInventory().transcriptCount());
+        assertEquals(1, response.resultInventory().actionItemCount());
+        assertEquals("prompt-v3", response.configurationPins().promptVersion());
+        assertEquals("model-config-v2", response.configurationPins().modelConfigVersion());
+        assertEquals("local-model-test", response.configurationPins().modelIdentifier());
+        assertEquals("FFMPEG", response.stageOutcomes().get(0).stage());
+        assertEquals("SUCCESS", response.stageOutcomes().get(0).status());
+        assertEquals("GEMINI", response.providerOutcomes().get(0).provider());
+        assertEquals("gemini-test", response.providerOutcomes().get(0).modelName());
+        assertEquals("success", response.providerOutcomes().get(0).status());
         verify(meetingService).getMeeting(MEETING_ID);
         verify(jobService).getJobForCurrentUser(JOB_ID);
     }
@@ -613,7 +641,8 @@ class MeetingResultsControllerTest {
                 BusinessException.class, () -> controller.getResults(MEETING_ID, JOB_ID));
 
         assertEquals("MEETING_JOB_NOT_FOUND", error.getCode());
-        verifyNoInteractions(transcriptService, summaryRepository, actionItemRepository, speakerRepository);
+        verifyNoInteractions(transcriptService, summaryRepository, actionItemRepository, speakerRepository,
+                aiUsageRepository, jobStageRepository);
     }
 
     @Test
@@ -630,6 +659,8 @@ class MeetingResultsControllerTest {
         assertEquals(List.of(), response.transcripts());
         assertEquals(List.of(), response.actionItems());
         assertEquals("UNAVAILABLE", response.llmStatus());
+        assertEquals(false, response.resultInventory().summaryPresent());
+        assertEquals(0, response.resultInventory().actionItemCount());
     }
 
     @Test
@@ -663,6 +694,9 @@ class MeetingResultsControllerTest {
                 .id(JOB_ID)
                 .meetingId(meetingId)
                 .status(JobStatus.COMPLETED)
+                .aiPromptVersion("prompt-v3")
+                .aiModelConfigVersion("model-config-v2")
+                .aiModelIdentifier("local-model-test")
                 .build();
     }
 

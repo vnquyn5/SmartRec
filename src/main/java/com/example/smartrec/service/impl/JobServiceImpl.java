@@ -164,6 +164,9 @@ public class JobServiceImpl implements JobService {
                 .createdAt(job.getCreatedAt())
                 .updatedAt(job.getUpdatedAt())
                 .lastHeartbeatAt(job.getLastHeartbeatAt())
+                .aiPromptVersion(job.getAiPromptVersion())
+                .aiModelConfigVersion(job.getAiModelConfigVersion())
+                .aiModelIdentifier(job.getAiModelIdentifier())
                 .build();
     }
 
@@ -615,6 +618,9 @@ public class JobServiceImpl implements JobService {
                 .lastRetryAt(job.getLastRetryAt())
                 .createdAt(job.getCreatedAt())
                 .updatedAt(job.getUpdatedAt())
+                .aiPromptVersion(job.getAiPromptVersion())
+                .aiModelConfigVersion(job.getAiModelConfigVersion())
+                .aiModelIdentifier(job.getAiModelIdentifier())
                 .build();
     }
 

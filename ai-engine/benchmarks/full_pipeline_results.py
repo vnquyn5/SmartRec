@@ -49,6 +49,40 @@ class StageResult(ResultModel):
         return self
 
 
+class BackendStageEvidence(ResultModel):
+    """Persisted queue-worker stage state; separate from the finer AI evaluation stages."""
+    stage: Literal["FFMPEG", "WEBRTC", "PYANNOTE", "OUTPUT"]
+    status: Literal["PENDING", "PROCESSING", "RETRYING", "PAUSED", "CANCELLED", "SUCCESS", "FAILED", "SKIPPED"]
+    retry_count: StrictInt | None = Field(default=None, ge=0)
+    error_code: StrictStr | None = Field(default=None, pattern=r"^[A-Z0-9_]{1,80}$")
+    started_at: StrictStr | None = Field(default=None, max_length=64)
+    completed_at: StrictStr | None = Field(default=None, max_length=64)
+
+
+class JobConfigurationEvidence(ResultModel):
+    prompt_version: StrictStr | None = Field(default=None, max_length=120)
+    model_config_version: StrictStr | None = Field(default=None, max_length=100)
+    model_identifier: StrictStr | None = Field(default=None, max_length=255)
+
+
+class ProviderOutcomeEvidence(ResultModel):
+    task_type: StrictStr | None = Field(default=None, max_length=100)
+    provider: Literal["LOCAL", "GEMINI"] | None = None
+    model_name: StrictStr | None = Field(default=None, max_length=255)
+    model_version: StrictStr | None = Field(default=None, max_length=100)
+    prompt_version: StrictStr | None = Field(default=None, max_length=120)
+    model_config_version: StrictStr | None = Field(default=None, max_length=100)
+    status: Literal["success", "failed"] | None = None
+    error_code: StrictStr | None = Field(default=None, pattern=r"^[A-Z0-9_]{1,80}$")
+    fallback_used: bool | None = None
+
+
+class PersistedResultInventory(ResultModel):
+    summary_present: bool
+    transcript_count: StrictInt = Field(ge=0)
+    action_item_count: StrictInt = Field(ge=0)
+
+
 class ArtifactReference(ResultModel):
     artifact_id: StrictStr = Field(min_length=1, max_length=200)
     sha256: StrictStr = Field(pattern=r"sha256:[0-9a-f]{64}")
@@ -72,6 +106,10 @@ class PipelineSampleResult(ResultModel):
     result_components: list[StrictStr] = Field(default_factory=list)
     llm_status: StrictStr | None = None
     llm_provider: StrictStr | None = None
+    persisted_result_inventory: PersistedResultInventory | None = None
+    job_configuration: JobConfigurationEvidence | None = None
+    backend_stage_outcomes: list[BackendStageEvidence] = Field(default_factory=list)
+    provider_outcomes: list[ProviderOutcomeEvidence] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_sample(self):

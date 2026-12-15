@@ -41,15 +41,21 @@ performance scores from mock API responses.
 
 The current inventory reports 0 eligible real benchmark videos out of 50.
 There is no trusted ground truth for WER/CER, DER, OCR, summary, or Action Item
-quality measurement. The process API also does not pin a Local/Gemini arm or
-return per-stage outcomes. Accordingly, a completed Job and present result
-components do not produce a successful full-pipeline sample or verified
-provenance.
+quality measurement. The authorized results API exposes persisted Backend
+stage outcomes, the Job's prompt/model configuration pins, recorded provider
+outcomes, and counts of persisted result components. The executor stores
+these bounded fields separately from its finer AI evaluation stage list.
+Backend stages such as `FFMPEG`, `WEBRTC`, `PYANNOTE`, and `OUTPUT` are not
+treated as equivalent to ASR, OCR, context, LLM, validation, or artifact
+publication outcomes. Those finer stage outcomes remain `UNKNOWN` when the API
+does not record them. A completed Job and present result components therefore
+do not produce a successful full-pipeline sample or verified provenance.
 
 The existing Local synthetic path remains unchanged. Gemini's existing Java
 adapter is part of policy-controlled fallback; there is no isolated explicit
-provider endpoint. `DenyAllGeminiFallbackPolicy` remains in force, and this
-executor never calls Local LLM, Gemini, or model inference.
+provider endpoint or per-run pinned evaluation arm. `DenyAllGeminiFallbackPolicy`
+remains in force, and this executor never calls Local LLM, Gemini, or model
+inference.
 
 ## Database-backed E2E prerequisites
 
@@ -65,8 +71,9 @@ Before an actual API run, owners still need to confirm all of the following:
   Backend/AI runtimes and a dedicated File Access Token Secret.
 - Provide an approved isolated test account/authority and separately approved
   dataset, ground truth, target identity, and explicit run authorization.
-- Pin the pipeline/provider/prompt/model/configuration for that run and expose
-  stage outcomes and provenance from the existing API contract.
+- Provide an explicit authorized evaluation-arm contract and record the finer
+  AI pipeline stage outcomes, pipeline/schema identifiers, and prompt/model
+  fingerprints required for complete provenance.
 
 No migration, database, Redis, MinIO, application service, model, or dataset was
 started or contacted while preparing this client.

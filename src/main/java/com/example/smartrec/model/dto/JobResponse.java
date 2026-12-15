@@ -26,5 +26,8 @@ public class JobResponse {
     private Instant updatedAt;
     private Instant createdAt;
     private Instant lastHeartbeatAt;
+    private String aiPromptVersion;
+    private String aiModelConfigVersion;
+    private String aiModelIdentifier;
 
 }

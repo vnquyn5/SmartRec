@@ -113,6 +113,33 @@ def _responses():
             "actionItems": [],
             "llmStatus": "SUCCESS",
             "llmProvider": "LOCAL",
+            "resultInventory": {
+                "summaryPresent": True,
+                "transcriptCount": 1,
+                "actionItemCount": 0,
+            },
+            "configurationPins": {
+                "promptVersion": "prompt-v3",
+                "modelConfigVersion": "model-config-v2",
+                "modelIdentifier": "local-model-test",
+            },
+            "stageOutcomes": [
+                {"stage": "FFMPEG", "status": "SUCCESS", "retryCount": 0},
+                {"stage": "WEBRTC", "status": "SUCCESS", "retryCount": 0},
+                {"stage": "PYANNOTE", "status": "SUCCESS", "retryCount": 1},
+                {"stage": "OUTPUT", "status": "SUCCESS", "retryCount": 0},
+                {"stage": [], "status": []},
+            ],
+            "providerOutcomes": [{
+                "taskType": "SUMMARY",
+                "provider": "LOCAL",
+                "modelName": "local-model-test",
+                "modelVersion": "weights-v1",
+                "promptVersion": "prompt-v3",
+                "modelConfigVersion": "model-config-v2",
+                "status": "success",
+                "fallbackUsed": False,
+            }, {"taskType": "UNKNOWN", "provider": [], "status": []}],
         }),
     ]
 
@@ -181,8 +208,16 @@ def test_mock_path_uses_canonical_api_sequence_and_existing_reports(tmp_path):
         if call[0] != "PUT"
     )
     assert outcome.artifact.results[0].outcome == "UNKNOWN"
-    assert outcome.artifact.results[0].failure_code == "PIPELINE_STAGE_OUTCOMES_NOT_EXPOSED_BY_API"
+    assert outcome.artifact.results[0].failure_code == "AI_PIPELINE_STAGE_OUTCOMES_NOT_EXPOSED_BY_API"
     assert outcome.artifact.results[0].result_components == ["TRANSCRIPTS", "SUMMARY", "ACTION_ITEMS"]
+    assert outcome.artifact.results[0].persisted_result_inventory.model_dump() == {
+        "summary_present": True, "transcript_count": 1, "action_item_count": 0,
+    }
+    assert outcome.artifact.results[0].job_configuration.model_identifier == "local-model-test"
+    assert outcome.artifact.results[0].backend_stage_outcomes[2].retry_count == 1
+    assert outcome.artifact.results[0].provider_outcomes[0].provider == "LOCAL"
+    assert outcome.artifact.results[0].provider_outcomes[1].provider is None
+    assert all(stage.outcome == "UNKNOWN" for stage in outcome.artifact.results[0].stages)
     assert outcome.artifact.provenance_status == "UNAVAILABLE"
     assert outcome.artifact.results[0].job_id == JOB_ID
     assert len(outcome.artifact.created_resources) == 5
@@ -298,7 +333,7 @@ def test_job_timeout_is_bounded_and_missing_progress_is_not_completion(tmp_path)
     assert len(transport.calls) == 8
 
 
-def test_failed_job_outcome_is_preserved_without_fetching_results(tmp_path):
+def test_failed_job_keeps_terminal_outcome_and_safe_partial_provenance(tmp_path):
     manifest = _dataset(tmp_path)
     responses = _responses()[:7]
     responses[-1] = ApiResponse(200, {
@@ -308,6 +343,25 @@ def test_failed_job_outcome_is_preserved_without_fetching_results(tmp_path):
         "errorCode": "TRANSCRIPTION_FAILED",
         "errorMessage": "sensitive detail must not be persisted",
     })
+    responses.append(ApiResponse(200, {
+        "meetingId": MEETING_ID,
+        "jobId": JOB_ID,
+        "jobStatus": "FAILED",
+        "transcripts": [],
+        "summary": None,
+        "actionItems": [],
+        "resultInventory": {"summaryPresent": False, "transcriptCount": 0, "actionItemCount": 0},
+        "configurationPins": {"promptVersion": "prompt-v1", "modelConfigVersion": None,
+                               "modelIdentifier": "local-model-test"},
+        "stageOutcomes": [
+            {"stage": "FFMPEG", "status": "SUCCESS", "retryCount": 0},
+            {"stage": "WEBRTC", "status": "FAILED", "retryCount": 2, "errorCode": "ASR_STAGE_FAILED",
+             "errorMessage": "sensitive stage detail must not be persisted"},
+        ],
+        "providerOutcomes": [{"taskType": "SUMMARY", "provider": "GEMINI", "modelName": "gemini-test",
+                               "status": "failed", "errorCode": "GEMINI_TIMEOUT_OR_CONNECTION_FAILURE",
+                               "fallbackUsed": False}],
+    }))
     transport = FakeTransport(responses)
 
     outcome = FullPipelineExecutor(transport=transport, credential_provider=FakeCredentials()).run(
@@ -318,8 +372,12 @@ def test_failed_job_outcome_is_preserved_without_fetching_results(tmp_path):
     assert sample.outcome == "FAILED"
     assert sample.failure_code == "TRANSCRIPTION_FAILED"
     assert sample.observed_job_status == "FAILED"
-    assert all("results" not in path for _, path, _ in transport.calls)
+    assert transport.calls[-1][1] == f"/meetings/{MEETING_ID}/jobs/{JOB_ID}/results"
+    assert sample.persisted_result_inventory.summary_present is False
+    assert sample.backend_stage_outcomes[1].status == "FAILED"
+    assert sample.provider_outcomes[0].provider == "GEMINI"
     assert "sensitive detail" not in outcome.result_artifact_path.read_text(encoding="utf-8")
+    assert "sensitive stage detail" not in outcome.result_artifact_path.read_text(encoding="utf-8")
 
 
 def test_upload_http_failure_is_not_retried_and_does_not_start_a_job(tmp_path):
