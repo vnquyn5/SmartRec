@@ -41,7 +41,12 @@ class RateLimitingProxyIntegrationTest {
                 "--server.address=127.0.0.1", "--server.port=0", "--server.servlet.context-path=/api/v1",
                 "--app.cors.allowed-origins=https://frontend.example.test",
                 "--server.forward-headers-strategy=native", "--server.tomcat.remoteip.remote-ip-header=X-Forwarded-For",
-                "--server.tomcat.remoteip.internal-proxies=" + internalProxies)) {
+                "--server.tomcat.remoteip.internal-proxies=" + internalProxies,
+                // This test isolates proxy handling; do not import production health groups whose
+                // DB/Redis/MinIO/worker contributors are intentionally excluded below.
+                "--management.endpoint.health.group.liveness.include=livenessState",
+                "--management.endpoint.health.group.readiness.include=readinessState",
+                "--management.endpoint.health.group.worker.include=livenessState")) {
             int port = ((ServletWebServerApplicationContext) context).getWebServer().getPort();
             URI route = URI.create("http://127.0.0.1:" + port + "/api/v1/public/share/rate-limit-test");
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();

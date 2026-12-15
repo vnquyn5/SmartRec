@@ -1,5 +1,8 @@
 -- Keep the database enum check in sync with JobStatus. Hibernate's update mode
 -- does not replace an already-created enum check constraint when enum values change.
+-- Keep replacement of both checks atomic so a failed validation cannot leave
+-- an existing table without its prior status guard.
+BEGIN;
 ALTER TABLE processing_jobs
     DROP CONSTRAINT IF EXISTS processing_jobs_status_check;
 
@@ -26,6 +29,7 @@ ALTER TABLE job_stages
 ALTER TABLE job_stages
     ADD CONSTRAINT job_stages_status_check
     CHECK (status IN ('PENDING', 'PROCESSING', 'RETRYING', 'PAUSED', 'CANCELLED', 'SUCCESS', 'FAILED', 'SKIPPED'));
+COMMIT;
 
 ALTER TABLE processing_jobs ADD COLUMN IF NOT EXISTS last_heartbeat_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE processing_jobs ADD COLUMN IF NOT EXISTS execution_id UUID;

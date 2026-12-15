@@ -47,7 +47,7 @@ class JobProgressServiceImplTest {
                 .eventSequence(8L)
                 .updatedAt(Instant.parse("2026-11-18T08:00:00Z"))
                 .build();
-        when(jobRepository.findById(jobId)).thenReturn(Optional.of(job));
+        when(jobRepository.findByIdForUpdate(jobId)).thenReturn(Optional.of(job));
         when(jobStageRepository.findByJobIdOrderByStageAsc(jobId)).thenReturn(List.of(
                 JobStage.builder().stage(PipelineStage.FFMPEG).status(JobStageStatus.SUCCESS).build(),
                 JobStage.builder().stage(PipelineStage.WEBRTC).status(JobStageStatus.SUCCESS).build(),
@@ -96,8 +96,8 @@ class JobProgressServiceImplTest {
         UUID failedId = UUID.randomUUID();
         Job failed = Job.builder().id(failedId).meetingId(UUID.randomUUID())
                 .status(JobStatus.FAILED).eventSequence(2L).build();
-        when(jobRepository.findById(completedId)).thenReturn(Optional.of(completed));
-        when(jobRepository.findById(failedId)).thenReturn(Optional.of(failed));
+        when(jobRepository.findByIdForUpdate(completedId)).thenReturn(Optional.of(completed));
+        when(jobRepository.findByIdForUpdate(failedId)).thenReturn(Optional.of(failed));
         when(jobStageRepository.findByJobIdOrderByStageAsc(completedId)).thenReturn(List.of());
         when(jobStageRepository.findByJobIdOrderByStageAsc(failedId)).thenReturn(List.of());
 

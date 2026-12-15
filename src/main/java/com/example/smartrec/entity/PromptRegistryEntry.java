@@ -9,13 +9,16 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /** One immutable published prompt version or an editable draft in the existing registry table. */
 @Entity
-@Table(name = "prompt_registry")
+@Table(name = "prompt_registry", uniqueConstraints = @UniqueConstraint(
+        name = "uq_prompt_registry_identifier_version",
+        columnNames = {"prompt_identifier", "prompt_version"}))
 @Getter
 @Setter
 @NoArgsConstructor

@@ -13,7 +13,7 @@ BEGIN -- Bắt đầu xác minh điều kiện trước khi thực hiện lệnh
     IF transcript_relation IS NULL THEN -- Dừng nếu bảng không tồn tại thay vì đoán cấu trúc database.
         RAISE EXCEPTION 'Required table public.transcripts does not exist'; -- Báo điều kiện schema bắt buộc chưa được đáp ứng.
     END IF; -- Kết thúc kiểm tra sự tồn tại của bảng.
-    IF to_regconfig('simple') IS NULL THEN -- Xác nhận cấu hình simple được dùng trong biểu thức index.
+    IF NOT EXISTS (SELECT 1 FROM pg_ts_config WHERE cfgname = 'simple') THEN -- Xác nhận cấu hình simple được dùng trong biểu thức index.
         RAISE EXCEPTION 'Required text search configuration simple does not exist'; -- Không tự chọn cấu hình khác khi simple không có.
     END IF; -- Kết thúc kiểm tra cấu hình tìm kiếm.
     IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = transcript_relation AND attname = 'text_content' AND attnum > 0 AND NOT attisdropped AND atttypid = 'text'::regtype AND attnotnull) THEN -- Xác nhận cột nội dung có đúng kiểu TEXT và NOT NULL như khai báo source.

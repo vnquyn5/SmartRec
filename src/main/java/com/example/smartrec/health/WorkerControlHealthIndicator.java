@@ -3,6 +3,7 @@ package com.example.smartrec.health;
 import java.time.Duration;
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
@@ -23,6 +24,7 @@ public class WorkerControlHealthIndicator implements HealthIndicator {
     private final String monitorPath;
     private final String internalToken;
 
+    @Autowired
     public WorkerControlHealthIndicator(
             RestTemplateBuilder builder,
             @Value("${smartrec.ai-engine.base-url:http://localhost:8000}") String baseUrl,

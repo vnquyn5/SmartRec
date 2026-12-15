@@ -44,6 +44,7 @@ import com.example.smartrec.model.dto.MeetingReviewSaveRequest;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.PublicShareLinkRepository;
 import com.example.smartrec.repository.SummaryRepository;
+import com.example.smartrec.repository.TranscriptRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.security.JwtService;
 import com.example.smartrec.service.MeetingAuditLogService;
@@ -83,6 +84,7 @@ class MeetingReviewSaveControllerTest {
     @MockBean MeetingAuditLogService audit;
     @MockBean SummaryRepository summaries;
     @MockBean ActionItemRepository actionItems;
+    @MockBean TranscriptRepository transcripts;
     @MockBean EntityManager entityManager;
     @MockBean MeetingService meetings;
     @MockBean MeetingSpeakerService speakers;
