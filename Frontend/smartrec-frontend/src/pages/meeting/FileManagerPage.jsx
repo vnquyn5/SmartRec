@@ -1,4 +1,12 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import Pagination from "../../components/common/Pagination.jsx";
 import {
@@ -18,8 +26,12 @@ import {
 import MeetingStatusBadge from "../../components/meeting/MeetingStatusBadge.jsx";
 import { MEETING_STATUS, MEETING_STATUS_CONFIG } from "../../types/meeting.js";
 
-const DeleteMeetingModal = lazy(() => import("../../components/meeting/DeleteMeetingModal.jsx"));
-const ShareMeetingModal = lazy(() => import("../../components/meeting/ShareMeetingModal.jsx"));
+const DeleteMeetingModal = lazy(
+  () => import("../../components/meeting/DeleteMeetingModal.jsx"),
+);
+const ShareMeetingModal = lazy(
+  () => import("../../components/meeting/ShareMeetingModal.jsx"),
+);
 import {
   deleteMeeting,
   downloadMeeting,
@@ -35,7 +47,10 @@ import {
 import { softDeleteMediaFile } from "../../services/trashService.js";
 import { api } from "../../lib/http/client.js";
 import { subscribeToJobProgress } from "../../services/jobProgressSocket.js";
-import { acceptJobProgressMessage, mergeWorkspaceJobProgress } from "../../services/jobProgressState.js";
+import {
+  acceptJobProgressMessage,
+  mergeWorkspaceJobProgress,
+} from "../../services/jobProgressState.js";
 import {
   createFolder,
   getFolders,
@@ -68,9 +83,20 @@ const ACTIVE_MEETING_STATUSES = new Set([
   "PAUSE_REQUESTED",
   "CANCEL_REQUESTED",
 ]);
-const TERMINAL_JOB_STATUSES = new Set(["COMPLETED", "SUCCESS", "SUCCEEDED", "FAILED", "DLQ", "CANCELLED"]);
+const TERMINAL_JOB_STATUSES = new Set([
+  "COMPLETED",
+  "SUCCESS",
+  "SUCCEEDED",
+  "FAILED",
+  "DLQ",
+  "CANCELLED",
+]);
 const isMeetingActive = (meeting) =>
-  ACTIVE_MEETING_STATUSES.has(String(meeting?.status || "").trim().toUpperCase());
+  ACTIVE_MEETING_STATUSES.has(
+    String(meeting?.status || "")
+      .trim()
+      .toUpperCase(),
+  );
 
 const formatDate = (value) =>
   value
@@ -163,8 +189,10 @@ export default function FileManagerPage() {
   const terminalJobIdsRef = useRef(new Set());
   const progressSequenceRef = useRef(new Map());
   const navigate = useNavigate();
-  const currentFolder = folders.find((folder) => folder.id === currentFolderId) || null;
-  const childFolders = folders.filter((folder) => (folder.parentId || null) === currentFolderId)
+  const currentFolder =
+    folders.find((folder) => folder.id === currentFolderId) || null;
+  const childFolders = folders
+    .filter((folder) => (folder.parentId || null) === currentFolderId)
     .sort((a, b) => a.name.localeCompare(b.name, "vi"));
   const folderPath = (() => {
     const path = [];
@@ -190,7 +218,10 @@ export default function FileManagerPage() {
     [customEndDate, customStartDate, dateFilter, localDate],
   );
   const dateFilteredMeetings = useMemo(
-    () => data.content.filter((meeting) => matchesMeetingDateRange(meeting, dateRange)),
+    () =>
+      data.content.filter((meeting) =>
+        matchesMeetingDateRange(meeting, dateRange),
+      ),
     [data.content, dateRange],
   );
   const filteredTotalElements = dateFilteredMeetings.length;
@@ -209,55 +240,62 @@ export default function FileManagerPage() {
   const queryKey = JSON.stringify([status, normalizedKeyword, currentFolderId]);
   activeQueryKeyRef.current = queryKey;
 
-  const loadMeetings = useCallback(async ({ background = false } = {}) => {
-    const requestKey = JSON.stringify([status, keyword.trim(), currentFolderId]);
-    const existingRequest = inFlightRequestsRef.current.get(requestKey);
-    if (existingRequest) {
+  const loadMeetings = useCallback(
+    async ({ background = false } = {}) => {
+      const requestKey = JSON.stringify([
+        status,
+        keyword.trim(),
+        currentFolderId,
+      ]);
+      const existingRequest = inFlightRequestsRef.current.get(requestKey);
+      if (existingRequest) {
+        if (!background) {
+          setLoading(true);
+          setError("");
+          try {
+            return await existingRequest;
+          } finally {
+            if (activeQueryKeyRef.current === requestKey) setLoading(false);
+          }
+        }
+        return existingRequest;
+      }
+
       if (!background) {
         setLoading(true);
         setError("");
+      }
+
+      const request = (async () => {
         try {
-          return await existingRequest;
+          const nextData = await getAllMeetings({
+            size: 100,
+            status,
+            keyword: keyword.trim(),
+            folderId: currentFolderId || "root",
+          });
+          if (activeQueryKeyRef.current === requestKey) setData(nextData);
+          return nextData;
+        } catch (requestError) {
+          if (!background && activeQueryKeyRef.current === requestKey) {
+            setError(requestError?.message || "Không thể tải danh sách file.");
+          }
+          return null;
         } finally {
-          if (activeQueryKeyRef.current === requestKey) setLoading(false);
+          if (inFlightRequestsRef.current.get(requestKey) === request) {
+            inFlightRequestsRef.current.delete(requestKey);
+          }
+          if (!background && activeQueryKeyRef.current === requestKey) {
+            setLoading(false);
+          }
         }
-      }
-      return existingRequest;
-    }
+      })();
 
-    if (!background) {
-      setLoading(true);
-      setError("");
-    }
-
-    const request = (async () => {
-      try {
-        const nextData = await getAllMeetings({
-          size: 100,
-          status,
-          keyword: keyword.trim(),
-          folderId: currentFolderId || "root",
-        });
-        if (activeQueryKeyRef.current === requestKey) setData(nextData);
-        return nextData;
-      } catch (requestError) {
-        if (!background && activeQueryKeyRef.current === requestKey) {
-          setError(requestError?.message || "Không thể tải danh sách file.");
-        }
-        return null;
-      } finally {
-        if (inFlightRequestsRef.current.get(requestKey) === request) {
-          inFlightRequestsRef.current.delete(requestKey);
-        }
-        if (!background && activeQueryKeyRef.current === requestKey) {
-          setLoading(false);
-        }
-      }
-    })();
-
-    inFlightRequestsRef.current.set(requestKey, request);
-    return request;
-  }, [currentFolderId, keyword, status]);
+      inFlightRequestsRef.current.set(requestKey, request);
+      return request;
+    },
+    [currentFolderId, keyword, status],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(loadMeetings, keyword ? 300 : 0);
@@ -269,7 +307,11 @@ export default function FileManagerPage() {
     try {
       setFolders(await getFolders());
     } catch (requestError) {
-      setError(requestError?.response?.data?.message || requestError?.message || "Không thể tải danh sách thư mục.");
+      setError(
+        requestError?.response?.data?.message ||
+          requestError?.message ||
+          "Không thể tải danh sách thư mục.",
+      );
     } finally {
       setFolderLoading(false);
     }
@@ -280,8 +322,12 @@ export default function FileManagerPage() {
   }, [loadFolders]);
 
   const activeJobs = data.content
-    .filter((meeting) => isMeetingActive(meeting) && meeting.activeJobId
-      && !terminalJobIdsRef.current.has(meeting.activeJobId))
+    .filter(
+      (meeting) =>
+        isMeetingActive(meeting) &&
+        meeting.activeJobId &&
+        !terminalJobIdsRef.current.has(meeting.activeJobId),
+    )
     .map((meeting) => ({ meetingId: meeting.id, jobId: meeting.activeJobId }));
   const activeJobsKey = JSON.stringify(activeJobs);
 
@@ -292,15 +338,23 @@ export default function FileManagerPage() {
     const applyProgress = ({ meetingId, jobId, message }) => {
       if (cancelled) return;
       const progress = acceptJobProgressMessage(
-        progressSequenceRef.current, message, meetingId, jobId,
+        progressSequenceRef.current,
+        message,
+        meetingId,
+        jobId,
       );
       if (!progress) return;
-      const jobStatus = String(progress.status || "").trim().toUpperCase();
+      const jobStatus = String(progress.status || "")
+        .trim()
+        .toUpperCase();
       if (TERMINAL_JOB_STATUSES.has(jobStatus)) {
         const wasTerminal = terminalJobIdsRef.current.has(jobId);
         terminalJobIdsRef.current.add(jobId);
         if (!wasTerminal) void loadMeetings({ background: true });
-      } else if (ACTIVE_MEETING_STATUSES.has(jobStatus) || jobStatus === "PAUSED") {
+      } else if (
+        ACTIVE_MEETING_STATUSES.has(jobStatus) ||
+        jobStatus === "PAUSED"
+      ) {
         terminalJobIdsRef.current.delete(jobId);
       }
       setData((currentData) => ({
@@ -314,11 +368,16 @@ export default function FileManagerPage() {
       const syncSnapshot = async () => {
         try {
           const snapshot = await api.get(`/jobs/${jobId}/snapshot`);
-          if (cancelled || snapshot?.jobId !== jobId || snapshot?.meetingId !== meetingId) return;
+          if (
+            cancelled ||
+            snapshot?.jobId !== jobId ||
+            snapshot?.meetingId !== meetingId
+          )
+            return;
           applyProgress({
             meetingId,
             jobId,
-          message: snapshot,
+            message: snapshot,
           });
         } catch {
           // A fresh snapshot is requested after the next successful reconnect.
@@ -347,7 +406,8 @@ export default function FileManagerPage() {
 
   useEffect(() => {
     const refreshWhenVisible = () => {
-      if (document.visibilityState !== "hidden") void loadMeetings({ background: true });
+      if (document.visibilityState !== "hidden")
+        void loadMeetings({ background: true });
     };
     window.addEventListener("focus", refreshWhenVisible);
     return () => {
@@ -429,7 +489,11 @@ export default function FileManagerPage() {
   const openCreateFolder = () => {
     setFolderName("");
     setFolderError("");
-    setFolderDialog({ mode: "create", folderId: null, parentId: currentFolderId });
+    setFolderDialog({
+      mode: "create",
+      folderId: null,
+      parentId: currentFolderId,
+    });
   };
 
   const openRenameFolder = (folder) => {
@@ -463,7 +527,11 @@ export default function FileManagerPage() {
       }
       setFolderDialog(null);
     } catch (requestError) {
-      setFolderError(requestError?.response?.data?.message || requestError?.message || "Không thể lưu thư mục. Vui lòng thử lại.");
+      setFolderError(
+        requestError?.response?.data?.message ||
+          requestError?.message ||
+          "Không thể lưu thư mục. Vui lòng thử lại.",
+      );
     } finally {
       setIsSavingFolder(false);
     }
@@ -485,20 +553,52 @@ export default function FileManagerPage() {
     return path.length ? `Thư mục gốc / ${path.join(" / ")}` : "Thư mục gốc";
   };
 
-  const renderMoveTree = (parentId = null, depth = 0) => folders
-    .filter((folder) => (folder.parentId || null) === parentId)
-    .sort((a, b) => a.name.localeCompare(b.name, "vi"))
-    .map((folder) => {
-      const children = folders.some((item) => item.parentId === folder.id);
-      const expanded = expandedMoveFolderIds.has(folder.id);
-      return <div key={folder.id}>
-        <div className="flex items-center gap-1" style={{ paddingLeft: `${depth * 16}px` }}>
-          {children ? <button type="button" aria-label={expanded ? `Thu gọn ${folder.name}` : `Mở ${folder.name}`} onClick={() => setExpandedMoveFolderIds((current) => { const next = new Set(current); if (next.has(folder.id)) next.delete(folder.id); else next.add(folder.id); return next; })} className="h-7 w-7 rounded text-slate-400 hover:bg-white/5">{expanded ? "▾" : "▸"}</button> : <span className="w-7" />}
-          <button type="button" onClick={() => setMoveTargetId(folder.id)} className={`min-w-0 flex-1 truncate rounded px-2 py-1.5 text-left text-sm ${moveTargetId === folder.id ? "bg-blue-500/15 text-blue-200" : "text-slate-300 hover:bg-white/5"}`}>📁 {folder.name}</button>
-        </div>
-        {children && expanded && renderMoveTree(folder.id, depth + 1)}
-      </div>;
-    });
+  const renderMoveTree = (parentId = null, depth = 0) =>
+    folders
+      .filter((folder) => (folder.parentId || null) === parentId)
+      .sort((a, b) => a.name.localeCompare(b.name, "vi"))
+      .map((folder) => {
+        const children = folders.some((item) => item.parentId === folder.id);
+        const expanded = expandedMoveFolderIds.has(folder.id);
+        return (
+          <div key={folder.id}>
+            <div
+              className="flex items-center gap-1"
+              style={{ paddingLeft: `${depth * 16}px` }}
+            >
+              {children ? (
+                <button
+                  type="button"
+                  aria-label={
+                    expanded ? `Thu gọn ${folder.name}` : `Mở ${folder.name}`
+                  }
+                  onClick={() =>
+                    setExpandedMoveFolderIds((current) => {
+                      const next = new Set(current);
+                      if (next.has(folder.id)) next.delete(folder.id);
+                      else next.add(folder.id);
+                      return next;
+                    })
+                  }
+                  className="h-7 w-7 rounded text-slate-400 hover:bg-white/5"
+                >
+                  {expanded ? "▾" : "▸"}
+                </button>
+              ) : (
+                <span className="w-7" />
+              )}
+              <button
+                type="button"
+                onClick={() => setMoveTargetId(folder.id)}
+                className={`min-w-0 flex-1 truncate rounded px-2 py-1.5 text-left text-sm ${moveTargetId === folder.id ? "bg-blue-500/15 text-blue-200" : "text-slate-300 hover:bg-white/5"}`}
+              >
+                📁 {folder.name}
+              </button>
+            </div>
+            {children && expanded && renderMoveTree(folder.id, depth + 1)}
+          </div>
+        );
+      });
 
   const confirmMoveSelected = async () => {
     if (selectedIds.size === 0 || isMoving) return;
@@ -506,13 +606,22 @@ export default function FileManagerPage() {
     setError("");
     try {
       const folderId = moveTargetId === "root" ? null : moveTargetId;
-      const result = await moveMeetingsToFolder(Array.from(selectedIds), folderId);
+      const result = await moveMeetingsToFolder(
+        Array.from(selectedIds),
+        folderId,
+      );
       setMoveDialogOpen(false);
       setSelectedIds(new Set());
-      setActionMessage(`Đã di chuyển ${result.movedCount} tệp${folderId ? " vào thư mục" : " về thư mục gốc"}.`);
+      setActionMessage(
+        `Đã di chuyển ${result.movedCount} tệp${folderId ? " vào thư mục" : " về thư mục gốc"}.`,
+      );
       await loadMeetings();
     } catch (requestError) {
-      setError(requestError?.response?.data?.message || requestError?.message || "Không thể di chuyển các tệp đã chọn.");
+      setError(
+        requestError?.response?.data?.message ||
+          requestError?.message ||
+          "Không thể di chuyển các tệp đã chọn.",
+      );
     } finally {
       setIsMoving(false);
     }
@@ -570,17 +679,29 @@ export default function FileManagerPage() {
     setProcessError("");
     try {
       const job = await startMeetingProcessing(processMeeting.id);
-      const jobStatus = String(job?.status || "QUEUED").trim().toUpperCase();
+      const jobStatus = String(job?.status || "QUEUED")
+        .trim()
+        .toUpperCase();
       if (job?.id) terminalJobIdsRef.current.delete(job.id);
       setData((currentData) => ({
         ...currentData,
-        content: currentData.content.map((meeting) => meeting.id === processMeeting.id
-          ? { ...meeting, status: ACTIVE_MEETING_STATUSES.has(jobStatus) ? jobStatus : "PROCESSING", activeJobId: job?.id ?? meeting.activeJobId }
-          : meeting),
+        content: currentData.content.map((meeting) =>
+          meeting.id === processMeeting.id
+            ? {
+                ...meeting,
+                status: ACTIVE_MEETING_STATUSES.has(jobStatus)
+                  ? jobStatus
+                  : "PROCESSING",
+                activeJobId: job?.id ?? meeting.activeJobId,
+              }
+            : meeting,
+        ),
       }));
       setProcessMeeting(null);
     } catch (requestError) {
-      setProcessError(requestError?.message || "Không thể bắt đầu xử lý cuộc họp.");
+      setProcessError(
+        requestError?.message || "Không thể bắt đầu xử lý cuộc họp.",
+      );
     } finally {
       setIsStartingProcess(false);
     }
@@ -594,12 +715,19 @@ export default function FileManagerPage() {
     setActionMessage("");
     try {
       await action(jobId);
-      setData((current) => ({ ...current, content: current.content.map((item) => item.id === meeting.id
-        ? { ...item, status: nextStatus }
-        : item) }));
-      if (nextStatus === "RETRYING" || nextStatus === "QUEUED") terminalJobIdsRef.current.delete(jobId);
+      setData((current) => ({
+        ...current,
+        content: current.content.map((item) =>
+          item.id === meeting.id ? { ...item, status: nextStatus } : item,
+        ),
+      }));
+      if (nextStatus === "RETRYING" || nextStatus === "QUEUED")
+        terminalJobIdsRef.current.delete(jobId);
     } catch (actionError) {
-      setActionMessage(actionError?.response?.data?.message || "Không thể cập nhật trạng thái xử lý.");
+      setActionMessage(
+        actionError?.response?.data?.message ||
+          "Không thể cập nhật trạng thái xử lý.",
+      );
     } finally {
       lifecycleActionInFlightRef.current = false;
       setLifecycleJobId(null);
@@ -625,11 +753,10 @@ export default function FileManagerPage() {
           meeting.fileName || meeting.title || "meeting-file",
         );
       } else {
-        const blob = await downloadMeetings(meetings.map((meeting) => meeting.id));
-        triggerBlobDownload(
-          blob,
-          `smartrec-files-${formatZipTimestamp()}.zip`,
+        const blob = await downloadMeetings(
+          meetings.map((meeting) => meeting.id),
         );
+        triggerBlobDownload(blob, `smartrec-files-${formatZipTimestamp()}.zip`);
       }
     } catch (requestError) {
       setError(requestError?.message || "Không thể tải xuống file đã chọn.");
@@ -643,7 +770,9 @@ export default function FileManagerPage() {
   };
 
   const openMeetingDetail = (meeting) => {
-    navigate(`/meeting/${meeting.id}`, { state: { meeting, from: "/history" } });
+    navigate(`/meeting/${meeting.id}`, {
+      state: { meeting, from: "/history" },
+    });
   };
 
   const visibleBytes = dateFilteredMeetings.reduce(
@@ -703,7 +832,9 @@ export default function FileManagerPage() {
           (meeting) => !deletedIds.has(meeting.id),
         ),
       }));
-      setActionMessage(`${selectedMeetings.length} file đã được chuyển vào Thùng rác.`);
+      setActionMessage(
+        `${selectedMeetings.length} file đã được chuyển vào Thùng rác.`,
+      );
     } catch (requestError) {
       setError(
         requestError?.message ||
@@ -718,26 +849,83 @@ export default function FileManagerPage() {
     <>
       <div className="history-page">
         <section className="history-folder-section overflow-hidden rounded-xl border border-white/5 bg-[#101624] px-3 py-2.5">
-          <nav aria-label="Đường dẫn thư mục" className="flex min-w-0 flex-wrap items-center gap-1 text-[13px]">
-            <button type="button" onClick={() => { setCurrentFolderId(null); setPage(0); setSelectedIds(new Set()); }} className={`rounded px-2 py-1 ${currentFolderId ? "text-blue-300 hover:bg-white/5" : "font-semibold text-white"}`}>Thư mục gốc</button>
-            {folderPath.map((folder, index) => <span key={folder.id} className="flex min-w-0 items-center gap-1">
-              <span className="text-slate-600">/</span>
-              <button type="button" onClick={() => { setCurrentFolderId(folder.id); setPage(0); setSelectedIds(new Set()); }} className={`max-w-48 truncate rounded px-2 py-1 ${index === folderPath.length - 1 ? "font-semibold text-white" : "text-blue-300 hover:bg-white/5"}`}>{folder.name}</button>
-            </span>)}
+          <nav
+            aria-label="Đường dẫn thư mục"
+            className="flex min-w-0 flex-wrap items-center gap-1 text-[13px]"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentFolderId(null);
+                setPage(0);
+                setSelectedIds(new Set());
+              }}
+              className={`rounded px-2 py-1 ${currentFolderId ? "text-blue-300 hover:bg-white/5" : "font-semibold text-white"}`}
+            >
+              Thư mục gốc
+            </button>
+            {folderPath.map((folder, index) => (
+              <span key={folder.id} className="flex min-w-0 items-center gap-1">
+                <span className="text-slate-600">/</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentFolderId(folder.id);
+                    setPage(0);
+                    setSelectedIds(new Set());
+                  }}
+                  className={`max-w-48 truncate rounded px-2 py-1 ${index === folderPath.length - 1 ? "font-semibold text-white" : "text-blue-300 hover:bg-white/5"}`}
+                >
+                  {folder.name}
+                </button>
+              </span>
+            ))}
           </nav>
           {folderLoading ? (
-            <p className="px-2 py-2 text-xs text-slate-500">Đang tải thư mục...</p>
+            <p className="px-2 py-2 text-xs text-slate-500">
+              Đang tải thư mục...
+            </p>
           ) : childFolders.length === 0 ? (
-            <p className="px-2 py-2 text-xs text-slate-500">{currentFolderId ? "Thư mục này chưa có thư mục con." : "Chưa có thư mục. Tạo thư mục để sắp xếp các cuộc họp."}</p>
+            <p className="px-2 py-2 text-xs text-slate-500">
+              {currentFolderId
+                ? "Thư mục này chưa có thư mục con."
+                : "Chưa có thư mục. Tạo thư mục để sắp xếp các cuộc họp."}
+            </p>
           ) : (
             <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {childFolders.map((folder) => (
-                <div key={folder.id} className="flex h-10 min-w-0 items-center gap-1 rounded-lg border border-white/5 bg-[#171d31] px-2.5 transition hover:border-white/10 hover:bg-[#1b2338]">
-                  <button type="button" onClick={() => { setCurrentFolderId(folder.id); setPage(0); setSelectedIds(new Set()); }} className="flex min-w-0 flex-1 items-center gap-2 text-left text-[13px] text-slate-200 hover:text-white">
-                    <span aria-hidden="true" className="shrink-0 text-[16px] text-amber-300">📁</span>
-                    <span className="truncate" title={folder.name}>{folder.name}</span>
+                <div
+                  key={folder.id}
+                  className="flex h-10 min-w-0 items-center gap-1 rounded-lg border border-white/5 bg-[#171d31] px-2.5 transition hover:border-white/10 hover:bg-[#1b2338]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrentFolderId(folder.id);
+                      setPage(0);
+                      setSelectedIds(new Set());
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-[13px] text-slate-200 hover:text-white"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 text-[16px] text-amber-300"
+                    >
+                      📁
+                    </span>
+                    <span className="truncate" title={folder.name}>
+                      {folder.name}
+                    </span>
                   </button>
-                  <button type="button" title="Đổi tên thư mục" aria-label={`Đổi tên thư mục ${folder.name}`} onClick={() => openRenameFolder(folder)} className="shrink-0 rounded p-1 text-slate-500 hover:bg-white/5 hover:text-blue-300"><PencilIcon /></button>
+                  <button
+                    type="button"
+                    title="Đổi tên thư mục"
+                    aria-label={`Đổi tên thư mục ${folder.name}`}
+                    onClick={() => openRenameFolder(folder)}
+                    className="shrink-0 rounded p-1 text-slate-500 hover:bg-white/5 hover:text-blue-300"
+                  >
+                    <PencilIcon />
+                  </button>
                 </div>
               ))}
             </div>
@@ -825,7 +1013,9 @@ export default function FileManagerPage() {
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#171d31] px-2.5 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-blue-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <DownloadIcon />
-                    {isDownloading ? "Đang tải..." : `Tải xuống (${selectedCount})`}
+                    {isDownloading
+                      ? "Đang tải..."
+                      : `Tải xuống (${selectedCount})`}
                   </button>
                 </>
               )}
@@ -874,9 +1064,13 @@ export default function FileManagerPage() {
                 className="rounded-lg border border-slate-800 bg-[#171d31] px-2.5 py-2 text-[11px] text-slate-400 outline-none focus:border-blue-500/60"
               >
                 <option value="">Tất cả trạng thái</option>
-                {Object.entries(MEETING_STATUS_CONFIG).map(([value, config]) => (
-                  <option key={value} value={value}>{config.label}</option>
-                ))}
+                {Object.entries(MEETING_STATUS_CONFIG).map(
+                  ([value, config]) => (
+                    <option key={value} value={value}>
+                      {config.label}
+                    </option>
+                  ),
+                )}
               </select>
               <select
                 value={dateFilter}
@@ -892,7 +1086,9 @@ export default function FileManagerPage() {
               </select>
               {dateFilter === "custom" && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="sr-only" htmlFor="history-date-start">Từ ngày</label>
+                  <label className="sr-only" htmlFor="history-date-start">
+                    Từ ngày
+                  </label>
                   <input
                     id="history-date-start"
                     type="date"
@@ -904,7 +1100,9 @@ export default function FileManagerPage() {
                     className="min-w-0 rounded-lg border border-slate-800 bg-[#171d31] px-2 py-2 text-[11px] text-slate-300 outline-none focus:border-blue-500/60"
                   />
                   <span className="text-[11px] text-slate-600">đến</span>
-                  <label className="sr-only" htmlFor="history-date-end">Đến ngày</label>
+                  <label className="sr-only" htmlFor="history-date-end">
+                    Đến ngày
+                  </label>
                   <input
                     id="history-date-end"
                     type="date"
@@ -950,8 +1148,8 @@ export default function FileManagerPage() {
               {error}
             </div>
           )}
-          <div className="history-table-scroll">
-            <table className="w-full min-w-[980px] table-fixed text-left text-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1040px] table-fixed text-left text-sm">
               <thead className="border-y border-white/5 bg-white/[0.015] text-[10px] uppercase tracking-wide text-slate-600">
                 <tr>
                   <th className="w-12 px-4 py-3">
@@ -964,11 +1162,11 @@ export default function FileManagerPage() {
                       className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 accent-blue-500"
                     />
                   </th>
-                  <th className="w-[44%] px-5 py-3 font-medium">File</th>
-                  <th className="w-32 px-5 py-3 font-medium">Kích thước</th>
-                  <th className="w-44 px-5 py-3 font-medium">Ngày tải lên</th>
+                  <th className="px-5 py-3 font-medium">File</th>
+                  <th className="w-28 px-5 py-3 font-medium">Kích thước</th>
+                  <th className="w-64 px-5 py-3 font-medium">Ngày tải lên</th>
                   <th className="w-36 px-5 py-3 font-medium">Trạng thái</th>
-                  <th className="w-48 px-5 py-3 text-right font-medium">
+                  <th className="w-44 px-5 py-3 text-right font-medium">
                     Hành động
                   </th>
                 </tr>
@@ -1032,16 +1230,30 @@ export default function FileManagerPage() {
                               ? `${(meeting.fileSizeBytes / 1024 / 1024).toFixed(1)} MB`
                               : "--"}
                           </td>
-                          <td className="whitespace-nowrap px-4 py-3 text-slate-500">
+                          <td className="truncate whitespace-nowrap px-5 py-3 text-slate-500">
                             {formatDate(meeting.createdAt)}
                           </td>
                           <td className="px-4 py-3">
                             <div className="flex flex-col items-start gap-1">
                               <MeetingStatusBadge status={meeting.status} />
-                              {meeting.progressPercent != null && Number.isFinite(Number(meeting.progressPercent)) && <span className="text-[10px] text-slate-500">
-                                {meeting.currentStage ? `${meeting.currentStage} · ` : "Tiến độ · "}
-                                {Math.max(0, Math.min(100, Number(meeting.progressPercent)))}%
-                              </span>}
+                              {meeting.progressPercent != null &&
+                                Number.isFinite(
+                                  Number(meeting.progressPercent),
+                                ) && (
+                                  <span className="text-[10px] text-slate-500">
+                                    {meeting.currentStage
+                                      ? `${meeting.currentStage} · `
+                                      : "Tiến độ · "}
+                                    {Math.max(
+                                      0,
+                                      Math.min(
+                                        100,
+                                        Number(meeting.progressPercent),
+                                      ),
+                                    )}
+                                    %
+                                  </span>
+                                )}
                             </div>
                           </td>
                           <td className="px-4 py-3">
@@ -1070,44 +1282,218 @@ export default function FileManagerPage() {
                               >
                                 <DownloadIcon />
                               </button>
-                              {ACTIVE_MEETING_STATUSES.has(String(meeting.status).toUpperCase()) && !["PAUSE_REQUESTED", "CANCEL_REQUESTED"].includes(String(meeting.status).toUpperCase()) && <>
-                              <button type="button" title="Tạm dừng xử lý" aria-label="Tạm dừng xử lý" disabled={lifecycleJobId === meeting.activeJobId} onClick={(event) => { event.stopPropagation(); void runLifecycleAction(meeting, pauseJob, "PAUSE_REQUESTED"); }} className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"><PauseIcon className="h-4 w-4" /></button>
-                              <button type="button" title="Hủy xử lý" aria-label="Hủy xử lý" disabled={lifecycleJobId === meeting.activeJobId} onClick={(event) => { event.stopPropagation(); void runLifecycleAction(meeting, cancelJob, "CANCEL_REQUESTED"); }} className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"><span aria-hidden="true" className="block h-4 w-4 text-center text-base leading-4">×</span></button>
-                              </>}
-                              {meeting.status === "PAUSE_REQUESTED" && <>
-                                <button type="button" title="Đang tạm dừng" aria-label="Tiếp tục xử lý (đang tạm dừng)" disabled className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"><PlayIcon className="h-4 w-4" /></button>
-                                <button type="button" title="Hủy xử lý" aria-label="Hủy xử lý" disabled={lifecycleJobId === meeting.activeJobId} onClick={(event) => { event.stopPropagation(); void runLifecycleAction(meeting, cancelJob, "CANCEL_REQUESTED"); }} className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"><span aria-hidden="true" className="block h-4 w-4 text-center text-base leading-4">×</span></button>
-                              </>}
-                              {meeting.status === "CANCEL_REQUESTED" && <button type="button" title="Đang hủy" aria-label="Đang hủy xử lý" disabled className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"><span aria-hidden="true" className="block h-4 w-4 text-center text-base leading-4">×</span></button>}
-                              {meeting.status === "PAUSED" && <>
-                                <button type="button" title="Tiếp tục xử lý" aria-label="Tiếp tục xử lý" disabled={!meeting.activeJobId || lifecycleJobId === meeting.activeJobId} onClick={(event) => { event.stopPropagation(); void handleResume(meeting); }} className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"><PlayIcon className="h-4 w-4" /></button>
-                                <button type="button" title="Hủy xử lý" aria-label="Hủy xử lý" disabled={lifecycleJobId === meeting.activeJobId} onClick={(event) => { event.stopPropagation(); void runLifecycleAction(meeting, cancelJob, "CANCEL_REQUESTED"); }} className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"><span aria-hidden="true" className="block h-4 w-4 text-center text-base leading-4">×</span></button>
-                              </>}
-                              {["FAILED", "DLQ", "CANCELLED"].includes(String(meeting.status).toUpperCase()) && <button type="button" title="Thử xử lý lại" aria-label="Thử xử lý lại" disabled={lifecycleJobId === meeting.activeJobId} onClick={(event) => { event.stopPropagation(); void runLifecycleAction(meeting, retryJob, "RETRYING"); }} className="rounded p-1.5 text-slate-600 transition hover:bg-blue-500/10 hover:text-blue-300 disabled:cursor-not-allowed disabled:opacity-30"><RefreshIcon /></button>}
-                              {String(meeting.status).toUpperCase() === "COMPLETED" && <button
-                                type="button"
-                                title="Chia sẻ"
-                                aria-label="Chia sẻ cuộc họp"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  openShare(meeting);
-                                }}
-                                className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200"
-                              >
-                                <ShareIcon />
-                              </button>}
-                              {["COMPLETED", "FAILED", "DLQ", "CANCELLED", "UNPROCESSED"].includes(String(meeting.status).toUpperCase()) && <button
-                                type="button"
-                                title="Xóa file"
-                                aria-label="Xóa file"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setSelectedMeeting(meeting);
-                                }}
-                                className="rounded p-1.5 text-slate-600 transition hover:bg-red-500/10 hover:text-red-300"
-                              >
-                                <TrashIcon />
-                              </button>}
+                              {ACTIVE_MEETING_STATUSES.has(
+                                String(meeting.status).toUpperCase(),
+                              ) &&
+                                ![
+                                  "PAUSE_REQUESTED",
+                                  "CANCEL_REQUESTED",
+                                ].includes(
+                                  String(meeting.status).toUpperCase(),
+                                ) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      title="Tạm dừng xử lý"
+                                      aria-label="Tạm dừng xử lý"
+                                      disabled={
+                                        lifecycleJobId === meeting.activeJobId
+                                      }
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        void runLifecycleAction(
+                                          meeting,
+                                          pauseJob,
+                                          "PAUSE_REQUESTED",
+                                        );
+                                      }}
+                                      className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"
+                                    >
+                                      <PauseIcon className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="Hủy xử lý"
+                                      aria-label="Hủy xử lý"
+                                      disabled={
+                                        lifecycleJobId === meeting.activeJobId
+                                      }
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        void runLifecycleAction(
+                                          meeting,
+                                          cancelJob,
+                                          "CANCEL_REQUESTED",
+                                        );
+                                      }}
+                                      className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="block h-4 w-4 text-center text-base leading-4"
+                                      >
+                                        ×
+                                      </span>
+                                    </button>
+                                  </>
+                                )}
+                              {meeting.status === "PAUSE_REQUESTED" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    title="Đang tạm dừng"
+                                    aria-label="Tiếp tục xử lý (đang tạm dừng)"
+                                    disabled
+                                    className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"
+                                  >
+                                    <PlayIcon className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Hủy xử lý"
+                                    aria-label="Hủy xử lý"
+                                    disabled={
+                                      lifecycleJobId === meeting.activeJobId
+                                    }
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void runLifecycleAction(
+                                        meeting,
+                                        cancelJob,
+                                        "CANCEL_REQUESTED",
+                                      );
+                                    }}
+                                    className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="block h-4 w-4 text-center text-base leading-4"
+                                    >
+                                      ×
+                                    </span>
+                                  </button>
+                                </>
+                              )}
+                              {meeting.status === "CANCEL_REQUESTED" && (
+                                <button
+                                  type="button"
+                                  title="Đang hủy"
+                                  aria-label="Đang hủy xử lý"
+                                  disabled
+                                  className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="block h-4 w-4 text-center text-base leading-4"
+                                  >
+                                    ×
+                                  </span>
+                                </button>
+                              )}
+                              {meeting.status === "PAUSED" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    title="Tiếp tục xử lý"
+                                    aria-label="Tiếp tục xử lý"
+                                    disabled={
+                                      !meeting.activeJobId ||
+                                      lifecycleJobId === meeting.activeJobId
+                                    }
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void handleResume(meeting);
+                                    }}
+                                    className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"
+                                  >
+                                    <PlayIcon className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Hủy xử lý"
+                                    aria-label="Hủy xử lý"
+                                    disabled={
+                                      lifecycleJobId === meeting.activeJobId
+                                    }
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void runLifecycleAction(
+                                        meeting,
+                                        cancelJob,
+                                        "CANCEL_REQUESTED",
+                                      );
+                                    }}
+                                    className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-30"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="block h-4 w-4 text-center text-base leading-4"
+                                    >
+                                      ×
+                                    </span>
+                                  </button>
+                                </>
+                              )}
+                              {["FAILED", "DLQ", "CANCELLED"].includes(
+                                String(meeting.status).toUpperCase(),
+                              ) && (
+                                <button
+                                  type="button"
+                                  title="Thử xử lý lại"
+                                  aria-label="Thử xử lý lại"
+                                  disabled={
+                                    lifecycleJobId === meeting.activeJobId
+                                  }
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void runLifecycleAction(
+                                      meeting,
+                                      retryJob,
+                                      "RETRYING",
+                                    );
+                                  }}
+                                  className="rounded p-1.5 text-slate-600 transition hover:bg-blue-500/10 hover:text-blue-300 disabled:cursor-not-allowed disabled:opacity-30"
+                                >
+                                  <RefreshIcon />
+                                </button>
+                              )}
+                              {String(meeting.status).toUpperCase() ===
+                                "COMPLETED" && (
+                                <button
+                                  type="button"
+                                  title="Chia sẻ"
+                                  aria-label="Chia sẻ cuộc họp"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    openShare(meeting);
+                                  }}
+                                  className="rounded p-1.5 text-slate-600 transition hover:bg-white/5 hover:text-slate-200"
+                                >
+                                  <ShareIcon />
+                                </button>
+                              )}
+                              {[
+                                "COMPLETED",
+                                "FAILED",
+                                "DLQ",
+                                "CANCELLED",
+                                "UNPROCESSED",
+                              ].includes(
+                                String(meeting.status).toUpperCase(),
+                              ) && (
+                                <button
+                                  type="button"
+                                  title="Xóa file"
+                                  aria-label="Xóa file"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setSelectedMeeting(meeting);
+                                  }}
+                                  className="rounded p-1.5 text-slate-600 transition hover:bg-red-500/10 hover:text-red-300"
+                                >
+                                  <TrashIcon />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 title="Đổi tên tệp"
@@ -1120,20 +1506,26 @@ export default function FileManagerPage() {
                               >
                                 <PencilIcon />
                               </button>
-                              {meeting.status === "UNPROCESSED" && <button
-                                type="button"
-                                title={meeting.status === "UNPROCESSED" ? "Xử lý AI" : "Chỉ khả dụng khi chưa xử lý"}
-                                aria-label="Xử lý AI"
-                                disabled={isStartingProcess}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setProcessError("");
-                                  setProcessMeeting(meeting);
-                                }}
-                                className="rounded p-1.5 text-slate-600 transition hover:bg-emerald-500/10 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-30"
-                              >
-                                <PlayIcon />
-                              </button>}
+                              {meeting.status === "UNPROCESSED" && (
+                                <button
+                                  type="button"
+                                  title={
+                                    meeting.status === "UNPROCESSED"
+                                      ? "Xử lý AI"
+                                      : "Chỉ khả dụng khi chưa xử lý"
+                                  }
+                                  aria-label="Xử lý AI"
+                                  disabled={isStartingProcess}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setProcessError("");
+                                    setProcessMeeting(meeting);
+                                  }}
+                                  className="rounded p-1.5 text-slate-600 transition hover:bg-emerald-500/10 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-30"
+                                >
+                                  <PlayIcon />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1372,11 +1764,25 @@ export default function FileManagerPage() {
             aria-modal="true"
             aria-labelledby="folder-dialog-title"
           >
-            <h2 id="folder-dialog-title" className="text-lg font-bold text-white">
-              {folderDialog.mode === "create" ? "Tạo thư mục" : "Đổi tên thư mục"}
+            <h2
+              id="folder-dialog-title"
+              className="text-lg font-bold text-white"
+            >
+              {folderDialog.mode === "create"
+                ? "Tạo thư mục"
+                : "Đổi tên thư mục"}
             </h2>
-            <p className="mt-1 text-xs text-slate-500">Tên tối đa 100 ký tự. Tên không được trùng trong cùng thư mục.</p>
-            {folderDialog.mode === "create" && <p className="mt-1 text-xs text-slate-400">Vị trí: {folderDialog.parentId ? folderPathLabel(folderDialog.parentId) : "Thư mục gốc"}</p>}
+            <p className="mt-1 text-xs text-slate-500">
+              Tên tối đa 100 ký tự. Tên không được trùng trong cùng thư mục.
+            </p>
+            {folderDialog.mode === "create" && (
+              <p className="mt-1 text-xs text-slate-400">
+                Vị trí:{" "}
+                {folderDialog.parentId
+                  ? folderPathLabel(folderDialog.parentId)
+                  : "Thư mục gốc"}
+              </p>
+            )}
             <input
               autoFocus
               value={folderName}
@@ -1386,40 +1792,131 @@ export default function FileManagerPage() {
               aria-label="Tên thư mục"
               className="mt-5 w-full rounded-lg border border-slate-700 bg-[#171d31] px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500/60"
             />
-            {folderError && <p role="alert" className="mt-3 text-xs text-red-300">{folderError}</p>}
+            {folderError && (
+              <p role="alert" className="mt-3 text-xs text-red-300">
+                {folderError}
+              </p>
+            )}
             <div className="mt-6 flex justify-end gap-2">
-              <button type="button" disabled={isSavingFolder} onClick={() => setFolderDialog(null)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-300 hover:border-slate-500 disabled:opacity-50">Hủy</button>
-              <button type="submit" disabled={isSavingFolder} className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-400 disabled:opacity-50">{isSavingFolder ? "Đang lưu..." : folderDialog.mode === "create" ? "Tạo" : "Lưu"}</button>
+              <button
+                type="button"
+                disabled={isSavingFolder}
+                onClick={() => setFolderDialog(null)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-300 hover:border-slate-500 disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingFolder}
+                className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-400 disabled:opacity-50"
+              >
+                {isSavingFolder
+                  ? "Đang lưu..."
+                  : folderDialog.mode === "create"
+                    ? "Tạo"
+                    : "Lưu"}
+              </button>
             </div>
           </form>
         </div>
       )}
       {moveDialogOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#101624] p-6 shadow-2xl shadow-black/50" role="dialog" aria-modal="true" aria-labelledby="move-meetings-title">
-            <h2 id="move-meetings-title" className="text-lg font-bold text-white">Di chuyển {selectedIds.size} tệp</h2>
-            <p className="mt-1 text-xs text-slate-500">Chọn thư mục đích hoặc đưa tệp về thư mục gốc.</p>
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/10 bg-[#101624] p-6 shadow-2xl shadow-black/50"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="move-meetings-title"
+          >
+            <h2
+              id="move-meetings-title"
+              className="text-lg font-bold text-white"
+            >
+              Di chuyển {selectedIds.size} tệp
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Chọn thư mục đích hoặc đưa tệp về thư mục gốc.
+            </p>
             <div className="mt-4 max-h-72 overflow-y-auto rounded-lg border border-slate-700 bg-[#171d31] p-2">
-              <button type="button" onClick={() => setMoveTargetId("root")} className={`mb-1 w-full rounded px-2 py-1.5 text-left text-sm ${moveTargetId === "root" ? "bg-blue-500/15 text-blue-200" : "text-slate-300 hover:bg-white/5"}`}>⌂ Thư mục gốc</button>
+              <button
+                type="button"
+                onClick={() => setMoveTargetId("root")}
+                className={`mb-1 w-full rounded px-2 py-1.5 text-left text-sm ${moveTargetId === "root" ? "bg-blue-500/15 text-blue-200" : "text-slate-300 hover:bg-white/5"}`}
+              >
+                ⌂ Thư mục gốc
+              </button>
               {renderMoveTree()}
             </div>
-            <p className="mt-2 truncate text-xs text-slate-400">Đích: {moveTargetId === "root" ? "Thư mục gốc" : folderPathLabel(moveTargetId)}</p>
+            <p className="mt-2 truncate text-xs text-slate-400">
+              Đích:{" "}
+              {moveTargetId === "root"
+                ? "Thư mục gốc"
+                : folderPathLabel(moveTargetId)}
+            </p>
             <div className="mt-6 flex justify-end gap-2">
-              <button type="button" disabled={isMoving} onClick={() => setMoveDialogOpen(false)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-300 hover:border-slate-500 disabled:opacity-50">Hủy</button>
-              <button type="button" disabled={isMoving || selectedIds.size === 0} onClick={confirmMoveSelected} className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-400 disabled:opacity-50">{isMoving ? "Đang di chuyển..." : "Xác nhận"}</button>
+              <button
+                type="button"
+                disabled={isMoving}
+                onClick={() => setMoveDialogOpen(false)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-300 hover:border-slate-500 disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={isMoving || selectedIds.size === 0}
+                onClick={confirmMoveSelected}
+                className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-400 disabled:opacity-50"
+              >
+                {isMoving ? "Đang di chuyển..." : "Xác nhận"}
+              </button>
             </div>
           </div>
         </div>
       )}
       {processMeeting && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#101624] p-6 shadow-2xl shadow-black/50" role="dialog" aria-modal="true" aria-labelledby="process-meeting-title">
-            <h2 id="process-meeting-title" className="text-lg font-bold text-white">Xử lý cuộc họp</h2>
-            <p className="mt-2 text-sm text-slate-300">Bạn muốn xử lý cuộc họp này bây giờ?</p>
-            {processError && <p role="alert" className="mt-3 text-sm text-red-300">{processError}</p>}
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/10 bg-[#101624] p-6 shadow-2xl shadow-black/50"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="process-meeting-title"
+          >
+            <h2
+              id="process-meeting-title"
+              className="text-lg font-bold text-white"
+            >
+              Xử lý cuộc họp
+            </h2>
+            <p className="mt-2 text-sm text-slate-300">
+              Bạn muốn xử lý cuộc họp này bây giờ?
+            </p>
+            {processError && (
+              <p role="alert" className="mt-3 text-sm text-red-300">
+                {processError}
+              </p>
+            )}
             <div className="mt-6 flex justify-end gap-2">
-              <button type="button" disabled={isStartingProcess} onClick={() => { setProcessMeeting(null); setProcessError(""); }} className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-300 hover:border-slate-500 disabled:opacity-50">Để sau</button>
-              <button type="button" disabled={isStartingProcess} onClick={confirmStartProcessing} className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-400 disabled:opacity-50">{isStartingProcess ? "Đang bắt đầu…" : "Xử lý"}</button>
+              <button
+                type="button"
+                disabled={isStartingProcess}
+                onClick={() => {
+                  setProcessMeeting(null);
+                  setProcessError("");
+                }}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-300 hover:border-slate-500 disabled:opacity-50"
+              >
+                Để sau
+              </button>
+              <button
+                type="button"
+                disabled={isStartingProcess}
+                onClick={confirmStartProcessing}
+                className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-400 disabled:opacity-50"
+              >
+                {isStartingProcess ? "Đang bắt đầu…" : "Xử lý"}
+              </button>
             </div>
           </div>
         </div>
