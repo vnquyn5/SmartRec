@@ -925,7 +925,7 @@ export default function FileManagerPage() {
             </div>
           )}
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] table-fixed text-left text-sm">
+            <table className="w-full min-w-[1040px] table-fixed text-left text-sm">
               <thead className="border-y border-white/5 bg-white/[0.015] text-[10px] uppercase tracking-wide text-slate-600">
                 <tr>
                   <th className="w-12 px-4 py-3">
@@ -938,11 +938,11 @@ export default function FileManagerPage() {
                       className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 accent-blue-500"
                     />
                   </th>
-                  <th className="w-[44%] px-5 py-3 font-medium">File</th>
-                  <th className="w-32 px-5 py-3 font-medium">Kích thước</th>
-                  <th className="w-44 px-5 py-3 font-medium">Ngày tải lên</th>
+                  <th className="px-5 py-3 font-medium">File</th>
+                  <th className="w-28 px-5 py-3 font-medium">Kích thước</th>
+                  <th className="w-64 px-5 py-3 font-medium">Ngày tải lên</th>
                   <th className="w-36 px-5 py-3 font-medium">Trạng thái</th>
-                  <th className="w-48 px-5 py-3 text-right font-medium">
+                  <th className="w-44 px-5 py-3 text-right font-medium">
                     Hành động
                   </th>
                 </tr>
@@ -1006,7 +1006,7 @@ export default function FileManagerPage() {
                               ? `${(meeting.fileSizeBytes / 1024 / 1024).toFixed(1)} MB`
                               : "--"}
                           </td>
-                          <td className="whitespace-nowrap px-4 py-3 text-slate-500">
+                          <td className="truncate whitespace-nowrap px-5 py-3 text-slate-500">
                             {formatDate(meeting.createdAt)}
                           </td>
                           <td className="px-4 py-3">
