@@ -49,9 +49,11 @@ current after an image rebuild while allowing safe reuse of fingerprinted assets
    systemd unit reads this same file. Keep the MinIO console private; only its
    S3 API is published to the VPN interface. Backend uses a bucket-scoped MinIO
    account; root credentials stay in MinIO and its one-shot initializer. Set
-   `GOOGLE_CLIENT_ID` to the same public OAuth Client ID registered for the
-   Frontend origin. Compose passes that one value to the Backend token audience
-   and the Frontend Vite build argument. If it is blank, Google sign-in is
+   `GOOGLE_CLIENT_ID` to the public Client ID issued for SmartRec's OAuth app
+   and registered for the Frontend origin; do not depend on a developer's
+   personal OAuth app. Compose passes that one value to the Backend token
+   audience and the Frontend Vite build argument. Google GIS ID-token login does
+   not need a Client Secret. If the Client ID is blank, Google sign-in is
    unavailable; password sign-in remains available.
 5. Review image vulnerabilities and pin image digests for the release. The
    PostgreSQL, Redis, Nginx, and Certbot tags are versioned. MinIO uses the

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { api } from "../lib/http/client.js";
 
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -59,5 +60,20 @@ test("Google GIS token, Backend audience, and VPS build use one Client ID settin
   assert.match(applicationConfig, /client-id: \$\{GOOGLE_CLIENT_ID:\}/);
   assert.match(compose, /GOOGLE_CLIENT_ID: \$\{GOOGLE_CLIENT_ID:-\}/);
   assert.match(compose, /VITE_GOOGLE_CLIENT_ID: \$\{GOOGLE_CLIENT_ID:-\}/);
+  assert.match(compose, /VITE_API_BASE_URL: https:\/\/\$\{PUBLIC_DOMAIN[^\n]+\/api\/v1/);
   assert.match(deployEnv, /^GOOGLE_CLIENT_ID=$/m);
+});
+
+test("Axios resolves Google Login to the complete VPS API endpoint", () => {
+  const originalBaseUrl = api.defaults.baseURL;
+  api.defaults.baseURL = "https://staging.example.test/api/v1";
+
+  try {
+    assert.equal(
+      api.getUri({ url: "/api/auth/google" }),
+      "https://staging.example.test/api/v1/api/auth/google",
+    );
+  } finally {
+    api.defaults.baseURL = originalBaseUrl;
+  }
 });
