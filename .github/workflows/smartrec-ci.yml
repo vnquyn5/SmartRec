@@ -61,10 +61,12 @@ jobs:
           cache: maven
           cache-dependency-path: pom.xml
 
-      - name: Run focused rate-limit security tests
-        run: mvn --batch-mode --no-transfer-progress -Dtest=RateLimitingSecurityTest,RateLimitingFilterTest test
+      - name: Run Backend test suite
+        id: backend-tests
+        run: mvn --batch-mode --no-transfer-progress test
 
       - name: Check Maven package
+        if: ${{ always() && steps.backend-tests.outcome != 'skipped' }}
         run: mvn --batch-mode --no-transfer-progress -DskipTests package
 
   compose:
