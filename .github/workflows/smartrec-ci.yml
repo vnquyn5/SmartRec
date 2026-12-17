@@ -1,0 +1,109 @@
+name: SmartRec CI
+
+on:
+  push:
+    branches:
+      - dev
+  pull_request:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smartrec-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend tests and production build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Install Frontend dependencies
+        working-directory: Frontend/smartrec-frontend
+        run: npm ci
+
+      - name: Run Frontend tests
+        working-directory: Frontend/smartrec-frontend
+        run: npm test
+
+      - name: Build Frontend for production
+        working-directory: Frontend/smartrec-frontend
+        run: npm run build
+
+  backend:
+    name: Backend tests and Maven package
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17 and Maven cache
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: pom.xml
+
+      - name: Run Backend test suite
+        id: backend-tests
+        run: mvn --batch-mode --no-transfer-progress test
+
+      - name: Check Maven package
+        if: ${{ always() && steps.backend-tests.outcome != 'skipped' }}
+        run: mvn --batch-mode --no-transfer-progress -DskipTests package
+
+  compose:
+    name: Docker Compose configuration validation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate development Compose configuration with CI-only values
+        env:
+          POSTGRES_PASSWORD: ci-only-postgres-placeholder
+          MINIO_USER: ci-only-minio-user
+          MINIO_PASSWORD: ci-only-minio-placeholder
+          SMARTREC_INTERNAL_TOKEN: ci-only-internal-token-placeholder
+          SMARTREC_MODELS_DIR: /tmp/smartrec-ci-models
+          SMARTREC_HF_CACHE_DIR: /tmp/smartrec-ci-hf-cache
+        run: docker compose --env-file /dev/null --file docker-compose.yml config --quiet
+
+      - name: Validate VPS Compose configuration with CI-only values
+        env:
+          PUBLIC_DOMAIN: smartrec-ci.example.invalid
+          CERTBOT_EMAIL: ci@example.invalid
+          PRIVATE_BIND_ADDRESS: 127.0.0.1
+          POSTGRES_DB: smartrec_ci
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci-only-postgres-placeholder
+          REDIS_PASSWORD: ci-only-redis-placeholder
+          MINIO_ROOT_USER: ci_only_minio
+          MINIO_ROOT_PASSWORD: ci-only-minio-placeholder
+          MINIO_APP_ACCESS_KEY: ci_only_app
+          MINIO_APP_SECRET_KEY: ci-only-app-placeholder
+          JWT_SECRET: ci-only-jwt-secret-placeholder
+          FILE_ACCESS_TOKEN_SECRET: ci-only-file-token-placeholder
+          SMARTREC_INTERNAL_TOKEN: ci-only-internal-token-placeholder
+          SMARTREC_FRESH_DB_CONFIRMATION: ''
+          SMARTREC_LLM_ENABLED: 'false'
+        run: docker compose --env-file /dev/null --file deploy/vps/docker-compose.yml config --quiet

@@ -39,6 +39,7 @@ class RateLimitingProxyIntegrationTest {
             throws Exception {
         try (var context = new SpringApplicationBuilder(ProxyTestApplication.class).run(
                 "--server.address=127.0.0.1", "--server.port=0", "--server.servlet.context-path=/api/v1",
+                "--app.rate-limit.general-per-minute=10",
                 "--app.cors.allowed-origins=https://frontend.example.test",
                 "--server.forward-headers-strategy=native", "--server.tomcat.remoteip.remote-ip-header=X-Forwarded-For",
                 "--server.tomcat.remoteip.internal-proxies=" + internalProxies,

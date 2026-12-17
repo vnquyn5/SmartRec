@@ -57,6 +57,7 @@ import com.example.smartrec.repository.PublicShareLinkRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.security.JwtService;
+import com.example.smartrec.service.MeetingReportPreviewService;
 import com.example.smartrec.service.MinioService;
 import com.example.smartrec.service.impl.MeetingReportExportServiceImpl;
 import com.example.smartrec.service.impl.MeetingServiceImpl;
@@ -71,7 +72,8 @@ import io.jsonwebtoken.security.Keys;
 })
 @Import({SecurityConfig.class, JwtService.class, MeetingReportExportServiceImpl.class,
         ReviewedMeetingReportReader.class, MeetingServiceImpl.class})
-@MockBean({PublicShareLinkRepository.class, FolderRepository.class, MediaFileRepository.class, MinioService.class})
+@MockBean({PublicShareLinkRepository.class, FolderRepository.class, MediaFileRepository.class, MinioService.class,
+        MeetingReportPreviewService.class})
 class ExportReportControllerTest {
     static final String SECRET = "smartrec-export-test-signing-key-for-jwt-only";
     private static final UUID MEETING_ID = UUID.randomUUID();
