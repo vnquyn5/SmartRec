@@ -4,6 +4,7 @@ import { useAuth } from "../../features/auth/AuthProvider";
 import BrandLink from "./BrandLink";
 
 const navItems = [
+  { to: "/dashboard", icon: "dashboard", label: "Tổng quan" },
   { to: "/upload", icon: "upload", label: "Tải lên cuộc họp" },
   { to: "/history", icon: "history", label: "Danh sách cuộc họp" },
   { to: "/governance", icon: "governance", label: "Mức sử dụng AI" },
@@ -12,6 +13,14 @@ const navItems = [
 ];
 
 const icons = {
+  dashboard: (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+      <rect x="2.5" y="2.5" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="11.5" y="2.5" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="2.5" y="11.5" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="11.5" y="11.5" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  ),
   history: (
     <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
       <circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.5" />

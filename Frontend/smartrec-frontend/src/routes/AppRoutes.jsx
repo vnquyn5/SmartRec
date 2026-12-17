@@ -9,6 +9,7 @@ import LoginPage from "../pages/auth/LoginPage";
 
 const RegisterPage = lazy(() => import("../pages/auth/RegisterPage"));
 const ForgotPasswordPage = lazy(() => import("../pages/auth/ForgotPasswordPage"));
+const DashboardPage = lazy(() => import("../pages/dashboard/DashboardPage"));
 const UploadPage = lazy(() => import("../pages/upload/UploadPage"));
 const FileManagerPage = lazy(() => import("../pages/meeting/FileManagerPage"));
 const MeetingDetailPage = lazy(() => import("../pages/meeting/MeetingDetailPage"));
@@ -95,9 +96,9 @@ const AppRoutes = () => {
         />
 
         <Route element={<RequireAuth />}>
-          <Route path="/" element={<Navigate to="/history" replace />} />
-          <Route path="/dashboard" element={<Navigate to="/history" replace />} />
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route element={<DashboardLayout />}>
+            <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/meeting/:id" element={<MeetingDetailPage />} />
             <Route path="/upload" element={<UploadPage />} />
             <Route path="/upload/large" element={<Navigate to="/upload" replace />} />

@@ -143,6 +143,7 @@ services:
       SPRING_JPA_HIBERNATE_DDL_AUTO: validate
       SPRING_SQL_INIT_MODE: never
       SERVER_FORWARD_HEADERS_STRATEGY: framework
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       MANAGEMENT_ENDPOINT_HEALTH_SHOW_COMPONENTS: never
       MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: never
       LOGGING_LEVEL_ORG_HIBERNATE_SQL: INFO
@@ -197,7 +198,7 @@ services:
         VITE_WS_URL: https://${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN}/ws-stomp
         VITE_APP_ENV: production
         VITE_API_TIMEOUT_MS: "50000"
-        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     restart: unless-stopped
     mem_limit: 128m
     cpus: 0.1

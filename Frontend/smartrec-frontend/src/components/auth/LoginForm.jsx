@@ -211,24 +211,28 @@ const LoginForm = () => {
   return (
     <form className="auth-form login-form" onSubmit={handleSubmit} noValidate>
       <ErrorMessage message={formError} />
-      <div className="google-button-wrap" aria-busy={googleLoading || loading}>
-        <div className="google-button-visual" aria-hidden="true">
-          <GoogleIcon />
-          <span>Continue with Google</span>
-        </div>
-        <div
-          ref={googleButtonRef}
-          className="google-gis-button"
-          aria-label="Continue with Google"
-        />
-        {googleLoading && (
-          <span className="google-login-loading">Đang xử lý...</span>
-        )}
-      </div>
+      {googleClientId && (
+        <>
+          <div className="google-button-wrap" aria-busy={googleLoading || loading}>
+            <div className="google-button-visual" aria-hidden="true">
+              <GoogleIcon />
+              <span>Continue with Google</span>
+            </div>
+            <div
+              ref={googleButtonRef}
+              className="google-gis-button"
+              aria-label="Continue with Google"
+            />
+            {googleLoading && (
+              <span className="google-login-loading">Đang xử lý...</span>
+            )}
+          </div>
 
-      <div className="auth-divider">
-        <span>OR</span>
-      </div>
+          <div className="auth-divider">
+            <span>OR</span>
+          </div>
+        </>
+      )}
 
       <Input
         id="login-email"
