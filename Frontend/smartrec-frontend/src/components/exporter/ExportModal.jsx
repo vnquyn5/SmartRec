@@ -56,6 +56,7 @@ export default function ExportModal({
   initialFormat = 'docx',
   onExported,
   hasUnsavedReviewChanges = false,
+  serverBacked = false,
 }) {
   const [mode, setMode] = useState(initialMode);
   const [config, setConfig] = useState(() => ({
@@ -225,6 +226,8 @@ export default function ExportModal({
               defaultAuthorName={defaultAuthorName}
               initialFormat={config.format}
               onExported={onExported}
+              serverBacked={serverBacked}
+              hasUnsavedReviewChanges={hasUnsavedReviewChanges}
             />
           </div>
         ) : (

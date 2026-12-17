@@ -107,7 +107,6 @@ public class SecurityConfig {
                 .requestMatchers("/upload/resume").authenticated()
                 .requestMatchers("/upload/cancel").authenticated()
                 .requestMatchers("/jobs", "/jobs/**").authenticated()
-                .requestMatchers("/api/user/me","/api/user/change-password").permitAll()
                 .anyRequest().authenticated()
             )
             // Giới hạn preflight riêng trước CORS; request thường vẫn qua quota trước JWT và authorization.

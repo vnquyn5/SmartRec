@@ -54,34 +54,45 @@ export function evaluatePasscodeStrength(code) {
 }
 
 /**
- * Chuẩn hóa đối tượng ShareLink
- * @param {Object} raw Dữ liệu thô từ backend hoặc mock
+ * Chuẩn hóa metadata theo PublicShareLinkController.
+ * Token chỉ có trong response tạo mới; Backend không trả token cho danh sách.
+ * @param {Object} raw Dữ liệu từ Backend
  * @param {string} meetingId ID cuộc họp
  * @returns {Object|null}
  */
 export function normalizeShareLink(raw, meetingId) {
   if (!raw || typeof raw !== "object") return null;
 
-  const id = raw.id || `lnk_${Math.random().toString(36).substring(2, 9)}`;
-  const token = raw.token || `tok_${Math.random().toString(36).substring(2, 12)}`;
-  const targetMeetingId = raw.meetingId || meetingId;
+  const item = raw.shareLink && typeof raw.shareLink === "object" ? raw.shareLink : raw;
+  const id = item.id;
+  const targetMeetingId = item.meetingId || meetingId;
+  if (!id || !targetMeetingId) return null;
+  const token = raw.token || item.token || null;
 
   // Tính toán hạn dùng
-  const now = new Date();
-  const expiresAt = raw.expiresAt ? new Date(raw.expiresAt).toISOString() : null;
-  const isExpired = expiresAt ? new Date(expiresAt) < now : false;
-  const isRevoked = Boolean(raw.isRevoked || raw.revoked);
+  const expiresDate = item.expiresAt ? new Date(item.expiresAt) : null;
+  const expiresAt = expiresDate && !Number.isNaN(expiresDate.getTime())
+    ? expiresDate.toISOString()
+    : null;
+  const isExpired = expiresAt ? expiresDate < new Date() : false;
+  const isRevoked = item.status === SHARE_LINK_STATUS.REVOKED
+    || Boolean(item.revokedAt || item.isRevoked || item.revoked);
 
-  let status = SHARE_LINK_STATUS.ACTIVE;
+  let status = item.status === SHARE_LINK_STATUS.REVOKED
+    ? SHARE_LINK_STATUS.REVOKED
+    : SHARE_LINK_STATUS.ACTIVE;
   if (isRevoked) {
     status = SHARE_LINK_STATUS.REVOKED;
   } else if (isExpired) {
     status = SHARE_LINK_STATUS.EXPIRED;
   }
 
-  const scope = raw.scope === SHARE_SCOPE.ALLOW_DOWNLOAD ? SHARE_SCOPE.ALLOW_DOWNLOAD : SHARE_SCOPE.VIEW_ONLY;
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://smartrec.app";
-  const shareUrl = raw.shareUrl || `${origin}/shared/meeting/${targetMeetingId}?token=${token}`;
+  // Current Backend contract exposes read-only public metadata and no download scope.
+  const scope = item.scope === SHARE_SCOPE.ALLOW_DOWNLOAD ? SHARE_SCOPE.ALLOW_DOWNLOAD : SHARE_SCOPE.VIEW_ONLY;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const shareUrl = token && origin
+    ? `${origin}/shared/meeting/${encodeURIComponent(targetMeetingId)}?token=${encodeURIComponent(token)}`
+    : null;
 
   return {
     id,
@@ -90,12 +101,14 @@ export function normalizeShareLink(raw, meetingId) {
     shareUrl,
     scope,
     scopeLabel: SHARE_SCOPE_LABELS[scope],
-    createdAt: raw.createdAt ? new Date(raw.createdAt).toISOString() : now.toISOString(),
+    createdAt: item.createdAt || null,
     expiresAt,
     isExpired,
     isRevoked,
     status,
-    accessCount: Number(raw.accessCount) || 0,
-    hasPasscode: Boolean(raw.hasPasscode),
+    accessCount: item.accessCount != null && Number.isFinite(Number(item.accessCount))
+      ? Number(item.accessCount)
+      : null,
+    hasPasscode: Boolean(item.hasPasscode),
   };
 }

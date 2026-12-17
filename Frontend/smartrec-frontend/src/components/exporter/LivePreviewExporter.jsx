@@ -27,6 +27,7 @@ export default function LivePreviewExporter({
   initialFormat,
   onExported,
   serverBacked = false,
+  hasUnsavedReviewChanges = false,
   onServerExport,
 }) {
   const [config, setConfig] = useState(() => ({
@@ -123,6 +124,10 @@ export default function LivePreviewExporter({
 
   const handleServerExport = async (format) => {
     if (!serverBacked || serverExportInFlight.current) return;
+    if (hasUnsavedReviewChanges) {
+      showNotice('Lưu Summary và Action Items lên Backend trước khi xuất. Tệp tải về chỉ chứa review đã lưu.', 'error');
+      return;
+    }
     serverExportInFlight.current = true;
     setServerExporting(true);
     try {

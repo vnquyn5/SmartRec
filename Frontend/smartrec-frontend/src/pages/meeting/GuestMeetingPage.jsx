@@ -1,214 +1,78 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useParams, Link } from "react-router-dom";
-import VideoPlayer from "../../components/meeting/VideoPlayer";
-import MeetingTabs from "../../components/meeting/MeetingTabs";
+import React, { useState, useEffect } from "react";
+import { useParams, useSearchParams, Link } from "react-router-dom";
 import PasscodeVerificationView from "../../components/meeting/PasscodeVerificationView";
-import { api } from "../../lib/http/client";
+import { getPublicShareMetadata, verifyPublicSharePasscode } from "../../services/shareService";
 import { ShareIcon } from "../../components/common/icons";
-
-function formatTimestamp(value) {
-  const seconds = Math.max(0, Number(value) || 0);
-  const wholeSeconds = Math.floor(seconds);
-  const hours = Math.floor(wholeSeconds / 3600);
-  const minutes = Math.floor((wholeSeconds % 3600) / 60);
-  const remainder = wholeSeconds % 60;
-  return hours > 0
-    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
-    : `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
-}
-
-function groupSegments(segments = []) {
-  const grouped = new Map();
-  segments.forEach((segment) => {
-    if (!segment || !Number.isFinite(Number(segment.startTime)) || !Number.isFinite(Number(segment.endTime))) return;
-    const label = segment.speakerLabel || "Speaker";
-    if (!grouped.has(label)) grouped.set(label, []);
-    grouped.get(label).push({
-      startSeconds: Number(segment.startTime),
-      endSeconds: Number(segment.endTime),
-    });
-  });
-  return [...grouped.entries()]
-    .sort(([labelA], [labelB]) => labelA.localeCompare(labelB, undefined, { numeric: true }))
-    .map(([label, times]) => ({
-      id: label,
-      originalLabel: label,
-      name: label,
-      segments: times
-        .sort((a, b) => a.startSeconds - b.startSeconds)
-        .map(({ startSeconds, endSeconds }) => ({
-          startSeconds,
-          endSeconds,
-          start: formatTimestamp(startSeconds),
-          end: formatTimestamp(endSeconds),
-        })),
-    }));
-}
 
 export default function GuestMeetingPage() {
   const { id } = useParams();
-  const mediaRef = useRef(null);
-
-  const [currentTime, setCurrentTime] = useState(0);
+  const [searchParams] = useSearchParams();
+  const shareToken = searchParams.get("token")?.trim() || "";
   const [meeting, setMeeting] = useState(null);
-  const [speakers, setSpeakers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-
   const [isPasscodeRequired, setIsPasscodeRequired] = useState(false);
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [passcodeVerifying, setPasscodeVerifying] = useState(false);
   const [passcodeError, setPasscodeError] = useState("");
 
   useEffect(() => {
-    if (!id) return;
-    const storedPasscode = localStorage.getItem(`meeting_passcode_${id}`);
-    const isVerified = sessionStorage.getItem(`meeting_passcode_verified_${id}`);
-
-    if (storedPasscode) {
-      setIsPasscodeRequired(true);
-      if (isVerified === storedPasscode) {
-        setIsUnlocked(true);
-      } else {
-        setIsUnlocked(false);
-      }
-    } else {
-      setIsPasscodeRequired(false);
-      setIsUnlocked(true);
-    }
-  }, [id]);
-
-  useEffect(() => {
-    if (!id || (!isUnlocked && isPasscodeRequired)) return;
-
-    let isMounted = true;
-    setLoading(true);
+    let active = true;
+    setMeeting(null);
+    setIsUnlocked(false);
+    setIsPasscodeRequired(false);
     setError("");
 
-    const loadData = async () => {
-      try {
-        let meetingData = null;
-        try {
-          const resp = await api.get(`/meetings/${id}`, { skipAuth: true });
-          meetingData = resp?.data || resp;
-        } catch {
-          const publicMeeting = localStorage.getItem(`public_meeting_${id}`);
-          if (publicMeeting) {
-            try {
-              meetingData = JSON.parse(publicMeeting);
-            } catch {}
-          }
-          if (!meetingData) {
-            const cached = localStorage.getItem("smartrec_cached_meetings");
-            if (cached) {
-              try {
-                const list = JSON.parse(cached);
-                meetingData = list.find((m) => m.id === id);
-              } catch {}
-            }
-          }
-        }
-
-        if (!meetingData) {
-          meetingData = {
-            id,
-            title: "Cuộc họp chia sẻ công khai",
-            fileName: "meeting-share.mp4",
-            status: "COMPLETED",
-            mimeType: "video/mp4",
-          };
-        }
-
-        let speakerList = [];
-        try {
-          const spkResp = await api.get(`/meetings/${id}/speakers`, { skipAuth: true });
-          const raw = Array.isArray(spkResp) ? spkResp : spkResp?.data || [];
-          speakerList = groupSegments(raw);
-        } catch {}
-
-        if (speakerList.length === 0) {
-          speakerList = [
-            {
-              id: "Speaker 1",
-              name: "Speaker 1",
-              segments: [
-                { startSeconds: 0, endSeconds: 35.975, start: "00:00", end: "00:35" },
-              ],
-            },
-            {
-              id: "Speaker 2",
-              name: "Speaker 2",
-              segments: [
-                { startSeconds: 35.975, endSeconds: 37.898, start: "00:35", end: "00:37" },
-              ],
-            },
-          ];
-        }
-
-        if (isMounted) {
-          setMeeting(meetingData);
-          setSpeakers(speakerList);
-          setLoading(false);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError("Không thể tải thông tin cuộc họp. Vui lòng thử lại sau.");
-          setLoading(false);
-        }
-      }
-    };
-
-    loadData();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [id, isUnlocked, isPasscodeRequired]);
-
-  const handleVerifyPasscode = (inputCode) => {
-    setPasscodeVerifying(true);
-    setPasscodeError("");
-
-    setTimeout(() => {
-      const stored = localStorage.getItem(`meeting_passcode_${id}`);
-      if (stored && inputCode.trim() === stored.trim()) {
-        sessionStorage.setItem(`meeting_passcode_verified_${id}`, stored.trim());
-        setIsUnlocked(true);
-        setPasscodeVerifying(false);
-      } else {
-        setPasscodeError("Mật mã không đúng. Vui lòng kiểm tra và nhập lại.");
-        setPasscodeVerifying(false);
-      }
-    }, 400);
-  };
-
-  const handleSeekTo = useCallback((timestamp) => {
-    const media = mediaRef.current;
-    let seconds = 0;
-    if (typeof timestamp === "number") {
-      seconds = timestamp;
-    } else if (timestamp) {
-      const parts = String(timestamp).split(":").map((p) => Number(p.trim()) || 0);
-      if (parts.length === 3) seconds = parts[0] * 3600 + parts[1] * 60 + parts[2];
-      else if (parts.length === 2) seconds = parts[0] * 60 + parts[1];
-      else seconds = Number(timestamp) || 0;
+    if (!id || !shareToken) {
+      setError("Liên kết chia sẻ thiếu token hoặc không hợp lệ.");
+      setLoading(false);
+      return () => { active = false; };
     }
 
-    if (!media || !Number.isFinite(seconds) || seconds < 0 || !media.src) return;
+    setLoading(true);
+    getPublicShareMetadata(shareToken)
+      .then((metadata) => {
+        if (!active) return;
+        if (metadata?.meetingId !== id) throw new Error("Liên kết không khớp cuộc họp.");
+        setMeeting(metadata);
+        setIsUnlocked(true);
+      })
+      .catch((requestError) => {
+        if (!active) return;
+        if (requestError?.cause?.response?.status === 404) {
+          // Backend intentionally uses the same response for protected and invalid links.
+          setIsPasscodeRequired(true);
+        } else {
+          setError("Không thể xác minh liên kết chia sẻ. Vui lòng thử lại sau.");
+        }
+      })
+      .finally(() => { if (active) setLoading(false); });
 
+    return () => { active = false; };
+  }, [id, shareToken]);
+
+  const handleVerifyPasscode = async (inputCode) => {
+    if (!shareToken || passcodeVerifying) return;
+    setPasscodeVerifying(true);
+    setPasscodeError("");
     try {
-      if (typeof media.fastSeek === "function") {
-        media.fastSeek(seconds);
-      } else {
-        media.currentTime = seconds;
-      }
-      const playPromise = media.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(() => {});
-      }
-    } catch {}
-  }, []);
+      const grant = await verifyPublicSharePasscode(shareToken, inputCode);
+      const accessToken = grant?.accessToken;
+      if (!accessToken) throw new Error("Backend không cấp guest access token.");
+      const metadata = await getPublicShareMetadata(shareToken, accessToken);
+      if (metadata?.meetingId !== id) throw new Error("Liên kết không khớp cuộc họp.");
+      setMeeting(metadata);
+      setIsUnlocked(true);
+    } catch (requestError) {
+      const status = requestError?.cause?.response?.status;
+      setPasscodeError(status === 429
+        ? "Đã vượt quá số lần thử. Vui lòng đợi trước khi thử lại."
+        : "Mật mã không hợp lệ hoặc liên kết không còn khả dụng.");
+    } finally {
+      setPasscodeVerifying(false);
+    }
+  };
 
   const handleCopyLink = async () => {
     try {
@@ -229,12 +93,7 @@ export default function GuestMeetingPage() {
     );
   }
 
-  const fileName = meeting?.fileName || meeting?.title || "Cuộc họp chia sẻ";
-  const fileType =
-    meeting?.mimeType?.startsWith("audio/") ||
-    /\.(mp3|wav|m4a|flac|ogg)$/i.test(fileName)
-      ? "audio"
-      : "video";
+  const fileName = meeting?.title || "Cuộc họp chia sẻ";
 
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col font-sans select-none">
@@ -319,28 +178,36 @@ export default function GuestMeetingPage() {
             </Link>
           </div>
         ) : (
-          <div className="w-full min-w-0 h-full flex flex-col xl:flex-row gap-5 items-stretch pb-6">
-            <div className="w-full min-w-0 xl:w-[48%] flex flex-col gap-4">
-              <VideoPlayer
-                meetingId={meeting?.id}
-                fileName={fileName}
-                mimeType={meeting?.mimeType}
-                fileType={fileType}
-                mediaRef={mediaRef}
-                onTimeUpdate={setCurrentTime}
-              />
-            </div>
-
-            <div className="w-full min-w-0 xl:w-[52%] flex flex-col min-h-[500px]">
-              <MeetingTabs
-                fileType={fileType}
-                speakers={speakers}
-                currentTime={currentTime}
-                onSeekSegment={handleSeekTo}
-                aiStatus="completed"
-                jobLoading={false}
-              />
-            </div>
+          <div className="w-full min-w-0 max-w-3xl mx-auto pb-6">
+            <section className="rounded-2xl border border-[#1b2640] bg-[#0c1324] p-5 md:p-7 space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <h2 className="text-sm font-bold text-white">Thông tin chia sẻ</h2>
+                <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                  Metadata được Backend xác minh
+                </span>
+              </div>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-[#1b2640] bg-[#090f1d] p-3">
+                  <dt className="text-slate-400">Cuộc họp</dt>
+                  <dd className="mt-1 text-slate-100 font-semibold break-words">{fileName}</dd>
+                </div>
+                <div className="rounded-xl border border-[#1b2640] bg-[#090f1d] p-3">
+                  <dt className="text-slate-400">Trạng thái</dt>
+                  <dd className="mt-1 text-slate-100 font-semibold">{meeting?.status || "Không rõ"}</dd>
+                </div>
+                {meeting?.createdAt && (
+                  <div className="rounded-xl border border-[#1b2640] bg-[#090f1d] p-3 sm:col-span-2">
+                    <dt className="text-slate-400">Ngày tạo</dt>
+                    <dd className="mt-1 text-slate-100 font-semibold">
+                      {new Date(meeting.createdAt).toLocaleString()}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 text-xs text-amber-100/90 leading-relaxed">
+                Backend hiện chỉ cung cấp metadata cho public share. API phát nội dung media, transcript và kết quả AI cho guest chưa có; trang này không dùng dữ liệu mẫu hoặc phiên đăng nhập của chủ sở hữu để giả lập nội dung.
+              </div>
+            </section>
           </div>
         )}
       </main>
