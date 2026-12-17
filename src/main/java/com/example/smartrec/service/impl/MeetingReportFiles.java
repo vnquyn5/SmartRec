@@ -7,6 +7,9 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -20,6 +23,7 @@ import com.example.smartrec.service.impl.ReviewedMeetingReportReader.ReviewedMee
 
 final class MeetingReportFiles {
     private static final String FONT_PATH = "fonts/NotoSans-Regular.ttf";
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private MeetingReportFiles() {}
 
@@ -35,6 +39,28 @@ final class MeetingReportFiles {
                     item.deadlineRaw(), item.dueDate(), item.status());
         }
         return csv.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** PB27 JSON task matrix from the same owner-authorized Review-Save snapshot as the other formats. */
+    static byte[] json(ReviewedMeetingReport report) {
+        Map<String, Object> document = new LinkedHashMap<>();
+        document.put("schemaVersion", "smartrec.reviewed-meeting-report.v1");
+        document.put("meetingId", report.meetingId().toString());
+        document.put("title", report.title());
+        document.put("createdAt", Objects.toString(report.createdAt(), null));
+        document.put("reviewStatus", "REVIEW_CONFIRMED");
+        document.put("executiveSummary", report.executiveSummary());
+        document.put("actionItems", report.actionItems().stream().map(item -> Map.of(
+                "title", item.title(),
+                "assignee", item.assigneeName(),
+                "deadlineRaw", item.deadlineRaw(),
+                "dueDate", item.dueDate(),
+                "status", item.status())).toList());
+        try {
+            return JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(document);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Could not serialize reviewed meeting report", ex);
+        }
     }
 
     private static void csvRow(StringBuilder csv, String... cells) {

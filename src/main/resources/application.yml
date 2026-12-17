@@ -83,13 +83,12 @@ websocket:
   endpoint: /ws
   application-prefix: /app
   broker-prefix: /topic
-  allowed-origins:
-    - http://localhost:3000
-    - http://localhost:5173
 
 app:
   rate-limit:
-    # Hai quota riêng tính theo IP trong mỗi JVM. Request chưa xác minh dùng quota chung 10/phút.
+    # Quota theo IP trong mỗi JVM. GENERAL và CORS preflight là hai bucket độc lập.
+    general-per-minute: ${RATE_LIMIT_GENERAL_PER_MINUTE:25}
+    cors-preflight-per-minute: ${RATE_LIMIT_CORS_PREFLIGHT_PER_MINUTE:25}
     upload-per-minute: ${RATE_LIMIT_UPLOAD_PER_MINUTE:600}
     worker-per-minute: ${RATE_LIMIT_WORKER_PER_MINUTE:300}
   cors:
@@ -126,6 +125,7 @@ smartrec:
     worker-monitor-read-timeout-ms: ${AI_ENGINE_WORKER_MONITOR_READ_TIMEOUT_MS:2000}
     prepare-path: ${AI_ENGINE_PREPARE_PATH:/api/v1/internal/llm/prepare}
     generate-path: ${AI_ENGINE_GENERATE_PATH:/api/v1/internal/llm/generate}
+    custom-task-path: ${AI_ENGINE_CUSTOM_TASK_PATH:/api/v1/internal/llm/custom-task}
     validate-path: ${AI_ENGINE_VALIDATE_PATH:/api/v1/internal/llm/validate}
     reload-path: ${AI_ENGINE_RELOAD_PATH:/api/v1/internal/llm/config/reload}
     prompt-test-path: ${AI_ENGINE_PROMPT_TEST_PATH:/api/v1/internal/llm/prompt/test}

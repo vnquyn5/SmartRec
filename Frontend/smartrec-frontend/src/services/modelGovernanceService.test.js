@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateAiUsage, getGovernanceSnapshotSync } from './modelGovernanceService.js';
+import { aggregateAiUsage, getAiUsageDashboard, getGovernanceSnapshotSync } from './modelGovernanceService.js';
+import { api } from '../lib/http/client.js';
 
 const referenceNowMs = Date.parse('2026-12-10T12:00:00Z');
 
@@ -66,4 +67,25 @@ test('AI usage aggregation sums only telemetry values actually present', () => {
   assert.equal(report.summary.unknownRuntimeJobs, 0);
   assert.equal(report.dailySeries[0].estimatedCost, 0.12);
   assert.equal(report.dailySeries[0].totalTokens, 7);
+});
+
+test('AI Usage fetches the authenticated user-scoped endpoint once without filter query bursts', async () => {
+  const originalGet = api.get;
+  const calls = [];
+  api.get = async (...args) => {
+    calls.push(args);
+    return [{
+      id: 'usage-1', meetingId: 'meeting-1', meetingTitle: 'Planning', taskType: 'SUMMARY',
+      status: 'SUCCESS', createdAt: '2026-12-10T10:00:00Z',
+    }];
+  };
+  try {
+    const report = await getAiUsageDashboard();
+    assert.deepEqual(calls, [['/admin/ai-usage']]);
+    assert.equal(report.logs.length, 1);
+    assert.equal(report.logs[0].status, 'success');
+    assert.equal(report.logs[0].stage, 'SUMMARY');
+  } finally {
+    api.get = originalGet;
+  }
 });

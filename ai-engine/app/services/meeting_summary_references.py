@@ -24,7 +24,7 @@ def _value(item: Any, name: str, default: Any = None) -> Any:
 def _original_ref(item: Any) -> str:
     source_type = _value(item, "source_type")
     source_id = _value(item, "source_id")
-    if source_type not in {"TRANSCRIPT", "SLIDE_OCR"} or source_id is None:
+    if source_type not in {"TRANSCRIPT", "SLIDE_OCR", "SUMMARY"} or source_id is None:
         raise EvidenceReferenceError("unsupported_evidence_source")
     return f"{source_type}:{source_id}"
 

@@ -30,24 +30,34 @@ public final class RateLimitPolicy {
             "/internal/ai-usage", "/internal/artifacts/register", "/meetings/{id}/slides/metadata");
     private static final PathPattern STT_CALLBACK = pattern("/internal/stt/callback");
 
-    static final Quota GENERAL = new Quota(10);
+    // Mức mặc định; Spring inject cấu hình app.rate-limit.general-per-minute vào policy.
+    static final Quota GENERAL = new Quota(25);
+    static final Quota DEFAULT_CORS_PREFLIGHT = new Quota(25);
 
     private final JwtAuthenticationFilter jwtFilter;
     private final SttProperties sttProperties;
     private final String workerToken;
+    private final Quota general;
+    private final Quota corsPreflight;
     private final Quota upload;
     private final Quota worker;
 
     public RateLimitPolicy(JwtAuthenticationFilter jwtFilter, SttProperties sttProperties, String workerToken,
-            int uploadCapacity, int workerCapacity) {
-        if (uploadCapacity < 1 || workerCapacity < 1) {
+            int generalCapacity, int corsPreflightCapacity, int uploadCapacity, int workerCapacity) {
+        if (generalCapacity < 1 || corsPreflightCapacity < 1 || uploadCapacity < 1 || workerCapacity < 1) {
             throw new IllegalArgumentException("Rate limit capacities must be positive");
         }
         this.jwtFilter = jwtFilter;
         this.sttProperties = sttProperties;
         this.workerToken = workerToken;
+        this.general = new Quota(generalCapacity);
+        this.corsPreflight = new Quota(corsPreflightCapacity);
         this.upload = new Quota(uploadCapacity);
         this.worker = new Quota(workerCapacity);
+    }
+
+    Quota corsPreflightQuota() {
+        return corsPreflight;
     }
 
     Quota select(HttpServletRequest request) {
@@ -64,8 +74,8 @@ public final class RateLimitPolicy {
         if (hasWorkerCredential(request.getHeader("X-Internal-Token"), path, post, read)) {
             return worker;
         }
-        // Áp dụng cho OPTIONS, tuyến thông thường và các request không đủ điều kiện dùng quota riêng.
-        return GENERAL;
+        // Áp dụng cho request thường và preflight không hợp lệ/không được phép.
+        return general;
     }
 
     private boolean hasWorkerCredential(String presented, PathContainer path, boolean post, boolean read) {

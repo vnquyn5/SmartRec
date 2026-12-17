@@ -24,7 +24,7 @@ class RateLimitingFilterTest {
     private final TestTimeMeter clock = new TestTimeMeter();
 
     @Test
-    void refillsAllTenTokensAtOneMinuteAndRoundsRetryAfterUp() throws Exception {
+    void refillsAllTwentyFiveTokensAtOneMinuteAndRoundsRetryAfterUp() throws Exception {
         RateLimitingFilter filter = filter(2);
         exhaust(filter, CLIENT_A);
 
@@ -70,7 +70,7 @@ class RateLimitingFilterTest {
     }
 
     @Test
-    void concurrentRequestsFromOneIpConsumeOnlyTenTokens() throws Exception {
+    void concurrentRequestsFromOneIpConsumeOnlyTwentyFiveTokens() throws Exception {
         RateLimitingFilter filter = filter(2);
         var pool = Executors.newFixedThreadPool(8);
         try {
@@ -84,7 +84,7 @@ class RateLimitingFilterTest {
                     allowed++;
                 }
             }
-            assertThat(allowed).isEqualTo(10);
+            assertThat(allowed).isEqualTo(25);
         } finally {
             pool.shutdownNow();
         }
@@ -96,7 +96,7 @@ class RateLimitingFilterTest {
     }
 
     private void exhaust(RateLimitingFilter filter, String ip) throws Exception {
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 25; i++) {
             assertThat(request(filter, ip).getStatus()).isEqualTo(200);
         }
     }

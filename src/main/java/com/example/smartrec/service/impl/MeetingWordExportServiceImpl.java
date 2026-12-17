@@ -8,9 +8,11 @@ import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import com.example.smartrec.model.dto.WordExportRequest;
+import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.service.MeetingService.MeetingDownloadFile;
 import com.example.smartrec.service.MeetingWordExportService;
 import com.example.smartrec.service.WordExporterService;
@@ -32,6 +34,15 @@ public class MeetingWordExportServiceImpl implements MeetingWordExportService {
 
     @Override
     public MeetingDownloadFile exportWord(UUID meetingId) {
+        return exportWord(meetingId, null);
+    }
+
+    @Override
+    public MeetingDownloadFile exportWord(UUID meetingId, String confirmedDraft) {
+        if (confirmedDraft != null && (confirmedDraft.isBlank() || confirmedDraft.length() > 12000)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "CUSTOM_REPORT_CONTENT_INVALID",
+                    "Nội dung báo cáo đã xác nhận không hợp lệ");
+        }
         // Dùng bộ đọc review chung với PDF và CSV, giữ tiền tố mã lỗi riêng của Word.
         var report = reportReader.read(meetingId, "MEETING_WORD_EXPORT");
         String tasks = report.actionItems().stream()
@@ -43,7 +54,7 @@ public class MeetingWordExportServiceImpl implements MeetingWordExportService {
                 "{{MEETING_TITLE}}", report.title(),
                 "{{MEETING_ID}}", meetingId.toString(),
                 "{{MEETING_CREATED_AT}}", Objects.toString(report.createdAt(), ""),
-                "{{APPROVED_SUMMARY}}", report.executiveSummary(),
+                "{{APPROVED_SUMMARY}}", confirmedDraft == null ? report.executiveSummary() : confirmedDraft,
                 "{{APPROVED_ACTION_ITEMS}}", tasks);
 
         byte[] content = wordExporterService.exportWord(new WordExportRequest(template, values)).content();

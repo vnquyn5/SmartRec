@@ -62,6 +62,7 @@ import org.springframework.web.filter.CorsFilter;
         "app.cors.allowed-origins=" + RateLimitingSecurityTest.ORIGIN,
         "jwt.secret=" + RateLimitingSecurityTest.TEST_SIGNING_KEY,
         "smartrec.internal-token=" + RateLimitingSecurityTest.TEST_WORKER_TOKEN,
+        "app.rate-limit.general-per-minute=25",
         "app.rate-limit.upload-per-minute=12", "app.rate-limit.worker-per-minute=12"
 })
 @Import({SecurityConfig.class, JwtService.class})
@@ -93,9 +94,21 @@ class RateLimitingSecurityTest {
     }
 
     @Test
+    void onlyStatusOnlyLivenessAndReadinessProbesAreAnonymous() throws Exception {
+        mvc.perform(get("/actuator/health/liveness").with(ip("192.0.2.5")))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/actuator/health/readiness").with(ip("192.0.2.6")))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/actuator/health").with(ip("192.0.2.7")))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/actuator/health/readiness").with(ip("192.0.2.8")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void capsPublicLoginAndIgnoresChangingForwardedHeadersFromDirectClients() throws Exception {
         when(authService.login(any())).thenReturn(LoginResponse.builder().email(EMAIL).build());
-        for (int i = 1; i <= 10; i++) {
+        for (int i = 1; i <= 25; i++) {
             mvc.perform(post("/api/auth/login").with(ip("192.0.2.10"))
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("""
@@ -122,7 +135,7 @@ class RateLimitingSecurityTest {
                 .andExpect(jsonPath("$.trace").doesNotExist())
                 .andExpect(jsonPath("$.exception").doesNotExist())
                 .andExpect(jsonPath("$.path").doesNotExist());
-        verify(authService, times(10)).login(any());
+        verify(authService, times(25)).login(any());
 
         mvc.perform(post("/api/auth/register").with(ip("192.0.2.11"))
                         .header("X-Forwarded-For", "192.0.2.10")
@@ -137,24 +150,64 @@ class RateLimitingSecurityTest {
     }
 
     @Test
-    void countsCorsPreflightsAndAuthenticationAndAuthorizationDenialsInOneQuota() throws Exception {
+    void allowedCorsPreflightsUseSeparateBoundedQuotaWithoutDrainingGeneral() throws Exception {
         String ip = "192.0.2.20";
-        mvc.perform(get("/upload/status").with(ip(ip))).andExpect(status().isForbidden());
-        mvc.perform(get("/upload/status").with(ip(ip)).header(HttpHeaders.AUTHORIZATION, "Bearer malformed"))
-                .andExpect(status().isUnauthorized());
-        for (int i = 0; i < 8; i++) {
-            mvc.perform(options("/upload/chunk").with(ip(ip))
+        for (int i = 0; i < 25; i++) {
+            mvc.perform(options("/api/user/me").with(ip(ip))
                             .header(HttpHeaders.ORIGIN, ORIGIN)
-                            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+                            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization,x-request-id"))
                     .andExpect(status().isOk())
                     .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN))
+                    .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, containsString("GET")))
+                    .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, containsString("x-request-id")))
                     .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_MAX_AGE, "60"));
         }
-        mvc.perform(options("/upload/chunk").with(ip(ip))
+        mvc.perform(options("/api/user/me").with(ip(ip))
                         .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization,x-request-id"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, containsString("Retry-After")));
+
+        // Valid preflights and ordinary requests use independent 25/minute buckets.
+        for (int i = 0; i < 25; i++) {
+            mvc.perform(get("/upload/status").with(ip(ip))).andExpect(status().isForbidden());
+        }
+        mvc.perform(get("/upload/status").with(ip(ip)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+    }
+
+    @Test
+    void disallowedCorsPreflightDoesNotUseDedicatedQuota() throws Exception {
+        String ip = "192.0.2.21";
+        for (int i = 0; i < 25; i++) {
+            mvc.perform(get("/upload/status").with(ip(ip))).andExpect(status().isForbidden());
+        }
+
+        mvc.perform(options("/upload/chunk").with(ip(ip))
+                        .header(HttpHeaders.ORIGIN, "https://not-allowed.example.test")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
-                .andExpect(status().isTooManyRequests());
-        mvc.perform(get("/upload/status").with(ip(ip))).andExpect(status().isTooManyRequests());
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+
+    @Test
+    void authenticationAndAuthorizationErrorsKeepCorsHeaders() throws Exception {
+        String ip = "192.0.2.22";
+        mvc.perform(get("/upload/status").with(ip(ip)).header(HttpHeaders.ORIGIN, ORIGIN))
+                .andExpect(status().isForbidden())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN));
+
+        mvc.perform(get("/upload/status").with(ip(ip))
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer malformed"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN));
     }
 
     @Test
@@ -165,7 +218,7 @@ class RateLimitingSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value(EMAIL));
 
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 25; i++) {
             mvc.perform(post("/upload/init").with(ip("192.0.2.31")).header(HttpHeaders.AUTHORIZATION, "Bearer malformed"))
                     .andExpect(status().isUnauthorized());
         }
@@ -195,7 +248,7 @@ class RateLimitingSecurityTest {
         String heartbeat = job + "/heartbeat";
         String callback = job + "/callback";
         String ip = "192.0.2.40";
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 25; i++) {
             mvc.perform(post(heartbeat).with(ip(ip)).header("X-Execution-Id", executionId)
                             .header("X-Internal-Token", "invalid-test-token"))
                     .andExpect(status().isUnauthorized());

@@ -21,6 +21,7 @@ import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
@@ -32,6 +33,26 @@ import com.example.smartrec.service.impl.WordExporterServiceImpl;
 
 class WordExporterServiceTest {
     private final WordExporterService exporter = new WordExporterServiceImpl();
+
+    @Test
+    void bundledDefaultMeetingTemplateIsAValidDocxWithTheCompletePlaceholderContract() throws IOException {
+        var resource = new ClassPathResource("templates/meeting-report.docx");
+        assertThat(resource.exists()).isTrue();
+        var output = exporter.exportWord(new WordExportRequest(resource, Map.of(
+                "{{MEETING_TITLE}}", "Planning Review",
+                "{{MEETING_ID}}", "meeting-fixture-1",
+                "{{MEETING_CREATED_AT}}", "2026-11-25T09:30:00Z",
+                "{{APPROVED_SUMMARY}}", "Reviewed summary fixture",
+                "{{APPROVED_ACTION_ITEMS}}", "- Reviewed task fixture")));
+
+        try (XWPFDocument document = read(output.content())) {
+            String text = document.getParagraphs().stream().map(XWPFParagraph::getText)
+                    .collect(java.util.stream.Collectors.joining("\n"));
+            assertThat(text).contains("Planning Review", "meeting-fixture-1", "2026-11-25T09:30:00Z",
+                    "Reviewed summary fixture", "- Reviewed task fixture");
+            assertThat(text).doesNotContain("{{MEETING_", "{{APPROVED_");
+        }
+    }
 
     @Test
     void rendersSplitTokensInStyledRunsTableHeaderAndFooter() throws IOException {

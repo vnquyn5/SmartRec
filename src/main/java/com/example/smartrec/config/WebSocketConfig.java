@@ -1,5 +1,6 @@
 package com.example.smartrec.config;
 
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.ChannelRegistration;
@@ -31,13 +32,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Value("${websocket.endpoint:/ws}")
     private String endpoint;
 
-    /** Origin frontend thứ nhất được phép mở handshake. */
-    @Value("${websocket.allowed-origins[0]:http://localhost:3000}")
-    private String origin1;
-
-    /** Origin frontend thứ hai được phép mở handshake. */
-    @Value("${websocket.allowed-origins[1]:http://localhost:5173}")
-    private String origin2;
+    /** Dùng cùng allow-list REST để HTTP và WebSocket có chính sách origin nhất quán. */
+    @Value("${app.cors.allowed-origins}")
+    private List<String> allowedOrigins;
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry config) {
@@ -51,9 +48,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
-        // Endpoint HTTP để bắt đầu WebSocket; các origin lấy từ cấu hình app thay vì hard-code ở đây.
+        // Endpoint HTTP để bắt đầu WebSocket; dùng đúng allow-list REST, không mở wildcard.
         registry.addEndpoint(endpoint)
-                .setAllowedOriginPatterns(origin1, origin2);
+                .setAllowedOrigins(allowedOrigins.toArray(String[]::new));
     }
 
     @Override

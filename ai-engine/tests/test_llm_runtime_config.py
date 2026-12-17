@@ -1,11 +1,23 @@
 import pytest
+from unittest.mock import patch
 
+from app.core.config import settings
 from app.services.llm_runtime_config import (
     AtomicLLMRuntimeConfig,
+    RedisRuntimeConfigStore,
     RuntimeConfigError,
     RuntimeConfigStoreError,
     configuration_version_for,
 )
+
+
+def test_redis_runtime_store_uses_configured_password(monkeypatch):
+    monkeypatch.setattr(settings, "redis_password", "test-only-redis-password")
+
+    with patch("redis.Redis") as redis_client:
+        RedisRuntimeConfigStore()._redis()
+
+    assert redis_client.call_args.kwargs["password"] == "test-only-redis-password"
 
 
 class SharedStoreFixture:

@@ -14,9 +14,7 @@ const FileManagerPage = lazy(() => import("../pages/meeting/FileManagerPage"));
 const MeetingDetailPage = lazy(() => import("../pages/meeting/MeetingDetailPage"));
 const GuestMeetingPage = lazy(() => import("../pages/meeting/GuestMeetingPage"));
 const TrashPage = lazy(() => import("../pages/trash/TrashPage"));
-const WorkspacePage = lazy(() => import("../pages/workspace/WorkspacePage"));
 const ModelGovernancePage = lazy(() => import("../pages/governance/ModelGovernancePage"));
-const StorageAdminPage = lazy(() => import("../pages/storage/StorageAdminPage"));
 const DocumentExportPage = lazy(() => import("../pages/export/DocumentExportPage"));
 const ProfilePage = lazy(() => import("../pages/auth/ProfilePage"));
 
@@ -39,7 +37,7 @@ function RouteLoadingFallback() {
     >
       <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl border border-[#1b2640] bg-[#0c1324] text-slate-300 shadow-sm">
         <span className="w-2 h-2 rounded-full bg-[#38bdf8] animate-ping" />
-        <span>Đang tải không gian làm việc...</span>
+        <span>Đang tải trang...</span>
       </div>
     </div>
   );
@@ -104,9 +102,9 @@ const AppRoutes = () => {
             <Route path="/upload" element={<UploadPage />} />
             <Route path="/upload/large" element={<Navigate to="/upload" replace />} />
             <Route path="/history" element={<FileManagerPage />} />
-            <Route path="/workspace" element={<WorkspacePage />} />
+            <Route path="/workspace" element={<Navigate to="/history" replace />} />
             <Route path="/governance" element={<ModelGovernancePage />} />
-            <Route path="/admin/storage" element={<StorageAdminPage />} />
+            <Route path="/admin/storage" element={<Navigate to="/history" replace />} />
             <Route path="/export" element={<DocumentExportPage />} />
             <Route path="/trash" element={<TrashPage />} />
           </Route>

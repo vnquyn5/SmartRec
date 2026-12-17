@@ -171,4 +171,46 @@ public final class InternalLLMContracts {
             boolean valid,
             String failureCode,
             JsonNode result) {}
+
+    /** Dedicated internal contract; user-authored request text never controls the trusted system prompt. */
+    public record CustomTaskRequest(
+            String contractVersion,
+            UUID requestId,
+            UUID jobId,
+            UUID meetingId,
+            String taskType,
+            String userPrompt,
+            List<CustomTaskEvidence> evidence,
+            List<TemplateFieldCandidate> templateFields,
+            String modelConfigVersion,
+            String modelIdentifier) {}
+
+    public record CustomTaskEvidence(
+            String sourceType,
+            UUID sourceId,
+            UUID speakerId,
+            Long startTimeMs,
+            Long endTimeMs,
+            String text) {}
+
+    public record TemplateFieldCandidate(
+            String fieldId,
+            String label,
+            String location,
+            String fieldType,
+            String section) {}
+
+    public record CustomTaskResponse(
+            String contractVersion,
+            UUID requestId,
+            UUID jobId,
+            UUID meetingId,
+            String taskType,
+            String provider,
+            String modelIdentifier,
+            String modelConfigVersion,
+            String status,
+            JsonNode result,
+            TokenMetadata tokenMetadata,
+            Long processingTimeMs) {}
 }

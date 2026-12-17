@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ExportControlsSidebar from './ExportControlsSidebar';
 import DocumentA4Preview from './DocumentA4Preview';
 import {
@@ -14,6 +14,7 @@ import {
   DEFAULT_WORD_OPTIONS,
   downloadDocxFile,
 } from '../../services/docxGeneratorService';
+import { downloadMeetingExport } from '../../services/meetingExportService.js';
 
 export default function LivePreviewExporter({
   meeting,
@@ -25,22 +26,29 @@ export default function LivePreviewExporter({
   defaultAuthorName = '',
   initialFormat,
   onExported,
+  serverBacked = false,
+  onServerExport,
 }) {
   const [config, setConfig] = useState(() => ({
     ...DEFAULT_EXPORT_CONFIG,
-    ...(initialFormat ? { format: initialFormat } : {}),
+    ...(initialFormat || serverBacked ? { format: initialFormat || 'pdf' } : {}),
+    ...(serverBacked ? { sections: { metadata: true, summary: true, tasks: true, ocr: false, transcript: false } } : {}),
     authorName: defaultAuthorName,
   }));
   const [wordOptions, setWordOptions] = useState(DEFAULT_WORD_OPTIONS);
   const [notice, setNotice] = useState('');
+  const [noticeType, setNoticeType] = useState('success');
+  const [serverExporting, setServerExporting] = useState(false);
+  const serverExportInFlight = useRef(false);
 
   useEffect(() => {
     if (!defaultAuthorName) return;
     setConfig((prev) => (prev.authorName ? prev : { ...prev, authorName: defaultAuthorName }));
   }, [defaultAuthorName]);
 
-  const showNotice = (msg) => {
+  const showNotice = (msg, type = 'success') => {
     setNotice(msg);
+    setNoticeType(type);
     setTimeout(() => {
       setNotice((prev) => (prev === msg ? '' : prev));
     }, 3000);
@@ -113,8 +121,30 @@ export default function LivePreviewExporter({
     }
   };
 
-  const handleDownload = () => {
+  const handleServerExport = async (format) => {
+    if (!serverBacked || serverExportInFlight.current) return;
+    serverExportInFlight.current = true;
+    setServerExporting(true);
+    try {
+      const result = onServerExport
+        ? await onServerExport(format)
+        : await downloadMeetingExport(meeting?.id, format);
+      showNotice(`Backend đã tạo và tải ${result.fileName}.`);
+      onExported?.(result);
+    } catch (error) {
+      showNotice(error?.message || 'Không thể xuất báo cáo đã lưu từ Backend.', 'error');
+    } finally {
+      serverExportInFlight.current = false;
+      setServerExporting(false);
+    }
+  };
+
+  const handleDownload = async () => {
     if (!hasSelectedSections) return;
+    if (serverBacked) {
+      await handleServerExport(config.format);
+      return;
+    }
     if (config.format === 'docx') {
       handleDownloadDocx(docModel, wordOptions);
       return;
@@ -144,30 +174,32 @@ export default function LivePreviewExporter({
             </span>
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            Xem trước trực tiếp thời gian thực — thay đổi tùy chọn bên trái sẽ cập nhật ngay trên bản xem trước.
+            {serverBacked
+              ? 'Xem trước nội dung Review đã lưu. Tệp tải về được tạo từ mẫu chuẩn của Backend.'
+              : 'Xem trước trực tiếp thời gian thực — thay đổi tùy chọn bên trái sẽ cập nhật ngay trên bản xem trước.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
+          {!serverBacked && <button
             type="button"
             disabled={!hasSelectedSections}
             onClick={handleCopyMarkdown}
             className="px-3 py-1.5 rounded-xl border border-[#233357] bg-[#090f1d] hover:bg-[#13203d] text-xs font-semibold text-slate-200 disabled:opacity-40 transition"
           >
             Copy Markdown
-          </button>
-          <button
+          </button>}
+          {!serverBacked && <button
             type="button"
             disabled={!hasSelectedSections}
             onClick={handlePrintPdf}
             className="px-3 py-1.5 rounded-xl border border-[#233357] bg-[#090f1d] hover:bg-[#13203d] text-xs font-semibold text-[#38bdf8] disabled:opacity-40 transition"
           >
             In / Lưu PDF
-          </button>
+          </button>}
           <button
             type="button"
-            disabled={!hasSelectedSections}
+            disabled={!hasSelectedSections || serverExporting}
             onClick={handleDownload}
             className="px-4 py-1.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-xs font-semibold text-white shadow-sm disabled:opacity-40 transition"
           >
@@ -178,8 +210,10 @@ export default function LivePreviewExporter({
 
       {notice && (
         <div
-          role="status"
-          className="px-4 py-2 rounded-xl border border-emerald-500/40 bg-emerald-950/35 text-xs text-emerald-300"
+          role={noticeType === 'error' ? 'alert' : 'status'}
+          className={`px-4 py-2 rounded-xl border text-xs ${noticeType === 'error'
+            ? 'border-rose-500/40 bg-rose-950/30 text-rose-300'
+            : 'border-emerald-500/40 bg-emerald-950/35 text-emerald-300'}`}
         >
           {notice}
         </div>
@@ -194,6 +228,9 @@ export default function LivePreviewExporter({
             onSelectTemplate={handleSelectTemplate}
             onUpdateConfig={handleUpdateConfig}
             onToggleSection={handleToggleSection}
+            allowedFormats={serverBacked ? ['docx', 'pdf', 'csv', 'json'] : undefined}
+            allowedSections={serverBacked ? ['metadata', 'summary', 'tasks'] : undefined}
+            serverBacked={serverBacked}
           />
         </div>
         <div className="lg:col-span-8 min-w-0">
@@ -202,7 +239,8 @@ export default function LivePreviewExporter({
             config={config}
             wordOptions={wordOptions}
             onWordOptionsChange={setWordOptions}
-            onDownloadDocx={handleDownloadDocx}
+            onDownloadDocx={serverBacked ? () => handleServerExport('docx') : handleDownloadDocx}
+            serverBacked={serverBacked}
           />
         </div>
       </div>

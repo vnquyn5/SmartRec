@@ -8,10 +8,15 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.repository.query.Param;
 
 import com.example.smartrec.entity.ObjectRegistry;
+import com.example.smartrec.enums.ArtifactType;
+import com.example.smartrec.enums.ObjectState;
 
 import jakarta.persistence.LockModeType;
 
 public interface ObjectRegistryRepository extends JpaRepository<ObjectRegistry, UUID> {
+    java.util.List<ObjectRegistry> findTop100ByOwnerIdAndArtifactTypeAndStateOrderByCreatedAtDesc(
+            UUID ownerId, ArtifactType artifactType, ObjectState state);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<ObjectRegistry> findByArtifactIntentKey(@Param("artifactIntentKey") String artifactIntentKey);
 

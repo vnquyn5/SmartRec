@@ -479,8 +479,10 @@ export function aggregateAiUsage(
   };
 }
 
-export async function getAiUsageDashboard(filters = {}) {
-  const response = await httpClient.get('/admin/ai-usage', { params: filters });
+export async function getAiUsageDashboard() {
+  // This user-facing endpoint returns only the authenticated user's workspace records;
+  // filters are applied locally so typing or changing ranges does not burst the API.
+  const response = await httpClient.get('/admin/ai-usage');
   const entries = Array.isArray(response) ? response : response?.logs;
   if (!Array.isArray(entries)) throw new Error('Backend AI Usage trả về contract không hợp lệ.');
   const runtimeFor = (provider) => {
@@ -499,7 +501,7 @@ export async function getAiUsageDashboard(filters = {}) {
     estimatedCost: entry.estimatedCost == null ? null : Number(entry.estimatedCost),
   }));
   return {
-    ...aggregateAiUsage(rawLogs, filters),
+    ...aggregateAiUsage(rawLogs, { range: 'all' }),
     availableModels: Array.from(new Set(rawLogs.map((l) => l.modelName).filter(Boolean))),
     source: 'api',
   };

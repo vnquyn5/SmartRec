@@ -14,14 +14,18 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Function;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.ServerHttpResponse;
+import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.CorsUtils;
 import org.springframework.web.cors.DefaultCorsProcessor;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -40,6 +44,7 @@ public final class RateLimitingFilter extends OncePerRequestFilter {
     private final ObjectMapper objectMapper;
     private final CorsConfigurationSource corsConfigurationSource;
     private final Function<HttpServletRequest, RateLimitPolicy.Quota> selectQuota;
+    private final RateLimitPolicy.Quota corsPreflightQuota;
     private final TimeMeter timeMeter;
     private final int maxBuckets;
     // Tham số true xếp bucket ít được truy cập gần đây nhất ở đầu bảng.
@@ -54,15 +59,24 @@ public final class RateLimitingFilter extends OncePerRequestFilter {
 
     public RateLimitingFilter(ObjectMapper objectMapper, CorsConfigurationSource corsConfigurationSource,
             RateLimitPolicy policy) {
-        this(objectMapper, corsConfigurationSource, policy::select, TimeMeter.SYSTEM_NANOTIME, MAX_BUCKETS);
+        this(objectMapper, corsConfigurationSource, policy::select, policy.corsPreflightQuota(),
+                TimeMeter.SYSTEM_NANOTIME, MAX_BUCKETS);
     }
 
     // Cho test điều khiển thời gian nạp token và số bucket mà không phải chờ đồng hồ thật.
     RateLimitingFilter(ObjectMapper objectMapper, CorsConfigurationSource corsConfigurationSource,
             Function<HttpServletRequest, RateLimitPolicy.Quota> selectQuota, TimeMeter timeMeter, int maxBuckets) {
+        this(objectMapper, corsConfigurationSource, selectQuota, RateLimitPolicy.DEFAULT_CORS_PREFLIGHT,
+                timeMeter, maxBuckets);
+    }
+
+    RateLimitingFilter(ObjectMapper objectMapper, CorsConfigurationSource corsConfigurationSource,
+            Function<HttpServletRequest, RateLimitPolicy.Quota> selectQuota,
+            RateLimitPolicy.Quota corsPreflightQuota, TimeMeter timeMeter, int maxBuckets) {
         this.objectMapper = objectMapper;
         this.corsConfigurationSource = corsConfigurationSource;
         this.selectQuota = selectQuota;
+        this.corsPreflightQuota = corsPreflightQuota;
         this.timeMeter = timeMeter;
         this.maxBuckets = maxBuckets;
     }
@@ -70,8 +84,9 @@ public final class RateLimitingFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        // Chọn nhóm quota trước khi tìm bucket để các nhóm trên cùng IP có bộ đếm riêng.
-        ConsumptionProbe probe = consume(new BucketKey(clientIp(request), selectQuota.apply(request)));
+        // Chỉ preflight được CORS cho phép mới dùng bucket riêng; request thường và preflight sai vẫn dùng policy.
+        var quota = isAllowedCorsPreflight(request) ? corsPreflightQuota : selectQuota.apply(request);
+        ConsumptionProbe probe = consume(new BucketKey(clientIp(request), quota));
         if (probe == null) {
             writeError(request, response, HttpStatus.SERVICE_UNAVAILABLE, "Vui lòng thử lại sau.");
         } else if (probe.isConsumed()) {
@@ -83,6 +98,30 @@ public final class RateLimitingFilter extends OncePerRequestFilter {
             writeError(request, response, HttpStatus.TOO_MANY_REQUESTS,
                     "Bạn đã vượt quá giới hạn request. Vui lòng thử lại sau.");
         }
+    }
+
+    private boolean isAllowedCorsPreflight(HttpServletRequest request) {
+        if (!CorsUtils.isPreFlightRequest(request) || corsConfigurationSource == null) {
+            return false;
+        }
+        HttpMethod requestedMethod;
+        try {
+            requestedMethod = HttpMethod.valueOf(request.getHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD));
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return false;
+        }
+        CorsConfiguration configuration = corsConfigurationSource.getCorsConfiguration(request);
+        if (configuration == null
+                || configuration.checkOrigin(request.getHeader(HttpHeaders.ORIGIN)) == null
+                || configuration.checkHttpMethod(requestedMethod) == null) {
+            return false;
+        }
+
+        String requestedHeaders = request.getHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS);
+        List<String> headers = requestedHeaders == null || requestedHeaders.isBlank()
+                ? List.of()
+                : Arrays.stream(requestedHeaders.split(",")).map(String::trim).filter(value -> !value.isEmpty()).toList();
+        return configuration.checkHeaders(headers) != null;
     }
 
     private static String clientIp(HttpServletRequest request) {

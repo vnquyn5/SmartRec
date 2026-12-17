@@ -6,9 +6,7 @@ import BrandLink from "./BrandLink";
 const navItems = [
   { to: "/upload", icon: "upload", label: "Tải lên cuộc họp" },
   { to: "/history", icon: "history", label: "Danh sách cuộc họp" },
-  { to: "/workspace", icon: "workspace", label: "Không gian cuộc họp" },
-  { to: "/governance", icon: "governance", label: "Quản trị AI & Usage" },
-  { to: "/admin/storage", icon: "storage", label: "Quản trị Storage" },
+  { to: "/governance", icon: "governance", label: "Mức sử dụng AI" },
   { to: "/export", icon: "export", label: "Xuất dữ liệu" },
   { to: "/trash", icon: "trash", label: "Thùng rác" },
 ];
@@ -146,15 +144,11 @@ const Sidebar = () => {
   const { logout } = useAuth();
 
   const isMeetingRoute = location.pathname.startsWith("/meeting/");
-  const isFromWorkspace = location.state?.from === "/workspace";
 
   const isItemActive = (to) => {
     if (to === "/history") {
       // Khi nhấn tại file ở danh sách, nhảy sang cuộc họp nhưng sidebar vẫn giữ "Danh sách cuộc họp" active
-      return location.pathname === "/history" || (isMeetingRoute && !isFromWorkspace);
-    }
-    if (to === "/workspace") {
-      return location.pathname === "/workspace" || (isMeetingRoute && isFromWorkspace);
+      return location.pathname === "/history" || isMeetingRoute;
     }
     if (to === "/") {
       return location.pathname === "/";

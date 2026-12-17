@@ -136,6 +136,7 @@ export default function MeetingDetailPage() {
 
       let currentJob = null;
       let jobLoadError = "";
+      let resultsRequest = null;
       if (currentMeeting.activeJobId) {
         const isFirstJobRequest = !requestedJobIdsRef.current.has(
           currentMeeting.activeJobId,
@@ -182,9 +183,10 @@ export default function MeetingDetailPage() {
           resultsSnapshotRef.current?.jobId === resultsJobId;
         setResultsLoading(!hasCurrentResults);
         try {
-          const resultPayload = await api.get(
+          resultsRequest = api.get(
             `/meetings/${id}/jobs/${resultsJobId}/results`,
           );
+          const resultPayload = await resultsRequest;
           if (isCancelled()) return;
           if (
             resultPayload?.meetingId !== id ||
@@ -234,7 +236,7 @@ export default function MeetingDetailPage() {
         const [speakerOutcome, resultsOutcome] = await Promise.allSettled([
           api.get(`/meetings/${id}/speakers`),
           resultsJobId
-            ? api.get(`/meetings/${id}/jobs/${resultsJobId}/results`)
+            ? resultsRequest || api.get(`/meetings/${id}/jobs/${resultsJobId}/results`)
             : Promise.reject(
                 new Error("Không tìm thấy Processing Job của cuộc họp."),
               ),

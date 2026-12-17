@@ -18,7 +18,11 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
 import jakarta.persistence.Index;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
@@ -75,14 +79,34 @@ public class ObjectRegistry {
     @Column(name = "owner_id", nullable = false)
     private UUID ownerId;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_object_registry_owner"))
+    private User owner;
+
     @Column(name = "meeting_id")
     private UUID meetingId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "meeting_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_object_registry_meeting"))
+    private Meeting meeting;
 
     @Column(name = "job_id")
     private UUID jobId;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "job_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_object_registry_job"))
+    private Job job;
+
     @Column(name = "parent_object_id")
     private UUID parentObjectId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "parent_object_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_object_registry_parent"))
+    private ObjectRegistry parentObject;
 
     /** Stable intent identity supplied by the AI adapter and recomputed by Backend. */
     @Column(name = "artifact_intent_key", length = 96)

@@ -159,13 +159,7 @@ function formatDurationLabel(seconds) {
 
 function formatDateDisplay(value) {
   if (!value) {
-    return new Date().toLocaleString('vi-VN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return '—';
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
@@ -323,8 +317,8 @@ export function buildExportDocumentModel({
     authorName: config.authorName || 'Thư ký AI · SmartRec',
     createdAtLabel: formatDateDisplay(meeting?.createdAt),
     exportedAtLabel: formatDateDisplay(new Date().toISOString()),
-    durationLabel: formatDurationLabel(meeting?.durationSeconds ?? 2700),
-    statusLabel: String(meeting?.status || 'COMPLETED').toUpperCase(),
+    durationLabel: formatDurationLabel(meeting?.durationSeconds),
+    statusLabel: meeting?.status ? String(meeting.status).toUpperCase() : '—',
     participants: uniqueSpeakers,
     summary: resolvedSummary,
     tasks: resolvedTasks,

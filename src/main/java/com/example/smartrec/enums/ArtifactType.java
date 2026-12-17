@@ -10,5 +10,6 @@ public enum ArtifactType {
     SYSTEM_EXPORT,
     ATTACHMENT,
     OCR_RESULT,
-    KEYFRAME_IMAGE
+    KEYFRAME_IMAGE,
+    USER_TEMPLATE
 }

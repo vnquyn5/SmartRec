@@ -31,6 +31,52 @@ function shouldEmitGlobalErrorToast(appError, config) {
   return false;
 }
 
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableValue(value[key])]));
+  }
+  return value;
+}
+
+function rateLimitScope(url) {
+  const path = String(url || "").split(/[?#]/, 1)[0];
+  return /(?:^|\/)upload(?:\/|$)/i.test(path) || /(?:^|\/)meetings\/upload$/i.test(path)
+    ? "upload"
+    : "general";
+}
+
+function getRequestAuthorization(config, tokenStoreRef) {
+  if (config?.skipAuth) return "<skip-auth>";
+  const headers = config?.headers;
+  return headers?.Authorization || headers?.authorization || headers?.get?.("Authorization")
+    || tokenStoreRef.get() || "<anonymous>";
+}
+
+function canCoalesceGet(url, config = {}) {
+  if (config.signal || config.cancelToken || config.onDownloadProgress || config.onUploadProgress
+    || config._skipRequestDedup || config.paramsSerializer || config.validateStatus
+    || config.transformResponse || config.responseType === "stream" || config.responseType === "blob") return false;
+  const path = String(url || "").split(/[?#]/, 1)[0];
+  return !/(?:^|\/)(?:api\/auth|meetings\/files\/access|public\/share|share)(?:\/|$)/i.test(path);
+}
+
+function waitForRateLimitCooldown(milliseconds, signal) {
+  if (milliseconds <= 0 || signal?.aborted) {
+    return signal?.aborted ? Promise.reject(signal.reason || new Error("Request cancelled")) : Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const finish = (callback, value) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      callback(value);
+    };
+    const onAbort = () => finish(reject, signal.reason || new Error("Request cancelled"));
+    const timer = setTimeout(() => finish(resolve), milliseconds);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /**
  * Attaches Request & Response Axios Interceptors for:
  * - Bearer Authorization & X-Request-Id injection
@@ -50,6 +96,36 @@ export function attachHttpInterceptors(
 ) {
   let refreshPromise = null;
   let sessionExpiredEmitted = false;
+  const pendingGetRequests = new Map();
+  const cooldownUntil = { general: 0, upload: 0 };
+  const originalGet = axiosInstance.get.bind(axiosInstance);
+
+  axiosInstance.get = (url, config = {}) => {
+    if (!canCoalesceGet(url, config)) return originalGet(url, config);
+    const key = JSON.stringify({
+      baseURL: config.baseURL || axiosInstance.defaults?.baseURL || "",
+      url,
+      params: stableValue(config.params || null),
+      responseType: config.responseType || "json",
+      responseEncoding: config.responseEncoding || "",
+      timeout: config.timeout ?? axiosInstance.defaults?.timeout ?? 0,
+      silentErrorToast: Boolean(config.silentErrorToast),
+      authorization: getRequestAuthorization(config, tokenStoreRef),
+      withCredentials: config.withCredentials ?? axiosInstance.defaults?.withCredentials ?? false,
+      headers: stableValue(Object.fromEntries(
+        Object.entries(typeof config.headers?.toJSON === "function"
+          ? config.headers.toJSON()
+          : config.headers || {}).filter(([name]) => name.toLowerCase() !== "x-request-id"),
+      )),
+    });
+    const existing = pendingGetRequests.get(key);
+    if (existing) return existing;
+    const pending = originalGet(url, config).finally(() => {
+      if (pendingGetRequests.get(key) === pending) pendingGetRequests.delete(key);
+    });
+    pendingGetRequests.set(key, pending);
+    return pending;
+  };
 
   const unsubscribeToken =
     typeof tokenStoreRef?.subscribe === "function"
@@ -92,7 +168,11 @@ export function attachHttpInterceptors(
     return response.accessToken;
   }
 
-  const requestInterceptorId = axiosInstance.interceptors.request.use((config) => {
+  const requestInterceptorId = axiosInstance.interceptors.request.use(async (config) => {
+    const scope = rateLimitScope(config.url);
+    const remainingCooldown = cooldownUntil[scope] - Date.now();
+    await waitForRateLimitCooldown(remainingCooldown, config.signal);
+
     if (!config.skipAuth) {
       const token = tokenStoreRef.get();
       if (token) {
@@ -122,17 +202,27 @@ export function attachHttpInterceptors(
       const status = error?.response?.status;
       const appError = toAppError(error);
 
-      if (status === 429 && !config?.silentErrorToast) {
-        const rateLimitInfo = {
-          status,
-          retryAfterSeconds: appError.retryAfterSeconds,
-          limit: appError.limit ?? null,
-          remaining: appError.remaining ?? null,
-          endpoint: appError.endpoint || config?.url || "",
-          serverMessage: error?.response?.data?.message || "",
-        };
-        authEventsRef.emit("rate-limited", rateLimitInfo);
-        toastRef.rateLimit(rateLimitInfo);
+      if (status === 429) {
+        const scope = rateLimitScope(config?.url);
+        const retryAfterSeconds = Number(appError.retryAfterSeconds);
+        if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+          cooldownUntil[scope] = Math.max(
+            cooldownUntil[scope],
+            Date.now() + retryAfterSeconds * 1000,
+          );
+        }
+        if (!config?.silentErrorToast) {
+          const rateLimitInfo = {
+            status,
+            retryAfterSeconds: appError.retryAfterSeconds,
+            limit: appError.limit ?? null,
+            remaining: appError.remaining ?? null,
+            endpoint: appError.endpoint || config?.url || "",
+            serverMessage: error?.response?.data?.message || "",
+          };
+          authEventsRef.emit("rate-limited", rateLimitInfo);
+          toastRef.rateLimit(rateLimitInfo);
+        }
         return Promise.reject(appError);
       }
 
@@ -201,6 +291,8 @@ export function attachHttpInterceptors(
     axiosInstance.interceptors.request.eject(requestInterceptorId);
     axiosInstance.interceptors.response.eject(responseInterceptorId);
     unsubscribeToken();
+    axiosInstance.get = originalGet;
+    pendingGetRequests.clear();
   };
 }
 

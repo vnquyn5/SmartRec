@@ -50,11 +50,15 @@ class LocalLLMClient:
 
     def generate(self, prompt: str, system_prompt: str, temperature: float,
                  max_tokens: int, allowed_source_refs: list[str] | None = None,
-                 model_identifier: str | None = None) -> dict:
+                 model_identifier: str | None = None,
+                 output_schema: dict | None = None,
+                 task_label: str = "meeting_summary") -> dict:
+        if task_label not in {"meeting_summary", "custom_task"}:
+            raise LocalLLMError("LOCAL_TASK_TYPE_INVALID")
         endpoint = self._validated_endpoint()
         model = self._validated_model(model_identifier)
         started = time.monotonic()
-        output_schema = self._output_schema(allowed_source_refs)
+        output_schema = output_schema or self._output_schema(allowed_source_refs)
         payload = {
             "model": model,
             "prompt": prompt,
@@ -91,27 +95,27 @@ class LocalLLMClient:
                 (isinstance(status_code, int) and 300 <= status_code < 400)
                 or bool(getattr(response, "history", ()))
             ):
-                self._record_inference_metric(started, "failure", "redirect_blocked")
+                self._record_inference_metric(started, "failure", "redirect_blocked", task_label=task_label)
                 raise LocalLLMError("LOCAL_MODEL_REDIRECT_BLOCKED")
             response.raise_for_status()
             body = response.json()
         except LocalLLMError:
             raise
         except requests.exceptions.JSONDecodeError as exc:
-            self._record_inference_metric(started, "invalid_response", "invalid_json")
+            self._record_inference_metric(started, "invalid_response", "invalid_json", task_label=task_label)
             raise LocalLLMError("LOCAL_MODEL_INVALID_RESPONSE") from exc
         except requests.HTTPError as exc:
             status_code = exc.response.status_code if exc.response is not None else None
             if status_code == 429 or (status_code is not None and status_code >= 500):
-                self._record_inference_metric(started, "failure", "provider_unavailable")
+                self._record_inference_metric(started, "failure", "provider_unavailable", task_label=task_label)
                 logger.warning("Local inference service returned HTTP %s", status_code)
                 raise LocalLLMError("LOCAL_MODEL_UNAVAILABLE") from exc
-            self._record_inference_metric(started, "failure", "request_rejected")
+            self._record_inference_metric(started, "failure", "request_rejected", task_label=task_label)
             logger.warning("Local inference request was rejected with HTTP %s", status_code)
             raise LocalLLMError("LOCAL_MODEL_REQUEST_REJECTED") from exc
         except requests.Timeout as exc:
             elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
-            self._record_inference_metric(started, "timeout", "timeout")
+            self._record_inference_metric(started, "timeout", "timeout", task_label=task_label)
             logger.warning(
                 "Local inference timed out after %dms (configured timeout=%ss)",
                 elapsed_ms,
@@ -119,15 +123,15 @@ class LocalLLMClient:
             )
             raise LocalLLMError("LOCAL_MODEL_TIMEOUT") from exc
         except requests.RequestException as exc:
-            self._record_inference_metric(started, "failure", "transport")
+            self._record_inference_metric(started, "failure", "transport", task_label=task_label)
             logger.warning("Local inference transport failed: %s", type(exc).__name__)
             raise LocalLLMError("LOCAL_MODEL_UNAVAILABLE") from exc
         except ValueError as exc:
-            self._record_inference_metric(started, "invalid_response", "invalid_json")
+            self._record_inference_metric(started, "invalid_response", "invalid_json", task_label=task_label)
             raise LocalLLMError("LOCAL_MODEL_INVALID_RESPONSE") from exc
 
         if not isinstance(body, dict) or body.get("error"):
-            self._record_inference_metric(started, "failure", "provider_response")
+            self._record_inference_metric(started, "failure", "provider_response", task_label=task_label)
             raise LocalLLMError("LOCAL_MODEL_UNAVAILABLE")
         done_reason = body.get("done_reason")
         if done_reason == "length":
@@ -135,6 +139,7 @@ class LocalLLMClient:
                 started,
                 "truncated",
                 "token_limit",
+                task_label=task_label,
                 input_tokens=self._token_count(body.get("prompt_eval_count")),
                 output_tokens=self._token_count(body.get("eval_count")),
             )
@@ -147,7 +152,7 @@ class LocalLLMClient:
             raise LocalLLMError("LOCAL_MODEL_TRUNCATED")
         text = body.get("response")
         if not isinstance(text, str) or not text.strip():
-            self._record_inference_metric(started, "invalid_response", "empty_output")
+            self._record_inference_metric(started, "invalid_response", "empty_output", task_label=task_label)
             raise LocalLLMError("LOCAL_MODEL_INVALID_RESPONSE")
 
         prompt_tokens = self._token_count(body.get("prompt_eval_count"))
@@ -156,6 +161,7 @@ class LocalLLMClient:
         self._record_inference_metric(
             started,
             "success",
+            task_label=task_label,
             input_tokens=prompt_tokens,
             output_tokens=output_tokens,
         )
@@ -191,6 +197,7 @@ class LocalLLMClient:
         outcome: str,
         error_category: str = "none",
         *,
+        task_label: str = "meeting_summary",
         input_tokens: int | None = None,
         output_tokens: int | None = None,
     ) -> None:
@@ -202,9 +209,10 @@ class LocalLLMClient:
             )
             logger.info(
                 "metric_event name=ai_inference_request component=local_llm "
-                "scope=fastapi_process provider=ollama task=meeting_summary "
+                "scope=fastapi_process provider=ollama task=%s "
                 "outcome=%s error_category=%s duration_ms=%d input_tokens=%s "
                 "output_tokens=%s token_metadata=%s",
+                task_label,
                 outcome,
                 error_category,
                 duration_ms,

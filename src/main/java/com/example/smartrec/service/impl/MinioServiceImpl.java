@@ -99,7 +99,8 @@ public class MinioServiceImpl implements MinioService {
 
     @Override
     public String presignPutObject(String objectKey, int expirySeconds) throws Exception {
-        return minioClient.getPresignedObjectUrl(
+        // The browser follows this URL outside the backend's private Docker network.
+        return playbackMinioClient.getPresignedObjectUrl(
                 GetPresignedObjectUrlArgs.builder()
                         .method(Method.PUT)
                         .bucket(bucket)
@@ -348,7 +349,7 @@ public class MinioServiceImpl implements MinioService {
         return (System.nanoTime() - startedAtNanos) / 1_000_000;
     }
 
-    @Override 
+    @Override
     public InputStream downloadObject(String objectKey){
         try {
             // goi mini cline de lay object/file tu mini

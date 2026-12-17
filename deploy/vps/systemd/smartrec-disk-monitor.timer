@@ -1,0 +1,11 @@
+[Unit]
+Description=Run SmartRec disk monitor every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=1min
+Unit=smartrec-disk-monitor.service
+
+[Install]
+WantedBy=timers.target

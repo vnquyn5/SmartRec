@@ -29,6 +29,8 @@ import com.example.smartrec.model.dto.InternalLLMContracts.ModelConfigReloadRequ
 import com.example.smartrec.model.dto.InternalLLMContracts.ModelConfigReloadResponse;
 import com.example.smartrec.model.dto.InternalLLMContracts.PromptTestRequest;
 import com.example.smartrec.model.dto.InternalLLMContracts.PromptTestResponse;
+import com.example.smartrec.model.dto.InternalLLMContracts.CustomTaskRequest;
+import com.example.smartrec.model.dto.InternalLLMContracts.CustomTaskResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -69,6 +71,16 @@ public class LocalLLMAdapterClient {
 
     public PromptTestResponse testPrompt(PromptTestRequest request) {
         return post(config.getPromptTestPath(), request, PromptTestResponse.class, false);
+    }
+
+    /** Executes a bounded user report/template task through the authenticated local inference route. */
+    public CustomTaskResponse generateCustomTask(CustomTaskRequest request) {
+        String path = config.getCustomTaskPath();
+        if (path == null || path.isBlank()) {
+            throw new BusinessException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "AI_CUSTOM_TASK_NOT_CONFIGURED", "Internal custom AI task route is not configured");
+        }
+        return post(path, request, CustomTaskResponse.class, true);
     }
 
     private <T> T post(String path, Object body, Class<T> responseType, boolean inferenceRequest) {

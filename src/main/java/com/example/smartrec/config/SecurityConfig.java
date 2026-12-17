@@ -51,10 +51,12 @@ public class SecurityConfig {
             @Qualifier("corsConfigurationSource") CorsConfigurationSource corsConfigurationSource,
             ObjectProvider<ObjectMapper> objectMappers, ObjectProvider<SttProperties> sttProperties,
             @Value("${smartrec.internal-token:}") String workerToken,
+            @Value("${app.rate-limit.general-per-minute:25}") int generalCapacity,
+            @Value("${app.rate-limit.cors-preflight-per-minute:25}") int corsPreflightCapacity,
             @Value("${app.rate-limit.upload-per-minute:600}") int uploadCapacity,
             @Value("${app.rate-limit.worker-per-minute:300}") int workerCapacity) throws Exception {
         var policy = new RateLimitPolicy(jwtAuthenticationFilter, sttProperties.getIfAvailable(),
-                workerToken, uploadCapacity, workerCapacity);
+                workerToken, generalCapacity, corsPreflightCapacity, uploadCapacity, workerCapacity);
         // Tạo filter tại đây để chỉ đăng ký trong Spring Security chain.
         var rateLimitingFilter = new RateLimitingFilter(
                 objectMappers.getIfAvailable(() -> Jackson2ObjectMapperBuilder.json().build()),
@@ -67,6 +69,8 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/register","/api/auth/login","/api/auth/google","/api/auth/refresh-token").permitAll()
+                // Chỉ lộ trạng thái liveness/readiness tổng hợp cho reverse proxy và container probes.
+                .requestMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                 // Permit the transport handshake; STOMP CONNECT, SEND, and private subscriptions are checked separately.
                 .requestMatchers(websocketEndpoint, websocketEndpoint + "/**").permitAll()
                 // Guest bỏ qua JWT duy nhất trên share routes; các API meeting vẫn yêu cầu đăng nhập.
@@ -106,7 +110,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/user/me","/api/user/change-password").permitAll()
                 .anyRequest().authenticated()
             )
-            // Đếm preflight, request bị từ chối và callback trước các filter tiếp theo.
+            // Giới hạn preflight riêng trước CORS; request thường vẫn qua quota trước JWT và authorization.
             .addFilterBefore(rateLimitingFilter, CorsFilter.class)
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         
@@ -125,11 +129,10 @@ public class SecurityConfig {
         configuration.setExposedHeaders(List.of(
                 HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_DISPOSITION, HttpHeaders.RETRY_AFTER));
         configuration.setAllowCredentials(true);
+        configuration.setMaxAge(60L);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         CorsConfiguration uploadConfiguration = new CorsConfiguration(configuration);
-        // Trình duyệt có thể dùng lại kết quả preflight trong 60 giây khi gửi nhiều chunk.
-        uploadConfiguration.setMaxAge(60L);
         source.registerCorsConfiguration("/upload/**", uploadConfiguration);
         source.registerCorsConfiguration("/meetings/upload", uploadConfiguration);
         source.registerCorsConfiguration("/**", configuration);

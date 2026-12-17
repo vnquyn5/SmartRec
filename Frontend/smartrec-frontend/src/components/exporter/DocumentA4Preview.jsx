@@ -14,6 +14,7 @@ export default function DocumentA4Preview({
   wordOptions,
   onWordOptionsChange,
   onDownloadDocx,
+  serverBacked = false,
 }) {
   const [viewMode, setViewMode] = useState(
     config?.format === 'docx' ? 'docx' : config?.format === 'csv' ? 'csv' : 'a4'
@@ -62,7 +63,7 @@ export default function DocumentA4Preview({
             { id: 'csv', label: 'Bảng CSV' },
             { id: 'markdown', label: 'Markdown' },
             { id: 'json', label: 'JSON' },
-          ].map((mode) => (
+          ].filter((mode) => !serverBacked || ['docx', 'a4', 'csv'].includes(mode.id)).map((mode) => (
             <button
               key={mode.id}
               type="button"

@@ -16,6 +16,11 @@ const EXPORT_FORMATS = {
     extension: 'csv',
     mediaType: 'text/csv',
   },
+  json: {
+    path: (meetingId) => `/meetings/${encodeURIComponent(meetingId)}/export?format=json`,
+    extension: 'json',
+    mediaType: 'application/json',
+  },
 };
 
 function safeFilename(value, fallback, extension) {
@@ -87,4 +92,79 @@ export async function downloadMeetingExport(meetingId, format) {
   } catch (error) {
     throw new Error(await serverErrorMessage(error));
   }
+}
+
+/** Reads only the persisted review snapshot after Backend ownership and audit checks. */
+export async function getMeetingExportPreview(meetingId, config = {}) {
+  if (!meetingId) throw new Error('Thiếu Meeting ID để xem trước báo cáo.');
+  return api.get(`/meetings/${encodeURIComponent(meetingId)}/export/preview`, config);
+}
+
+export async function requestCustomMeetingReport(meetingId, prompt, config = {}) {
+  if (!meetingId || !String(prompt || '').trim()) throw new Error('Cuộc họp và yêu cầu báo cáo là bắt buộc.');
+  return api.post(`/meetings/${encodeURIComponent(meetingId)}/export/custom-report`, { prompt }, config);
+}
+
+export async function listMeetingTemplates(meetingId, config = {}) {
+  if (!meetingId) throw new Error('Thiếu Meeting ID để tải biểu mẫu.');
+  return api.get(`/meetings/${encodeURIComponent(meetingId)}/export/templates`, config);
+}
+
+export async function uploadMeetingTemplate(meetingId, file, name, config = {}) {
+  if (!meetingId || !file || !String(name || '').trim()) throw new Error('Cần chọn tệp DOCX và tên biểu mẫu.');
+  const data = new FormData();
+  data.append('file', file);
+  data.append('name', String(name).trim());
+  return api.post(`/meetings/${encodeURIComponent(meetingId)}/export/templates`, data, config);
+}
+
+export async function analyzeMeetingTemplate(meetingId, templateId, config = {}) {
+  return api.get(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}/analysis`, config);
+}
+
+export async function mapMeetingTemplate(meetingId, templateId, config = {}) {
+  return api.post(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}/mapping`, {}, config);
+}
+
+export async function renameMeetingTemplate(meetingId, templateId, name, config = {}) {
+  return api.patch(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}`, { name }, config);
+}
+
+export async function deleteMeetingTemplate(meetingId, templateId, config = {}) {
+  return api.delete(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}`, config);
+}
+
+async function downloadGeneratedDocx(path, payload) {
+  try {
+    const response = await api.post(path, payload, { responseType: 'blob' });
+    const blob = response?.data;
+    const contentType = String(response?.headers?.['content-type'] || blob?.type || '').toLowerCase();
+    if (!(blob instanceof Blob) || !contentType.includes(EXPORT_FORMATS.docx.mediaType)) {
+      throw new Error('Backend trả về nội dung không đúng định dạng DOCX.');
+    }
+    const fallbackName = 'smartrec-meeting-report.docx';
+    const fileName = filenameFromDisposition(response.headers?.['content-disposition'], fallbackName, 'docx');
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    return { fileName, format: 'docx' };
+  } catch (error) {
+    throw new Error(await serverErrorMessage(error));
+  }
+}
+
+export function downloadConfirmedCustomReport(meetingId, content) {
+  return downloadGeneratedDocx(`/meetings/${encodeURIComponent(meetingId)}/export/custom-word`, { content });
+}
+
+export function downloadMappedTemplate(meetingId, templateId, fields) {
+  return downloadGeneratedDocx(
+    `/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}/docx`,
+    { fields },
+  );
 }

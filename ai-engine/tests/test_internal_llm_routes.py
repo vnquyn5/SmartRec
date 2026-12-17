@@ -519,6 +519,99 @@ def test_generate_returns_validated_local_output_and_provider_token_metadata(mon
     assert result["explainability"]["status"] == "UNKNOWN"
 
 
+def _custom_task_request(task_type="CUSTOM_REPORT"):
+    request = {
+        "contractVersion": "smartrec.custom-task.v1",
+        "requestId": str(uuid4()),
+        "jobId": JOB_ID,
+        "meetingId": MEETING_ID,
+        "taskType": task_type,
+        "userPrompt": "Summarize the meeting decisions.",
+        "evidence": [{
+            "sourceType": "TRANSCRIPT",
+            "sourceId": SOURCE_ID,
+            "speakerId": None,
+            "startTimeMs": 100,
+            "endTimeMs": 250,
+            "text": "The group approved the launch date.",
+        }],
+    }
+    if task_type == "TEMPLATE_MAPPING":
+        request["userPrompt"] = "Map the form field to meeting evidence."
+        request["templateFields"] = [{
+            "fieldId": "P:0:B:0",
+            "label": "Meeting date",
+            "location": "paragraph 0",
+            "fieldType": "BLANK_PARAGRAPH",
+        }]
+    return request
+
+
+def test_custom_task_uses_fixed_local_contract_and_validates_grounded_sections(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+    captured = {}
+
+    class LocalClientStub:
+        def generate(self, **kwargs):
+            captured.update(kwargs)
+            return {
+                "text": json.dumps({
+                    "schemaVersion": "smartrec.custom-report.v1",
+                    "sections": [{"heading": "Decision", "content": "The group approved the launch date.",
+                                  "sourceRefs": ["S1"]}],
+                    "missingInformation": [],
+                }),
+                "model_identifier": "qwen2.5:3b-instruct-q4_K_M",
+                "input_tokens": 100,
+                "output_tokens": 30,
+                "total_tokens": 130,
+                "token_source": "ollama_metadata",
+                "processing_time_ms": 50,
+            }
+
+    monkeypatch.setattr(internal_llm_routes, "local_llm_client", LocalClientStub())
+    response = client.post("/api/v1/internal/llm/custom-task", json=_custom_task_request(),
+                           headers={"X-Internal-Token": TOKEN})
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["provider"] == "LOCAL"
+    assert result["taskType"] == "CUSTOM_REPORT"
+    assert result["result"]["sections"][0]["sourceRefs"] == ["S1"]
+    assert captured["system_prompt"] == internal_llm_routes._CUSTOM_REPORT_SYSTEM_PROMPT
+    assert "The group approved the launch date." in captured["prompt"]
+    assert captured["output_schema"]["properties"]["sections"]["items"]["$ref"].startswith("#/$defs/")
+
+
+def test_custom_task_rejects_unknown_template_field_or_source_reference(monkeypatch):
+    monkeypatch.setattr(settings, "smartrec_internal_token", TOKEN)
+
+    class InvalidMappingClient:
+        def generate(self, **kwargs):
+            return {
+                "text": json.dumps({
+                    "schemaVersion": "smartrec.template-mapping.v1",
+                    "mappings": [{"fieldId": "P:999:B:999", "value": "2026-12-17", "status": "MAPPED",
+                                  "sourceRefs": ["S99"]}],
+                    "missingInformation": [],
+                }),
+                "model_identifier": "qwen2.5:3b-instruct-q4_K_M",
+                "input_tokens": 100,
+                "output_tokens": 30,
+                "total_tokens": 130,
+                "token_source": "ollama_metadata",
+                "processing_time_ms": 50,
+            }
+
+    monkeypatch.setattr(internal_llm_routes, "local_llm_client", InvalidMappingClient())
+    response = client.post("/api/v1/internal/llm/custom-task",
+                           json=_custom_task_request("TEMPLATE_MAPPING"),
+                           headers={"X-Internal-Token": TOKEN})
+
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "CUSTOM_TASK_OUTPUT_INVALID"
+
+
 def test_optional_explainability_degrades_when_assessment_is_unavailable(monkeypatch):
     def unavailable(*_args, **_kwargs):
         raise ValueError("fixture assessment unavailable")

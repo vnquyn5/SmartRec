@@ -210,6 +210,78 @@ test("INT401-02 [Single-Flight Lock]: 5 concurrent 401 requests trigger only ONE
   }
 });
 
+test("INTGET-01 [Safe GET Coalescing]: identical in-flight GETs share one request while mutations remain separate", async () => {
+  let getCalls = 0;
+  let postCalls = 0;
+  const harness = createMockHarness(async (config) => {
+    if (config.method === "get") getCalls += 1;
+    if (config.method === "post") postCalls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { status: 200, statusText: "OK", headers: {}, config, data: { ok: true } };
+  });
+
+  try {
+    const [left, right] = await Promise.all([
+      harness.client.get("/meetings", { params: { page: 0, size: 10 } }),
+      harness.client.get("/meetings", { params: { size: 10, page: 0 } }),
+    ]);
+    assert.deepEqual(left, { ok: true });
+    assert.deepEqual(right, { ok: true });
+    assert.equal(getCalls, 1);
+
+    await Promise.all([
+      harness.client.post("/meetings/1/process", {}),
+      harness.client.post("/meetings/1/process", {}),
+    ]);
+    assert.equal(postCalls, 2);
+  } finally {
+    harness.detach();
+  }
+});
+
+test("INT429-01 [Retry-After Cooldown]: a 429 does not retry the failed mutation and delays later GENERAL requests", async () => {
+  let mutationCalls = 0;
+  let followupStartedAt = 0;
+  const harness = createMockHarness(async (config) => {
+    if (config.method === "post") {
+      mutationCalls += 1;
+      throw createAxiosErrorResponse(config, 429, { message: "rate limited", retryAfterSeconds: 1 });
+    }
+    followupStartedAt = Date.now();
+    return { status: 200, statusText: "OK", headers: {}, config, data: { ok: true } };
+  });
+
+  try {
+    const rejectedAt = Date.now();
+    await assert.rejects(() => harness.client.post("/meetings/1/process", {}));
+    await harness.client.get("/meetings");
+    assert.equal(mutationCalls, 1);
+    assert.ok(followupStartedAt - rejectedAt >= 900, "follow-up waits for the one-second Retry-After");
+  } finally {
+    harness.detach();
+  }
+});
+
+test("INT429-02 [Upload Cooldown Isolation]: upload Retry-After does not delay unrelated GENERAL traffic", async () => {
+  let getStartedAt = 0;
+  const harness = createMockHarness(async (config) => {
+    if (config.url === "/meetings/upload") {
+      throw createAxiosErrorResponse(config, 429, { message: "rate limited", retryAfterSeconds: 1 });
+    }
+    getStartedAt = Date.now();
+    return { status: 200, statusText: "OK", headers: {}, config, data: { ok: true } };
+  });
+
+  try {
+    await assert.rejects(() => harness.client.post("/meetings/upload", {}));
+    const startedAt = Date.now();
+    await harness.client.get("/meetings");
+    assert.ok(getStartedAt - startedAt < 500, "GENERAL request is not held by upload Retry-After");
+  } finally {
+    harness.detach();
+  }
+});
+
 test("INT401-03 [Deduplicated Session Expiry]: Clears tokens and emits session-expired ONCE when refresh fails across burst 401s", async () => {
   const harness = createMockHarness(async (config) => {
     if (config.url === "/api/auth/refresh-token") {

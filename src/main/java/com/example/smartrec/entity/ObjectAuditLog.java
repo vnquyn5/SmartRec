@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
 import org.hibernate.type.SqlTypes;
 
 import com.example.smartrec.enums.ObjectState;
@@ -13,10 +15,14 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -41,6 +47,11 @@ public class ObjectAuditLog {
     @Column(name = "object_id", nullable = false)
     private UUID objectId;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "object_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_object_audit_log_object"))
+    private ObjectRegistry object;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "from_state", length = 30)
     private ObjectState fromState;
@@ -51,6 +62,12 @@ public class ObjectAuditLog {
 
     @Column(name = "performed_by")
     private UUID performedBy;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "performed_by", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_object_audit_log_actor"))
+    @OnDelete(action = OnDeleteAction.SET_NULL)
+    private User performer;
 
     @Column(name = "reason", length = 500)
     private String reason;

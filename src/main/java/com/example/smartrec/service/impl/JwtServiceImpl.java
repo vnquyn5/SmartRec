@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.UUID;
 import java.util.function.Function;
 
 @Service
@@ -78,14 +79,15 @@ public class JwtServiceImpl implements JwtService {
                 ? user.getEmail()
                 : user.getPhone();
 
-        Integer tokenVersion = extractClaim(
+        Number tokenVersion = extractClaim(
                 token,
-                claims -> claims.get("tokenVersion", Integer.class)
+                claims -> (Number) claims.get("tokenVersion")
         );
 
         return subject.equals(expectedSubject)
                 && tokenVersion != null
-                && tokenVersion.equals(user.getToken_version())
+                && user.getToken_version() != null
+                && tokenVersion.longValue() == user.getToken_version().longValue()
                 && !isTokenExpired(token);
     }
 
@@ -126,15 +128,16 @@ public class JwtServiceImpl implements JwtService {
                 claims -> claims.get("type", String.class)
         );
 
-        Integer tokenVersion = extractClaim(
+        Number tokenVersion = extractClaim(
                 token,
-                claims -> claims.get("tokenVersion", Integer.class)
+                claims -> (Number) claims.get("tokenVersion")
         );
 
         return subject.equals(expectedSubject)
                 && "refresh".equals(tokenType)
                 && tokenVersion != null
-                && tokenVersion.equals(user.getToken_version())
+                && user.getToken_version() != null
+                && tokenVersion.longValue() == user.getToken_version().longValue()
                 && !isTokenExpired(token);
     }
 
@@ -156,6 +159,7 @@ public class JwtServiceImpl implements JwtService {
                 .claim("userId", user.getId().toString())
                 .claim("tokenVersion", user.getToken_version())
                 .claim("type", "refresh")
+                .claim("jti", UUID.randomUUID().toString())
                 .setIssuedAt(now)
                 .setExpiration(expirationDate)
                 .signWith(secretKey)

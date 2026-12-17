@@ -1,0 +1,8 @@
+[Unit]
+Description=Check SmartRec Docker storage usage
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/smartrec/deploy/vps/scripts/check-disk.sh

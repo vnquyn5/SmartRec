@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     redis_host: str = "localhost"
     redis_port: int = 6379
+    redis_password: Optional[str] = None
     minio_endpoint: str = "http://localhost:9000"
     minio_access_key: str = "minioadmin"
     minio_secret_key: str = "minioadmin"

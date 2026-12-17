@@ -12,8 +12,14 @@ export default function ExportControlsSidebar({
   onSelectTemplate,
   onUpdateConfig,
   onToggleSection,
+  allowedFormats,
+  allowedSections,
+  serverBacked = false,
 }) {
   const sections = config.sections || {};
+  const visibleFormats = allowedFormats
+    ? EXPORT_FORMATS.filter((format) => allowedFormats.includes(format.id))
+    : EXPORT_FORMATS;
 
   const sectionItems = [
     { key: 'metadata', label: 'Thông tin cuộc họp & Thành phần', count: stats?.speakerCount },
@@ -21,10 +27,15 @@ export default function ExportControlsSidebar({
     { key: 'tasks', label: 'Bảng Action Items & Phân công', count: stats?.taskCount },
     { key: 'ocr', label: 'Slide Keyframes & OCR', count: stats?.ocrCount },
     { key: 'transcript', label: 'Transcript chi tiết cuộc họp', count: stats?.transcriptCount },
-  ];
+  ].filter((item) => !allowedSections || allowedSections.includes(item.key));
 
   return (
     <aside className="flex flex-col gap-4 bg-[#090f1d] border border-[#1b2640] rounded-2xl p-4 overflow-y-auto">
+      {serverBacked ? (
+        <p className="rounded-xl border border-[#1d2b4a] bg-[#0c1324] px-3 py-2.5 text-[11px] leading-relaxed text-slate-400">
+          Nội dung xem trước lấy từ Review đã lưu. Tệp tải về dùng mẫu chuẩn của Backend; tùy chọn xem trước không đổi tệp.
+        </p>
+      ) : <>
       {/* 1. Template Presets */}
       <div className="flex flex-col gap-2">
         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -59,6 +70,7 @@ export default function ExportControlsSidebar({
           })}
         </div>
       </div>
+      </>}
 
       {/* 2. Export Format */}
       <div className="flex flex-col gap-2 pt-2 border-t border-[#162038]">
@@ -66,7 +78,7 @@ export default function ExportControlsSidebar({
           2. Định dạng tải về
         </span>
         <div className="grid grid-cols-2 gap-1.5">
-          {EXPORT_FORMATS.map((fmt) => {
+          {visibleFormats.map((fmt) => {
             const active = config.format === fmt.id;
             return (
               <button
@@ -85,7 +97,7 @@ export default function ExportControlsSidebar({
           })}
         </div>
 
-        {config.format === 'csv' && (
+        {config.format === 'csv' && !serverBacked && (
           <label className="flex flex-col gap-1 text-[11px] text-slate-400 pt-1">
             <span>Dữ liệu xuất CSV</span>
             <select
@@ -103,6 +115,7 @@ export default function ExportControlsSidebar({
         )}
       </div>
 
+      {!serverBacked && <>
       {/* 3. Section Toggles */}
       <div className="flex flex-col gap-2 pt-2 border-t border-[#162038]">
         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -254,6 +267,7 @@ export default function ExportControlsSidebar({
           </label>
         </div>
       </div>
+      </>}
     </aside>
   );
 }

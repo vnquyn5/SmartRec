@@ -23,6 +23,8 @@ public class AIEngineConfig {
 
     private String generatePath;
 
+    private String customTaskPath;
+
     private String validatePath;
 
     private String reloadPath;

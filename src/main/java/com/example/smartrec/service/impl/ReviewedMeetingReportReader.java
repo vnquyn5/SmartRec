@@ -107,8 +107,9 @@ public class ReviewedMeetingReportReader {
                         .map(MeetingAuditLog::getNewValue).orElse(null)))
                 .map(item -> reviewedActionItem(item, itemChanges.get(item.getId()), errorPrefix))
                 .toList();
-        return new ReviewedMeetingReport(meetingId, Objects.toString(meeting.getTitle(), ""), meeting.getCreatedAt(),
-                summary.getExecutiveSummary(), tasks);
+        return new ReviewedMeetingReport(meetingId, reviewedJobId, summary.getId(),
+                Objects.toString(meeting.getTitle(), ""), meeting.getCreatedAt(),
+                summary.getExecutiveSummary(), summary.getRawLlmResponse(), tasks);
     }
 
     private static Map<UUID, Map<String, MeetingAuditLog>> latestActionItemChanges(List<MeetingAuditLog> changes) {
@@ -164,8 +165,14 @@ public class ReviewedMeetingReportReader {
         return new BusinessException(HttpStatus.CONFLICT, errorPrefix + "_" + code, message);
     }
 
-    record ReviewedMeetingReport(UUID meetingId, String title, Instant createdAt, String executiveSummary,
-            List<ReviewedActionItem> actionItems) {}
+    record ReviewedMeetingReport(UUID meetingId, UUID reviewedJobId, UUID summaryId, String title, Instant createdAt,
+            String executiveSummary, com.fasterxml.jackson.databind.JsonNode structuredSummary,
+            List<ReviewedActionItem> actionItems) {
+        ReviewedMeetingReport(UUID meetingId, String title, Instant createdAt, String executiveSummary,
+                List<ReviewedActionItem> actionItems) {
+            this(meetingId, null, null, title, createdAt, executiveSummary, null, actionItems);
+        }
+    }
 
     record ReviewedActionItem(String title, String assigneeName, String deadlineRaw, String dueDate, String status) {
         String deadline() {

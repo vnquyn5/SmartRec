@@ -27,17 +27,19 @@ public class MeetingReportExportServiceImpl implements MeetingReportExportServic
     @Override
     public MeetingDownloadFile exportReport(UUID meetingId, String format) {
         String extension = format == null ? "" : format.strip().toLowerCase(Locale.ROOT);
-        if (!"pdf".equals(extension) && !"csv".equals(extension)) {
+        if (!"pdf".equals(extension) && !"csv".equals(extension) && !"json".equals(extension)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "INVALID_EXPORT_FORMAT",
-                    "format phải là pdf hoặc csv");
+                    "format phải là pdf, csv hoặc json");
         }
 
         // Bộ đọc kiểm tra quyền và đối chiếu dữ liệu review. Tệp được tạo sau khi transaction đọc kết thúc.
         var report = reportReader.read(meetingId, ERROR_PREFIX);
         boolean pdf = "pdf".equals(extension);
+        boolean csv = "csv".equals(extension);
         byte[] content;
         try {
-            content = pdf ? MeetingReportFiles.pdf(report) : MeetingReportFiles.csv(report);
+            content = pdf ? MeetingReportFiles.pdf(report)
+                    : csv ? MeetingReportFiles.csv(report) : MeetingReportFiles.json(report);
         } catch (IOException | IllegalArgumentException ex) {
             // Chỉ ghi mã cuộc họp, định dạng và loại lỗi để tránh đưa nội dung báo cáo vào log.
             log.error("Meeting report generation failed for meeting {} ({}, {})",
@@ -48,7 +50,8 @@ public class MeetingReportExportServiceImpl implements MeetingReportExportServic
             throw error;
         }
 
-        String contentType = pdf ? MediaType.APPLICATION_PDF_VALUE : "text/csv;charset=UTF-8";
+        String contentType = pdf ? MediaType.APPLICATION_PDF_VALUE
+                : csv ? "text/csv;charset=UTF-8" : MediaType.APPLICATION_JSON_VALUE;
         return new MeetingDownloadFile("meeting-report-" + meetingId + "." + extension,
                 contentType, (long) content.length, new ByteArrayInputStream(content));
     }
