@@ -45,16 +45,28 @@ if [ "${SMARTREC_FRESH_DB_CONFIRMATION:-}" != "$confirmation_value" ]; then
 fi
 
 existing_objects=$(psql -X -A -t -v ON_ERROR_STOP=1 -c "
-    SELECT count(*)
-    FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-      AND n.nspname !~ '^pg_toast'
-      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+    SELECT
+        (SELECT count(*)
+         FROM pg_namespace n
+         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+           AND n.nspname !~ '^pg_toast')
+      + (SELECT count(*)
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public')
+      + (SELECT count(*)
+         FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'public')
+      + (SELECT count(*)
+         FROM pg_type t
+         JOIN pg_namespace n ON n.oid = t.typnamespace
+         WHERE n.nspname = 'public'
+           AND t.typtype IN ('b', 'c', 'd', 'e', 'm', 'r'))
 ")
 
 if [ "$existing_objects" -ne 0 ]; then
-    echo "Refusing fresh bootstrap: target contains $existing_objects user relations. Existing databases require the reviewed upgrade runbook." >&2
+    echo "Refusing fresh bootstrap: target contains $existing_objects user objects. Existing databases require the reviewed upgrade runbook." >&2
     exit 5
 fi
 
