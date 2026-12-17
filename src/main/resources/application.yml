@@ -165,7 +165,7 @@ smartrec:
     model-version: "1.0.0"
 
 google:
-  client-id: 341602707586-r5nt4c35p4jvgf1gii86b7459vfgkln0.apps.googleusercontent.com
+  client-id: ${GOOGLE_CLIENT_ID:}
 
 management:
   # Actuator tự kiểm tra PostgreSQL qua DataSource và Redis qua RedisConnectionFactory.

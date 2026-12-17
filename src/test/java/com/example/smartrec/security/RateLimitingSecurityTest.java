@@ -24,7 +24,10 @@ import com.example.smartrec.controller.JobController;
 import com.example.smartrec.controller.UploadController;
 import com.example.smartrec.controller.UserController;
 import com.example.smartrec.entity.User;
+import com.example.smartrec.model.dto.AuthResponse;
+import com.example.smartrec.model.dto.GoogleLoginRequest;
 import com.example.smartrec.model.dto.LoginResponse;
+import com.example.smartrec.model.dto.UserAuthResponse;
 import com.example.smartrec.model.dto.UserProfileReponse;
 import com.example.smartrec.repository.PublicShareLinkRepository;
 import com.example.smartrec.repository.UserRepository;
@@ -148,6 +151,40 @@ class RateLimitingSecurityTest {
                 .andExpect(status().isCreated());
         verify(authService).register(any());
         verifyNoMoreInteractions(authService);
+    }
+
+    @Test
+    void googleLoginUsesTheFullApiContextPathAndReturnsSmartRecSession() throws Exception {
+        UUID userId = UUID.fromString("be21be21-be21-4be2-8be2-be21be21be21");
+        when(authService.googleLogin(any())).thenReturn(AuthResponse.builder()
+                .message("Google login success")
+                .status("SUCCESS")
+                .accessToken("smartrec-access-token")
+                .refreshToken("smartrec-refresh-token")
+                .tokenType("Bearer")
+                .expiresIn(86_400)
+                .user(UserAuthResponse.builder()
+                        .id(userId)
+                        .email(EMAIL)
+                        .fullName("SmartRec User")
+                        .build())
+                .build());
+
+        mvc.perform(post("/api/v1/api/auth/google").contextPath("/api/v1").with(ip("192.0.2.12"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"idToken":"verified-google-id-token"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.accessToken").value("smartrec-access-token"))
+                .andExpect(jsonPath("$.refreshToken").value("smartrec-refresh-token"))
+                .andExpect(jsonPath("$.user.id").value(userId.toString()))
+                .andExpect(jsonPath("$.user.email").value(EMAIL));
+
+        verify(authService).googleLogin(org.mockito.ArgumentMatchers.argThat(
+                (GoogleLoginRequest request) -> "verified-google-id-token".equals(request.getIdToken())));
     }
 
     @Test

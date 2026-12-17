@@ -27,8 +27,6 @@ const DashboardPage = () => {
   });
   const [recentLoading, setRecentLoading] = useState(true);
   const [chartRange, setChartRange] = useState("week");
-  const [chartMeetings, setChartMeetings] = useState([]);
-  const [chartLoading, setChartLoading] = useState(true);
 
   useEffect(() => {
     let isMounted = true;
@@ -80,29 +78,6 @@ const DashboardPage = () => {
     };
   }, [recentPage, recentStatus]);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadChartMeetings = async () => {
-      setChartLoading(true);
-      try {
-        const response = await getAllMeetings();
-        if (!isMounted) return;
-        setChartMeetings(response.content);
-      } catch (error) {
-        if (isMounted)
-          setLoadError(error?.message || "Không thể tải dữ liệu biểu đồ.");
-      } finally {
-        if (isMounted) setChartLoading(false);
-      }
-    };
-
-    loadChartMeetings();
-    return () => {
-      isMounted = false;
-    };
-  }, [chartRange]);
-
   return (
     <>
       <div className="dashboard-welcome-row">
@@ -148,8 +123,8 @@ const DashboardPage = () => {
         }}
       >
         <MeetingChart
-          meetings={chartMeetings}
-          isLoading={chartLoading}
+          meetings={meetings}
+          isLoading={isLoading}
           range={chartRange}
           onRangeChange={setChartRange}
         />
