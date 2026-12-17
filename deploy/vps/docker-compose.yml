@@ -27,6 +27,28 @@ services:
         max-file: "5"
     networks: [smartrec]
 
+  database-bootstrap:
+    image: ${POSTGRES_IMAGE:-postgres:15.20-alpine3.25}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:?Set POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      SMARTREC_FRESH_DB_CONFIRMATION: ${SMARTREC_FRESH_DB_CONFIRMATION:-}
+    volumes:
+      - ./database/fresh-install.sql:/schema/fresh-install.sql:ro
+      - ./scripts/bootstrap-fresh-database.sh:/usr/local/bin/bootstrap-fresh-database.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/bootstrap-fresh-database.sh"]
+    restart: "no"
+    mem_limit: 128m
+    cpus: 0.1
+    logging: *bounded_logs
+    networks: [smartrec]
+
   redis:
     image: ${REDIS_IMAGE:-redis:7.4.12-alpine3.22}
     environment:
@@ -150,6 +172,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      database-bootstrap:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       minio-init:

@@ -2,17 +2,40 @@
 
 ## Purpose
 
-Use this checklist before starting the Backend against a database that may already contain data. It records the isolated verification order and guards against an automatic upgrade of an unknown database.
+Use this runbook before starting Backend against an existing or unknown database.
+It distinguishes the historical WP-07 isolated migration verification from the
+fresh-only VPS bootstrap now provided under `deploy/vps/database/`.
 
-The current application configuration is mutation-capable: Hibernate uses `ddl-auto=update`, and the `dev` profile uses SQL initialization. Starting the application can therefore change schema state. Do not start it against an unknown existing database as an inspection method.
+Local application defaults remain mutation-capable: Hibernate uses
+`ddl-auto=update`, and the `dev` profile uses SQL initialization. Do not start
+that profile against an unknown database as an inspection method. VPS Compose
+overrides this with `ddl-auto=validate` and `spring.sql.init.mode=never`.
 
-## Fresh isolated database
+## VPS fresh database
 
-1. Create a dedicated PostgreSQL instance/database and test-only credentials. Do not reuse an application volume or development/production credentials.
-2. Set `SPRING_PROFILES_ACTIVE=dev` explicitly. Set `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` to the verified isolated target. Confirm the URL resolves to the expected loopback host, port, and database before startup.
-3. Confirm the target has no application tables. Start the Backend only after that check. The verified order is Hibernate schema update, followed by the `schema.sql` initializer.
-4. Apply only the migration entries below whose prerequisites are satisfied. Stop on any SQL error or unexpected catalog state; do not use a blind directory runner.
-5. Verify tables, columns, constraint definitions and validation state, FK delete behavior, and index predicates. Restart against the same isolated database and repeat the catalog spot checks.
+Use `deploy/vps/scripts/bootstrap-fresh-database.sh` through the
+`database-bootstrap` Compose service. It refuses a non-empty unmarked database,
+requires an explicit fresh-database confirmation on first use, applies the
+checked-in canonical SQL in one transaction, and records its version/checksum.
+An exact repeat is a no-op. Backend startup depends on successful completion and
+uses Hibernate `validate`; it never runs Hibernate `update` or Spring SQL init.
+
+The canonical fresh path starts from current JPA entity DDL, applies the ordered
+schema changes listed in `deploy/vps/database/fresh-install.sql`, creates the
+Object Registry tables from `src/main/resources/schema.sql`, then runs the
+WP-07 FK reconciliation. It skips `20261124_meeting_audit_prompt_registry.sql`
+because those entity tables are in the generated base, and skips
+`20261215_wp06c2_object_registry.sql` because `schema.sql` creates those tables
+and indexes with the required FK actions. The checksum marker prevents silently
+applying a different bootstrap to an initialized database.
+
+## Historical WP-07 isolated migration verification
+
+WP-07 recorded entity-first schema initialization, `schema.sql`, and
+catalog-selected migrations on isolated PostgreSQL 17.12 fresh and synthetic
+legacy databases. That verification supports the migration manifest below; it
+is not the VPS bootstrap procedure and does not authorize replay against a real
+database. VPS bootstrap uses static DDL and does not run Hibernate `update`.
 
 ## Existing or unknown database
 
@@ -20,14 +43,17 @@ The current application configuration is mutation-capable: Hibernate uses `ddl-a
 2. Run read-only catalog inspection for tables, columns, constraints, indexes, and migration artifacts. Compare the result with the expected entity-first schema and the manifest below.
 3. Take a restorable backup and verify restore into a separate isolated database before any mutation. Confirm ownership and obtain approval for the target database.
 4. Select migrations from observed schema state and their prerequisites, not from filename order or assumed migration history. If a prerequisite is absent, a constraint differs, or a uniqueness check would fail, stop and resolve the discrepancy before startup.
-5. Do not start the application with `dev` configuration until the schema has been reviewed and the selected migration steps are approved. The current `ddl-auto=update` and `spring.sql.init.mode=always` settings can mutate schema on startup.
+5. Do not start the application with `dev` configuration until the schema has been reviewed and the selected migration steps are approved. Local `ddl-auto=update` and `spring.sql.init.mode=always` settings can mutate schema on startup. VPS Compose must remain on `validate`/`never`.
 6. After the approved changes, validate constraints and indexes, verify preserved row counts/checksums for an agreed synthetic or otherwise authorized sample, and test restore/rollback procedure before application startup.
 
 This runbook does not authorize an upgrade of a Backend member database. The isolated legacy fixture used for verification was synthetic and does not establish the history of any real database.
 
-## Canonical isolated verification manifest
+## WP-07 catalog-selected migration manifest (historical)
 
-Apply in this order, only after checking the listed prerequisite against the target catalog. The outcomes below describe the isolated PostgreSQL 17.12 fresh and synthetic-legacy runs; they are not proof that every existing database is compatible.
+This records the order verified in the earlier Hibernate-first isolated runs.
+For an existing database, apply only after checking each prerequisite against
+the target catalog. These outcomes do not prove that every existing database is
+compatible and are not the fresh VPS bootstrap order above.
 
 | Order | Migration | Prerequisite / already-satisfied check | Verified outcome |
 | --- | --- | --- | --- |
