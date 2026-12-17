@@ -75,6 +75,8 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+      MINIO_API_CORS_ALLOW_ORIGIN: https://${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN}
+      MC_HOST_health: http://127.0.0.1:9000
     ports:
       - "${PRIVATE_BIND_ADDRESS:-127.0.0.1}:9000:9000"
     volumes:
@@ -83,7 +85,7 @@ services:
     mem_limit: 1024m
     cpus: 0.5
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:9000/minio/health/ready >/dev/null"]
+      test: ["CMD", "/usr/bin/mc", "ready", "health"]
       interval: 20s
       timeout: 5s
       retries: 5
@@ -103,7 +105,6 @@ services:
       MINIO_APP_SECRET_KEY: ${MINIO_APP_SECRET_KEY:?Set MINIO_APP_SECRET_KEY}
       MINIO_BUCKET: ${MINIO_BUCKET:-smartrec-media}
       MINIO_SLIDE_BUCKET: ${MINIO_SLIDE_BUCKET:-smartrec-slides}
-      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN}
     entrypoint:
       - /bin/sh
       - -ec
@@ -111,9 +112,6 @@ services:
         /usr/bin/mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
         /usr/bin/mc mb --ignore-existing "local/$${MINIO_BUCKET}"
         /usr/bin/mc mb --ignore-existing "local/$${MINIO_SLIDE_BUCKET}"
-        printf '{"CORSRules":[{"AllowedOrigins":["https://%s"],"AllowedMethods":["GET","PUT","HEAD"],"AllowedHeaders":["*"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3000}]}' "$${PUBLIC_DOMAIN}" > /tmp/minio-cors.json
-        /usr/bin/mc cors set "local/$${MINIO_BUCKET}" /tmp/minio-cors.json
-        /usr/bin/mc cors set "local/$${MINIO_SLIDE_BUCKET}" /tmp/minio-cors.json
         /usr/bin/mc anonymous set none "local/$${MINIO_BUCKET}"
         /usr/bin/mc anonymous set none "local/$${MINIO_SLIDE_BUCKET}"
         printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetBucketLocation","s3:ListBucket","s3:ListBucketMultipartUploads"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s"]},{"Effect":"Allow","Action":["s3:AbortMultipartUpload","s3:DeleteObject","s3:GetObject","s3:PutObject","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::%s/*","arn:aws:s3:::%s/*"]}]}' "$${MINIO_BUCKET}" "$${MINIO_SLIDE_BUCKET}" "$${MINIO_BUCKET}" "$${MINIO_SLIDE_BUCKET}" > /tmp/smartrec-backend-policy.json

@@ -6,8 +6,8 @@ preparation and local configuration validation; it has not been deployed.
 ## Included services and resource envelope
 
 `docker-compose.yml` runs PostgreSQL, a guarded one-shot database bootstrap,
-Redis, MinIO, a bucket/CORS initializer, Backend, static Frontend, and an Nginx
-TLS reverse proxy. It does not run GPU workloads. AI is disabled by default.
+Redis, MinIO, a bucket initializer, Backend, static Frontend, and an Nginx TLS
+reverse proxy. It does not run GPU workloads. AI is disabled by default.
 Normal-stack memory caps sum to about 5.9 GiB, leaving roughly 2.1 GiB for
 Ubuntu, Docker, file cache, and short startup peaks; CPU limits total about
 3.35 vCPU. Temporary ops-profile services can add up to 320 MiB and 0.3 vCPU.
@@ -18,6 +18,17 @@ readiness does not depend on the AI Engine.
 Database, Redis AOF, MinIO objects, and Certbot webroot use persistent named
 volumes. Docker log rotation is capped at five 10 MiB files per service. Redis
 has a 384 MiB `noeviction` memory cap. No volume is automatically pruned.
+
+MinIO applies browser CORS globally through `MINIO_API_CORS_ALLOW_ORIGIN`,
+derived from the exact Frontend origin `https://${PUBLIC_DOMAIN}`. The bucket
+initializer only creates buckets, the service account, and its scoped policy;
+it does not run `mc cors set`. The MinIO health probe runs the image's bundled
+`mc ready` command using an anonymous local health alias, so it does not require
+`curl` or a shell in the server image.
+
+Frontend Nginx sends `no-store` for the SPA document/fallback and one-year
+immutable caching for content-hashed `/assets/`. This keeps the entry document
+current after an image rebuild while allowing safe reuse of fingerprinted assets.
 
 ## Before a first deployment
 
@@ -33,10 +44,11 @@ has a 384 MiB `noeviction` memory cap. No volume is automatically pruned.
    using the shared webroot. Install and enable the supplied Certbot systemd
    timer for renewals.
    Nginx mounts `/etc/letsencrypt` read-only and redirects HTTP after issuance.
-4. Copy `.env.example` to `.env`, generate independent credentials, set mode
-   `0600`, and replace every placeholder. Keep the MinIO console private; only
-   its S3 API is published to the VPN interface. Backend uses a bucket-scoped
-   MinIO account; root credentials stay in MinIO and its one-shot initializer.
+4. Copy `deploy/vps/.env.example` to `deploy/vps/.env`, generate independent
+   credentials, set mode `0600`, and replace every placeholder. The renewal
+   systemd unit reads this same file. Keep the MinIO console private; only its
+   S3 API is published to the VPN interface. Backend uses a bucket-scoped MinIO
+   account; root credentials stay in MinIO and its one-shot initializer.
 5. Review image vulnerabilities and pin image digests for the release. The
    PostgreSQL, Redis, Nginx, and Certbot tags are versioned. MinIO uses the
    repository's existing Coollabs GHCR mirror at a release tag because the
@@ -69,8 +81,17 @@ sudo systemctl enable --now smartrec-disk-monitor.timer
 ```
 
 Enable `smartrec-certbot-renew.timer` after the HTTPS certificate exists and the
-edge container is running. The provided service renews with the shared webroot,
-then reloads Nginx. Read `journalctl -u smartrec-disk-monitor.service` and
+edge container is running:
+
+```sh
+sudo systemctl enable --now smartrec-certbot-renew.timer
+systemctl list-timers smartrec-certbot-renew.timer
+```
+
+The renewal service runs Compose with `/opt/smartrec/deploy/vps/.env`, uses the
+shared Certbot webroot and certificate volume, allows up to 15 minutes for
+ACME renewal, and reloads Nginx after Certbot succeeds. Read
+`journalctl -u smartrec-disk-monitor.service` and
 `journalctl -u smartrec-certbot-renew.service` for operator-visible results.
 
 The Frontend API URL is `https://PUBLIC_DOMAIN/api/v1`. Nginx routes `/ws-stomp`
@@ -78,7 +99,7 @@ to the Backend SockJS endpoint and `/api/v1/ws` for the job progress socket. It
 overwrites forwarded client headers, and the Backend must remain unpublished
 directly so the rate limiter sees the real client through the trusted proxy.
 MinIO browser upload/download URLs use `https://storage.PUBLIC_DOMAIN`; the
-initialization job applies exact-origin CORS to both buckets.
+MinIO server allows the exact Frontend origin through its API CORS setting.
 Docker DNS aliases route Backend's public MinIO client through the local TLS
 edge, so it does not rely on public-IP hairpin routing.
 

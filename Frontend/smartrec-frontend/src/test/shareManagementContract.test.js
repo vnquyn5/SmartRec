@@ -114,12 +114,42 @@ it("TC-04: Mặc định gán Scope là VIEW_ONLY nếu dữ liệu không cung 
   const raw = { id: "lnk_4", meetingId: "meet_1" };
   const normalized = normalizeShareLink(raw, "meet_1");
   assert.strictEqual(normalized.scope, SHARE_SCOPE.VIEW_ONLY);
+  assert.strictEqual(normalized.token, null);
+  assert.strictEqual(normalized.shareUrl, null);
+  assert.strictEqual(normalized.accessCount, null);
 });
 
 it("Gán đúng scope ALLOW_DOWNLOAD khi được chỉ định rõ", () => {
   const raw = { id: "lnk_5", meetingId: "meet_1", scope: SHARE_SCOPE.ALLOW_DOWNLOAD };
   const normalized = normalizeShareLink(raw, "meet_1");
   assert.strictEqual(normalized.scope, SHARE_SCOPE.ALLOW_DOWNLOAD);
+});
+
+it("Nhận đúng response envelope của Backend và chỉ tạo URL khi token trả về", () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { location: { origin: "https://smartrec.example.test" } };
+  try {
+    const normalized = normalizeShareLink({
+      shareLink: {
+        id: "link-1",
+        meetingId: "meet-1",
+        status: "ACTIVE",
+        createdAt: "2026-12-01T00:00:00Z",
+        expiresAt: null,
+        hasPasscode: true,
+      },
+      token: "one-time-secret",
+      url: "/api/v1/public/share/one-time-secret",
+    }, "meet-1");
+
+    assert.strictEqual(normalized.id, "link-1");
+    assert.strictEqual(normalized.token, "one-time-secret");
+    assert.ok(normalized.shareUrl.includes("/shared/meeting/meet-1?token=one-time-secret"));
+    assert.strictEqual(normalized.hasPasscode, true);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
 });
 
 // --------------------------------------------------------------------------

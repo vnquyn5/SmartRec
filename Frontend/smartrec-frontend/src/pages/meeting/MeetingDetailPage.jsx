@@ -915,6 +915,7 @@ export default function MeetingDetailPage() {
             transcripts={results?.transcripts || []}
             hasUnsavedReviewChanges={reviewSummaryDirty || reviewTasksDirty || reviewTranscriptDirty}
             defaultAuthorName={user?.name || ""}
+            serverBacked
           />
         </Suspense>
       )}

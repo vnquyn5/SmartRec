@@ -6,5 +6,6 @@ Requires=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/smartrec/deploy/vps
-ExecStart=/usr/bin/docker compose --profile ops run --rm certbot renew --webroot -w /var/www/certbot --quiet
-ExecStartPost=/usr/bin/docker compose exec -T edge nginx -s reload
+TimeoutStartSec=15min
+ExecStart=/usr/bin/docker compose --project-directory /opt/smartrec/deploy/vps --env-file /opt/smartrec/deploy/vps/.env --profile ops run --rm certbot renew --webroot -w /var/www/certbot --quiet
+ExecStartPost=/usr/bin/docker compose --project-directory /opt/smartrec/deploy/vps --env-file /opt/smartrec/deploy/vps/.env exec -T edge nginx -s reload

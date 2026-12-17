@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { ShareIcon } from "../common/icons";
 import {
-  SHARE_SCOPE,
   SHARE_LINK_STATUS,
   evaluatePasscodeStrength,
 } from "../../types/share";
@@ -9,9 +8,7 @@ import {
   getMeetingShareLinks,
   createMeetingShareLink,
   revokeMeetingShareLink,
-  getMeetingSecuritySettings,
-  updateMeetingPasscode,
-  removeMeetingPasscode,
+  updateMeetingShareLinkPasscode,
 } from "../../services/shareService";
 
 /* -------------------------------------------------------------------------- */
@@ -65,23 +62,20 @@ export default function ShareMeetingModal({
   // Tab State: 'links' | 'passcode'
   const [activeTab, setActiveTab] = useState("links");
 
-  // Dữ liệu Links & Settings
+  // Backend returns link metadata; the raw token is available only after creation.
   const [links, setLinks] = useState([]);
   const [loadingLinks, setLoadingLinks] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [securitySettings, setSecuritySettings] = useState({
-    isPasscodeProtected: false,
-    allowPublicSharing: true,
-  });
 
   // State Form tạo Link mới
   const [expiresInDays, setExpiresInDays] = useState(7);
-  const [scope, setScope] = useState(SHARE_SCOPE.VIEW_ONLY);
   const [requirePasscodeOnLink, setRequirePasscodeOnLink] = useState(false);
+  const [newLinkPasscode, setNewLinkPasscode] = useState("");
   const [creatingLink, setCreatingLink] = useState(false);
   const [newlyCreatedLink, setNewlyCreatedLink] = useState(null);
 
-  // State Passcode Form
+  // Passcodes belong to individual share links in the current Backend contract.
+  const [selectedPasscodeLinkId, setSelectedPasscodeLinkId] = useState("");
   const [newPasscode, setNewPasscode] = useState("");
   const [confirmPasscode, setConfirmPasscode] = useState("");
   const [showPasscodeText, setShowPasscodeText] = useState(false);
@@ -111,18 +105,19 @@ export default function ShareMeetingModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [linkToRevoke, onClose]);
 
-  // Tải danh sách Links và Cài đặt bảo mật
+  // Tải dữ liệu từ Backend; không dùng dữ liệu mẫu hoặc cache giả làm trạng thái thật.
   const loadShareData = useCallback(async () => {
     if (!meetingId) return;
     setLoadingLinks(true);
     setLoadError("");
     try {
-      const [linksData, secData] = await Promise.all([
-        getMeetingShareLinks(meetingId),
-        getMeetingSecuritySettings(meetingId),
-      ]);
+      const linksData = await getMeetingShareLinks(meetingId);
       setLinks(linksData);
-      setSecuritySettings(secData);
+      setSelectedPasscodeLinkId((current) =>
+        linksData.some((link) => link.id === current && link.status === SHARE_LINK_STATUS.ACTIVE)
+          ? current
+          : linksData.find((link) => link.status === SHARE_LINK_STATUS.ACTIVE)?.id || ""
+      );
     } catch (err) {
       setLoadError("Không thể tải thông tin liên kết chia sẻ. Vui lòng thử lại.");
     } finally {
@@ -138,16 +133,22 @@ export default function ShareMeetingModal({
   const handleCreateLink = async (e) => {
     e?.preventDefault();
     if (!meetingId || !isOwner || creatingLink) return;
+    if (requirePasscodeOnLink && newLinkPasscode.length < 4) {
+      alert("Mật mã bảo vệ liên kết phải có tối thiểu 4 ký tự.");
+      return;
+    }
     setCreatingLink(true);
     setNewlyCreatedLink(null);
     try {
       const created = await createMeetingShareLink(meetingId, {
-        expiresInDays: Number(expiresInDays) || null,
-        scope,
-        hasPasscode: requirePasscodeOnLink || securitySettings.isPasscodeProtected,
+        expiresInDays: expiresInDays == null ? null : Number(expiresInDays),
+        passcode: requirePasscodeOnLink ? newLinkPasscode : null,
       });
       setNewlyCreatedLink(created);
       setLinks((prev) => [created, ...prev]);
+      setSelectedPasscodeLinkId(created.id);
+      setNewLinkPasscode("");
+      setRequirePasscodeOnLink(false);
     } catch (err) {
       alert("Lỗi khi tạo liên kết chia sẻ: " + (err.message || "Vui lòng thử lại"));
     } finally {
@@ -196,13 +197,15 @@ export default function ShareMeetingModal({
 
     setSavingPasscode(true);
     try {
-      await updateMeetingPasscode(meetingId, clean);
-      setSecuritySettings((prev) => ({
-        ...prev,
-        isPasscodeProtected: true,
-        passcodeHint: `${clean.length} ký tự`,
-      }));
-      setPasscodeSuccessMsg("Đã cập nhật mật mã bảo vệ thành công!");
+      if (!selectedPasscodeLinkId) {
+        setPasscodeErrorMsg("Hãy chọn một liên kết đang hoạt động trước.");
+        return;
+      }
+      const updated = await updateMeetingShareLinkPasscode(meetingId, selectedPasscodeLinkId, clean);
+      setLinks((prev) => prev.map((link) => link.id === selectedPasscodeLinkId
+        ? { ...link, ...updated, token: link.token, shareUrl: link.shareUrl }
+        : link));
+      setPasscodeSuccessMsg("Đã cập nhật mật mã cho liên kết.");
       setNewPasscode("");
       setConfirmPasscode("");
     } catch (err) {
@@ -214,20 +217,18 @@ export default function ShareMeetingModal({
 
   // Hành động: Xóa bỏ Passcode
   const handleRemovePasscode = async () => {
-    if (!meetingId || !isOwner || savingPasscode) return;
-    if (!window.confirm("Bạn có chắc chắn muốn hủy bảo vệ mật mã cho cuộc họp này?")) return;
+    if (!meetingId || !selectedPasscodeLinkId || !isOwner || savingPasscode) return;
+    if (!window.confirm("Bạn có chắc chắn muốn gỡ mật mã khỏi liên kết này?")) return;
 
     setSavingPasscode(true);
     setPasscodeErrorMsg("");
     setPasscodeSuccessMsg("");
     try {
-      await removeMeetingPasscode(meetingId);
-      setSecuritySettings((prev) => ({
-        ...prev,
-        isPasscodeProtected: false,
-        passcodeHint: null,
-      }));
-      setPasscodeSuccessMsg("Đã xóa bỏ yêu cầu mật mã truy cập.");
+      const updated = await updateMeetingShareLinkPasscode(meetingId, selectedPasscodeLinkId, null);
+      setLinks((prev) => prev.map((link) => link.id === selectedPasscodeLinkId
+        ? { ...link, ...updated, token: link.token, shareUrl: link.shareUrl }
+        : link));
+      setPasscodeSuccessMsg("Đã gỡ mật mã khỏi liên kết.");
     } catch (err) {
       setPasscodeErrorMsg(err.message || "Không thể xóa mật mã.");
     } finally {
@@ -254,6 +255,8 @@ export default function ShareMeetingModal({
   };
 
   const passcodeStrength = evaluatePasscodeStrength(newPasscode);
+  const selectedPasscodeLink = links.find((link) => link.id === selectedPasscodeLinkId) || null;
+  const hasProtectedLinks = links.some((link) => link.hasPasscode && link.status === SHARE_LINK_STATUS.ACTIVE);
 
   return (
     <div
@@ -331,7 +334,7 @@ export default function ShareMeetingModal({
           >
             <LockIcon />
             <span>Bảo mật Passcode</span>
-            {securitySettings.isPasscodeProtected && (
+            {hasProtectedLinks && (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
             )}
           </button>
@@ -378,17 +381,12 @@ export default function ShareMeetingModal({
                         </select>
                       </div>
 
-                      {/* Quyền hạn (Scope) */}
+                      {/* Backend hiện chỉ trả public metadata; không công bố media/download scope. */}
                       <div>
                         <label className="block text-[11px] text-slate-400 mb-1">Quyền hạn truy cập:</label>
-                        <select
-                          value={scope}
-                          onChange={(e) => setScope(e.target.value)}
-                          className="w-full rounded-xl bg-[#0a1122] border border-[#1e2a44] px-3 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500 [color-scheme:dark] cursor-pointer"
-                        >
-                          <option value={SHARE_SCOPE.VIEW_ONLY}>Chỉ xem trực tuyến (An toàn)</option>
-                          <option value={SHARE_SCOPE.ALLOW_DOWNLOAD}>Xem & Tải bản ghi âm / video</option>
-                        </select>
+                        <div className="w-full rounded-xl bg-[#0a1122] border border-[#1e2a44] px-3 py-1.5 text-xs text-slate-300">
+                          Chỉ xem metadata công khai theo Backend contract
+                        </div>
                       </div>
                     </div>
 
@@ -412,6 +410,21 @@ export default function ShareMeetingModal({
                         {creatingLink ? "Đang tạo..." : "+ Tạo liên kết"}
                       </button>
                     </div>
+                    {requirePasscodeOnLink && (
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">Passcode cho liên kết (4–72 ký tự):</label>
+                        <input
+                          type="password"
+                          value={newLinkPasscode}
+                          onChange={(e) => setNewLinkPasscode(e.target.value)}
+                          autoComplete="new-password"
+                          maxLength={72}
+                          required
+                          minLength={4}
+                          className="w-full rounded-xl bg-[#0a1122] border border-[#1e2a44] px-3 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500 font-mono"
+                        />
+                      </div>
+                    )}
                   </form>
                 </div>
               )}
@@ -510,7 +523,7 @@ export default function ShareMeetingModal({
 
                               {/* Scope Badge */}
                               <span className="text-[10px] px-2 py-0.5 rounded-md bg-[#162238] text-slate-300 border border-slate-700">
-                                {link.scopeLabel || link.scope}
+                              Chỉ xem metadata
                               </span>
 
                               {link.hasPasscode && (
@@ -521,16 +534,18 @@ export default function ShareMeetingModal({
                               )}
                             </div>
 
-                            <div className="text-[11px] text-slate-400">
-                              {link.accessCount} lượt truy cập
-                            </div>
+                            {link.accessCount != null && (
+                              <div className="text-[11px] text-slate-400">{link.accessCount} lượt truy cập</div>
+                            )}
                           </div>
 
                           {/* Link URL box */}
                           <div className="flex items-center gap-2">
                             <input
                               readOnly
-                              value={link.shareUrl}
+                              value={link.shareUrl || ""}
+                              placeholder="URL chỉ được trả về khi tạo liên kết"
+                              aria-label="URL liên kết chia sẻ"
                               className={`flex-1 min-w-0 bg-[#070c18] border border-[#162238] px-2.5 py-1.5 text-xs font-mono rounded-lg outline-none select-all ${
                                 isRevoked ? "line-through text-slate-500" : "text-slate-300"
                               }`}
@@ -539,7 +554,7 @@ export default function ShareMeetingModal({
                             <button
                               type="button"
                               onClick={() => handleCopyLink(link)}
-                              disabled={isRevoked}
+                              disabled={isRevoked || !link.shareUrl}
                               className="px-3 py-1.5 bg-[#142038] hover:bg-[#1a2d52] disabled:opacity-40 text-slate-200 text-xs font-semibold rounded-lg border border-[#223356] transition shrink-0 cursor-pointer"
                             >
                               {copiedLinkId === link.id ? "Đã chép" : "Sao chép"}
@@ -574,7 +589,7 @@ export default function ShareMeetingModal({
             </div>
           )}
 
-          {/* TAB 2: QUẢN LÝ PASSCODE BẢO MẬT (TR02, 2.2, 4.2) */}
+          {/* TAB 2: PASSCODE ĐƯỢC GẮN VỚI TỪNG LINK THEO BACKEND CONTRACT */}
           {activeTab === "passcode" && (
             <div className="space-y-5">
               <div className="bg-[#10172a] border border-[#1e2a44] rounded-2xl p-5 shadow-sm space-y-4">
@@ -584,30 +599,51 @@ export default function ShareMeetingModal({
                       <LockIcon />
                     </div>
                     <div>
-                      <h4 className="text-sm font-bold text-white">Mật mã bảo vệ cuộc họp</h4>
+                      <h4 className="text-sm font-bold text-white">Mật mã cho liên kết chia sẻ</h4>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Yêu cầu khách phải nhập mật mã (PIN) để mở khóa nội dung và phụ đề
+                        Mỗi liên kết có mật mã riêng. Backend hiện xác minh quyền truy cập metadata công khai.
                       </p>
                     </div>
                   </div>
 
-                  {/* Trạng thái hiện tại */}
                   <span
                     className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
-                      securitySettings.isPasscodeProtected
+                      hasProtectedLinks
                         ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                         : "bg-slate-500/15 text-slate-400 border-slate-700"
                     }`}
                   >
-                    {securitySettings.isPasscodeProtected ? "Đã bật mật mã" : "Chưa bật"}
+                    {hasProtectedLinks ? "Có link dùng mật mã" : "Chưa có link dùng mật mã"}
                   </span>
                 </div>
 
-                {/* TR02 / 2.2: Không hiển thị lại mật mã cũ, masked dạng •••••••• */}
-                {securitySettings.isPasscodeProtected && (
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Liên kết đang hoạt động:</label>
+                  <select
+                    value={selectedPasscodeLinkId}
+                    onChange={(event) => {
+                      setSelectedPasscodeLinkId(event.target.value);
+                      setNewPasscode("");
+                      setConfirmPasscode("");
+                      setPasscodeErrorMsg("");
+                      setPasscodeSuccessMsg("");
+                    }}
+                    disabled={!links.some((link) => link.status === SHARE_LINK_STATUS.ACTIVE)}
+                    className="w-full rounded-xl bg-[#0a1122] border border-[#1e2a44] px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400 [color-scheme:dark]"
+                  >
+                    <option value="">Chọn liên kết</option>
+                    {links.filter((link) => link.status === SHARE_LINK_STATUS.ACTIVE).map((link) => (
+                      <option key={link.id} value={link.id}>
+                        {link.id}{link.hasPasscode ? " · Có mật mã" : " · Chưa có mật mã"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedPasscodeLink?.hasPasscode && (
                   <div className="p-3 rounded-xl bg-[#091124] border border-[#1b2a47] text-xs text-slate-300 flex items-center justify-between">
                     <div>
-                      <span className="text-slate-400 block text-[11px]">Mật mã hiện tại:</span>
+                      <span className="text-slate-400 block text-[11px]">Trạng thái mật mã:</span>
                       <span className="font-mono text-amber-300 text-sm tracking-widest font-bold">
                         ••••••••
                       </span>
@@ -619,29 +655,29 @@ export default function ShareMeetingModal({
                         disabled={savingPasscode}
                         className="px-3 py-1 bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 rounded-lg text-xs font-semibold transition cursor-pointer"
                       >
-                        Gỡ bỏ mật mã
+                        Gỡ mật mã khỏi link
                       </button>
                     )}
                   </div>
                 )}
 
-                {/* Form Đặt / Đổi Passcode mới */}
                 {isOwner && (
                   <form onSubmit={handleSavePasscode} className="space-y-3.5 pt-3 border-t border-[#18233c]">
                     <h5 className="text-xs font-bold text-slate-200">
-                      {securitySettings.isPasscodeProtected ? "Đổi mật mã mới:" : "Thiết lập mật mã mới:"}
+                      {selectedPasscodeLink?.hasPasscode ? "Đổi mật mã cho link:" : "Thiết lập mật mã cho link:"}
                     </h5>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">Mật mã mới (4-16 ký tự):</label>
+                        <label className="block text-[11px] text-slate-400 mb-1">Mật mã mới (4-72 ký tự):</label>
                         <div className="relative">
                           <input
                             type={showPasscodeText ? "text" : "password"}
                             value={newPasscode}
                             onChange={(e) => setNewPasscode(e.target.value)}
                             placeholder="Nhập mật mã"
-                            maxLength={16}
+                            maxLength={72}
+                            autoComplete="new-password"
                             className="w-full rounded-xl bg-[#0a1122] border border-[#1e2a44] px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400 font-mono tracking-wider"
                           />
                           <button
@@ -661,7 +697,8 @@ export default function ShareMeetingModal({
                           value={confirmPasscode}
                           onChange={(e) => setConfirmPasscode(e.target.value)}
                           placeholder="Nhập lại mật mã"
-                          maxLength={16}
+                          maxLength={72}
+                          autoComplete="new-password"
                           className="w-full rounded-xl bg-[#0a1122] border border-[#1e2a44] px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400 font-mono tracking-wider"
                         />
                       </div>
@@ -704,7 +741,7 @@ export default function ShareMeetingModal({
 
                       <button
                         type="submit"
-                        disabled={savingPasscode || !newPasscode}
+                        disabled={savingPasscode || !selectedPasscodeLinkId || !newPasscode}
                         className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-xs rounded-xl shadow-md shadow-amber-500/20 transition cursor-pointer active:scale-95"
                       >
                         {savingPasscode ? "Đang lưu..." : "Lưu mật mã"}
@@ -716,9 +753,7 @@ export default function ShareMeetingModal({
                 {/* Tiêu chuẩn an ninh TR02 / 4.2 */}
                 <div className="p-3 rounded-xl bg-[#090f1e] border border-[#17223b] text-[11px] text-slate-400 flex items-start gap-2">
                   <ShieldCheckIcon className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-                  <p>
-                    <strong>Nguyên tắc bảo mật SmartRec:</strong> Mật mã sau khi lưu được băm an toàn và không bao giờ hiển thị lại trên giao diện. Mật mã không lưu trong localStorage trình duyệt để bảo vệ tính bí mật của cuộc họp.
-                  </p>
+                  <p><strong>Bảo mật:</strong> Backend băm mật mã và chỉ trả cờ có/không. Plain passcode không được lưu trong localStorage.</p>
                 </div>
               </div>
             </div>
