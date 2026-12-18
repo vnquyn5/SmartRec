@@ -140,16 +140,9 @@ export default function GuestMeetingPage() {
 
           <Link
             to="/login"
-            className="px-3.5 py-1.5 rounded-lg border border-slate-700 text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition hidden sm:inline-block"
-          >
-            Đăng nhập
-          </Link>
-
-          <Link
-            to="/register"
             className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 transition shadow-sm"
           >
-            Dùng thử miễn phí
+            Đăng nhập
           </Link>
         </div>
       </header>

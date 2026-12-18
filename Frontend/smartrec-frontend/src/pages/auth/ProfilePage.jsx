@@ -1141,6 +1141,43 @@ const ProfilePage = () => {
                   </div>
                 </div>
               )}
+
+              {/* ══════════════ TAB: Quản lý Workspace ══════════════ */}
+              {activeTab === "workspace" && (
+                <div className="profile-section">
+                  <div className="profile-section-header">
+                    <div>
+                      <h1>Quản lý Workspace</h1>
+                      <p className="profile-section-desc">
+                        Quản lý thành viên, quyền hạn và không gian làm việc.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    role="alert"
+                    className="profile-tip-box"
+                    style={{
+                      borderColor: "rgba(239, 68, 68, 0.35)",
+                      background: "rgba(239, 68, 68, 0.08)",
+                    }}
+                  >
+                    <div className="profile-tip-icon" style={{ color: "#f87171" }}>
+                      {icons.info}
+                    </div>
+                    <div className="profile-tip-content">
+                      <strong style={{ color: "#fca5a5" }}>
+                        Không có quyền truy cập
+                      </strong>
+                      <p>
+                        {String(displayUser.role || "USER").toUpperCase() === "ADMIN"
+                          ? "Chức năng Quản lý Workspace hiện chưa khả dụng trong phiên bản MVP này."
+                          : `Tài khoản của bạn đang ở vai trò ${String(displayUser.role || "USER").toUpperCase()} nên không có quyền truy cập mục Quản lý Workspace. Vui lòng liên hệ Quản trị viên (Admin) nếu cần hỗ trợ.`}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>
