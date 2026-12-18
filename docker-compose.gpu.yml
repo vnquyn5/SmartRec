@@ -15,5 +15,7 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
 
       DIARIZATION_DEVICE: cpu
+      OCR_DEVICE: cpu
       WHISPER_DEVICE: cuda
       WHISPER_COMPUTE_TYPE: int8_float16
+      HF_TOKEN: ${HF_TOKEN:-}

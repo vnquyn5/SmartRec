@@ -142,7 +142,7 @@ smartrec:
     gemini-data-sharing-approved: ${GEMINI_DATA_SHARING_APPROVED:false}
     gemini-redaction-policy-version: ${GEMINI_REDACTION_POLICY_VERSION:}
     gemini-api-key: ${GEMINI_API_KEY:}
-    gemini-model: ${GEMINI_MODEL:}
+    gemini-model: ${GEMINI_MODEL:gemini-4-carbon}
     gemini-timeout-ms: ${GEMINI_TIMEOUT_MS:30000}
     gemini-max-attempts: ${GEMINI_MAX_ATTEMPTS:1}
     gemini-max-requests-per-job: ${GEMINI_MAX_REQUESTS_PER_JOB:0}

@@ -109,11 +109,11 @@ services:
       SMARTREC_WORKSPACE_ROOT: /tmp/smartrec_workspace
       DIARIZATION_DEVICE: ${DIARIZATION_DEVICE:-cpu}
 
-      HF_HOME: /root/.cache/huggingface
-      HF_HUB_CACHE: /root/.cache/huggingface/hub
-      PYANNOTE_CACHE: /root/.cache/huggingface/hub
-      STT_MODEL_ID: ${STT_MODEL_ID:-faster-whisper-small}
-      WHISPER_MODEL_PATH: /models/${STT_MODEL_ID:-faster-whisper-small}
+      HF_HOME: /hf_cache
+      HF_HUB_CACHE: /hf_cache/hub
+      PYANNOTE_CACHE: /hf_cache/hub
+      STT_MODEL_ID: ${STT_MODEL_ID:-faster-whisper-large-v3}
+      WHISPER_MODEL_PATH: /models/${STT_MODEL_ID:-faster-whisper-large-v3}
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
       BACKEND_BASE_URL: ${BACKEND_BASE_URL:-http://host.docker.internal:8082/api/v1}
@@ -126,7 +126,7 @@ services:
       - chromadb
     volumes:
       - ${SMARTREC_MODELS_DIR:?Set SMARTREC_MODELS_DIR to an absolute host path}:/models:ro
-      - ${SMARTREC_HF_CACHE_DIR:?Set SMARTREC_HF_CACHE_DIR to an absolute path}:/root/.cache/huggingface:ro
+      - ${SMARTREC_HF_CACHE_DIR:?Set SMARTREC_HF_CACHE_DIR to an absolute path}:/hf_cache
       - smartrec_llm_debug:/var/lib/smartrec/llm-debug
     restart: unless-stopped
     networks:
@@ -167,13 +167,13 @@ services:
       SMARTREC_WORKSPACE_ROOT: /tmp/smartrec_workspace
       DIARIZATION_DEVICE: ${DIARIZATION_DEVICE:-cpu}
 
-      HF_HOME: /root/.cache/huggingface
-      HF_HUB_CACHE: /root/.cache/huggingface/hub
-      PYANNOTE_CACHE: /root/.cache/huggingface/hub
+      HF_HOME: /hf_cache
+      HF_HUB_CACHE: /hf_cache/hub
+      PYANNOTE_CACHE: /hf_cache/hub
 
-      STT_MODEL_ID: ${STT_MODEL_ID:-faster-whisper-small}
+      STT_MODEL_ID: ${STT_MODEL_ID:-faster-whisper-large-v3}
 
-      WHISPER_MODEL_PATH: /models/${STT_MODEL_ID:-faster-whisper-small}
+      WHISPER_MODEL_PATH: /models/${STT_MODEL_ID:-faster-whisper-large-v3}
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
       SMARTREC_HEARTBEAT_INTERVAL_SECONDS: ${SMARTREC_HEARTBEAT_INTERVAL_SECONDS:-12}
@@ -187,7 +187,7 @@ services:
       - minio
     volumes:
       - ${SMARTREC_MODELS_DIR:?Set SMARTREC_MODELS_DIR to an absolute host path}:/models:ro
-      - ${SMARTREC_HF_CACHE_DIR:?Set SMARTREC_HF_CACHE_DIR to an absolute path}:/root/.cache/huggingface:ro
+      - ${SMARTREC_HF_CACHE_DIR:?Set SMARTREC_HF_CACHE_DIR to an absolute path}:/hf_cache
     restart: unless-stopped
     networks:
       - smartrec-net

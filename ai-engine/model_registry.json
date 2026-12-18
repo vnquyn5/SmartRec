@@ -20,14 +20,14 @@
       "version": "3.0",
       "runtime": "local",
       "device": "auto",
-      "status": "disabled"
+      "status": "enabled"
     },
     {
       "model_name": "faster-whisper-small",
       "version": "1.0",
       "runtime": "local",
       "device": "auto",
-      "status": "enabled"
+      "status": "disabled"
     },
     {
       "model_name": "PP-OCRv6_medium_det",

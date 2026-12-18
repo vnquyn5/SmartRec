@@ -79,6 +79,7 @@ backups/
 
 # Spring Boot local environment
 /.env.spring.local
+/deploy/gpu/.env.gpu
 
 # Local persisted ASR test data
 /ai-engine/tests/fixtures/persisted_asr_*.json

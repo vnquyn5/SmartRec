@@ -233,7 +233,11 @@ def create_whisper_adapter(
 ) -> LocalModelAdapter:
     """Build the configured STT backend; unsupported formats fail closed."""
     backend = os.getenv("STT_BACKEND", "faster-whisper").strip().lower()
-    configured_path = model_path or os.getenv("WHISPER_MODEL_PATH")
+    model_id_default = "faster-whisper-large-v3"
+    configured_model_id = os.getenv("STT_MODEL_ID", model_id_default)
+    configured_path = model_path or os.getenv(
+        "WHISPER_MODEL_PATH", f"/models/{configured_model_id}"
+    )
     if not configured_path:
         raise ValueError("Thiếu WHISPER_MODEL_PATH cho STT model.")
     weights_path = Path(configured_path).expanduser().resolve()
@@ -277,18 +281,24 @@ def create_whisper_adapter(
 
     if backend not in {"faster-whisper", "faster_whisper", "ct2"}:
         raise ValueError(f"STT_BACKEND không được hỗ trợ: {backend}")
+    model_id = configured_model_id or weights_path.name
     if not weights_path.is_dir():
-        raise FileNotFoundError(f"Không tìm thấy thư mục model Faster-Whisper: {weights_path}")
+        raise FileNotFoundError(
+            f"Thiếu model Faster-Whisper '{model_id}': cần thư mục {weights_path} "
+            f"và file {weights_path / 'model.bin'} (mặc định large-v3: "
+            "/models/faster-whisper-large-v3/model.bin)."
+        )
     if not (weights_path / "model.bin").is_file():
-        raise FileNotFoundError(f"Thiếu model.bin trong: {weights_path}")
+        raise FileNotFoundError(
+            f"Thiếu weights Faster-Whisper tại {weights_path / 'model.bin'} "
+            "(mặc định large-v3: /models/faster-whisper-large-v3/model.bin)."
+        )
 
     supported_models = {
         "faster-whisper-small": "1.0",
         "faster-whisper-medium": "1.0",
         "faster-whisper-large-v3": "3.0",
     }
-    configured_model_id = os.getenv("STT_MODEL_ID")
-    model_id = configured_model_id or weights_path.name
     if model_id not in supported_models:
         raise ValueError(f"Model STT không được hỗ trợ bởi Faster-Whisper: {model_id}")
     if weights_path.name in supported_models and weights_path.name != model_id:

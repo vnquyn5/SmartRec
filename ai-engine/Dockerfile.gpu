@@ -14,7 +14,7 @@ RUN apt-get update && \
         ffmpeg libsndfile1 libgomp1 && \
     rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt requirements_ai.txt ./
+COPY requirements.txt requirements_ai.txt requirements_ocr.txt ./
 
 # PyTorch CUDA - cần xác minh trên NVIDIA GPU.
 # PyTorch CUDA 12.8
@@ -28,10 +28,13 @@ RUN python -m pip install --no-deps \
     torchcodec==0.16.0 \
     --index-url https://download.pytorch.org/whl/cpu
 
-RUN python -m pip install \
-    -r requirements.txt -r requirements_ai.txt && \
+# OCR installs opencv-contrib-python, so remove the conflicting headless wheel
+# from the shared worker requirements before installing the complete stack.
+RUN sed '/^opencv-python-headless==/d' requirements.txt > /tmp/requirements-worker.txt && \
+    python -m pip install \
+    -r /tmp/requirements-worker.txt -r requirements_ai.txt -r requirements_ocr.txt && \
     python -m pip check && \
-    python -c "import torch, pyannote.audio; assert torch.version.cuda is not None"
+    python -c "import torch, pyannote.audio, paddle, paddleocr; assert torch.version.cuda is not None and torch.version.cuda.startswith('12.8')"
 
 COPY app ./app
 COPY model_registry.json ./model_registry.json

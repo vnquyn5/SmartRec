@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     pyannote_min_speakers: Optional[int] = Field(default=None, gt=0)
     pyannote_max_speakers: Optional[int] = Field(default=None, gt=0)
 
+    # Faster-Whisper model selection (weights are mounted under /models).
+    stt_model_id: str = "faster-whisper-large-v3"
+
     # PaddleOCR Settings
     # Model paths can be mounted from Docker host storage.
     ocr_detection_model_dir: Optional[str] = None
