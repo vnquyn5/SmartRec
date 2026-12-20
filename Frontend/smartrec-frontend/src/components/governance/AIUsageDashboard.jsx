@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import AiUsageChart from './AiUsageChart';
 
 const RANGE_OPTIONS = [
   { value: 'today', label: 'Hôm nay' },
@@ -125,6 +126,14 @@ export default function AIUsageDashboard({
           </div>
         ))}
       </div>
+
+      {!loading && !error && usageData && (
+        <AiUsageChart
+          dailySeries={usageData.dailySeries || []}
+          modelBreakdown={usageData.modelBreakdown || []}
+          summary={usageData.summary || {}}
+        />
+      )}
 
       <div className="rounded-2xl border border-[#1b2640] bg-[#0c1324] overflow-hidden">
         <div className="px-4 py-3 border-b border-[#18233c] flex items-center justify-between gap-3">
