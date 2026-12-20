@@ -280,7 +280,14 @@ function renderWordBlock(block, { docModel, config, theme }) {
                   <td className="p-1.5 text-center border border-slate-300 font-semibold">
                     {task.task_index ?? idx + 1}
                   </td>
-                  <td className="p-1.5 border border-slate-300 text-slate-800">{task.content}</td>
+                  <td className="p-1.5 border border-slate-300 text-slate-800">
+                    <div>{task.content}</div>
+                    {task.description && (
+                      <div className="mt-1 text-[0.88em] leading-snug text-slate-600 whitespace-pre-line">
+                        {task.description}
+                      </div>
+                    )}
+                  </td>
                   <td className="p-1.5 border border-slate-300 text-slate-700">
                     {task.assignee || '—'}
                   </td>
@@ -502,11 +509,10 @@ export default function DocxLivePreview({
                 key={sp}
                 type="button"
                 onClick={() => updateWordOptions({ lineSpacing: sp })}
-                className={`px-2 py-0.5 rounded font-medium transition ${
-                  wordOptions.lineSpacing === sp
+                className={`px-2 py-0.5 rounded font-medium transition ${wordOptions.lineSpacing === sp
                     ? 'bg-[#2563eb] text-white'
                     : 'text-slate-400 hover:text-white'
-                }`}
+                  }`}
               >
                 {sp}x
               </button>
@@ -525,11 +531,10 @@ export default function DocxLivePreview({
               key={item.key}
               type="button"
               onClick={() => updateWordOptions({ [item.key]: !wordOptions[item.key] })}
-              className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition ${
-                wordOptions[item.key] !== false
+              className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition ${wordOptions[item.key] !== false
                   ? 'bg-[#13203d] border-[#38bdf8]/60 text-[#38bdf8]'
                   : 'bg-[#0c1428] border-[#1e2d50] text-slate-400 hover:text-white'
-              }`}
+                }`}
             >
               {item.label}
             </button>
@@ -538,11 +543,10 @@ export default function DocxLivePreview({
           <button
             type="button"
             onClick={() => setNoteOpen((prev) => !prev)}
-            className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition ${
-              noteOpen || wordOptions.reviewNote
+            className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition ${noteOpen || wordOptions.reviewNote
                 ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
                 : 'bg-[#0c1428] border-[#1e2d50] text-slate-400 hover:text-white'
-            }`}
+              }`}
           >
             + Ghi chú duyệt
           </button>
@@ -553,9 +557,8 @@ export default function DocxLivePreview({
                 key={scale}
                 type="button"
                 onClick={() => setZoom(scale)}
-                className={`px-1.5 py-0.5 rounded font-semibold transition ${
-                  zoom === scale ? 'bg-[#13203d] text-[#38bdf8]' : 'text-slate-400 hover:text-white'
-                }`}
+                className={`px-1.5 py-0.5 rounded font-semibold transition ${zoom === scale ? 'bg-[#13203d] text-[#38bdf8]' : 'text-slate-400 hover:text-white'
+                  }`}
               >
                 {Math.round(scale * 100)}%
               </button>

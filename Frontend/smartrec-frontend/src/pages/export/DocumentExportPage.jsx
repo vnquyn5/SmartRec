@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import LivePreviewExporter from '../../components/exporter/LivePreviewExporter';
 import { getMeetings } from '../../services/meetingService';
 import { downloadMeetingExport, getMeetingExportPreview } from '../../services/meetingExportService.js';
+import { loadTaskDescriptions } from '../../services/meetingReviewService.js';
 import SmartExporterTools from './SmartExporterTools.jsx';
 
 export default function DocumentExportPage() {
@@ -96,14 +97,22 @@ export default function DocumentExportPage() {
   const summaryList = preview?.executiveSummary
     ? [{ heading: 'Tóm tắt điều hành', content: preview.executiveSummary }]
     : [];
-  const tasks = (preview?.actionItems || []).map((item, index) => ({
-    task_index: index + 1,
-    content: item.title,
-    assignee: item.assigneeName || '',
-    responsible: '',
-    deadline: item.deadline || '',
-    status: item.status || '',
-  }));
+  const savedDescriptions = useMemo(
+    () => (selectedMeetingId ? loadTaskDescriptions(selectedMeetingId) : {}),
+    [selectedMeetingId],
+  );
+  const tasks = (preview?.actionItems || []).map((item, index) => {
+    const key = item.id ? String(item.id) : item.title;
+    return {
+      task_index: index + 1,
+      content: item.title,
+      description: key ? (savedDescriptions[key] || '') : '',
+      assignee: item.assigneeName || '',
+      responsible: '',
+      deadline: item.deadline || '',
+      status: item.status || '',
+    };
+  });
 
   return (
     <div className="min-h-full bg-[#070b19] text-slate-100 p-4 sm:p-6 flex flex-col gap-5">

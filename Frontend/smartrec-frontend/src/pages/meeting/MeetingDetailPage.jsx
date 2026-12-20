@@ -38,9 +38,14 @@ function groupSegments(segments = []) {
   return mapSpeakerManagementSegments(segments);
 }
 
-function apiMessage(error, fallback) {
-  const message = error?.response?.data?.message;
-  return typeof message === "string" && message.trim() ? message : fallback;
+function formatReviewSaveError(error, fallback) {
+  const status = error?.status || error?.response?.status;
+  const code = error?.code || error?.response?.data?.code;
+  const msg = error?.message || error?.response?.data?.message || fallback;
+  if (status) {
+    return `[HTTP ${status}${code ? ` · ${code}` : ""}] ${msg}`;
+  }
+  return msg || fallback;
 }
 
 export default function MeetingDetailPage() {
@@ -77,6 +82,7 @@ export default function MeetingDetailPage() {
   const activeMeetingIdRef = useRef(null);
   const requestedJobIdsRef = useRef(new Set());
   const resultsSnapshotRef = useRef(null);
+  const saveReviewInFlightRef = useRef(false);
   const progressSequenceRef = useRef(new Map());
 
   useEffect(() => {
@@ -543,14 +549,23 @@ export default function MeetingDetailPage() {
       throw new Error("Chỉ có thể lưu review cho Job hiện hành đã hoàn thành.");
     }
 
+    if (saveReviewInFlightRef.current) {
+      throw new Error("Đang lưu review, vui lòng chờ thao tác hiện tại hoàn tất.");
+    }
+    saveReviewInFlightRef.current = true;
     setReviewRefreshWarning("");
-    await saveMeetingReview(id, currentJobId, {
-      summary: summaryText,
-      actionItems,
-      newActionItems: reviewChanges.newActionItems,
-      removedActionItemIds: reviewChanges.removedActionItemIds,
-      transcriptCorrections: reviewChanges.transcriptCorrections,
-    });
+    try {
+      await saveMeetingReview(id, currentJobId, {
+        summary: summaryText,
+        actionItems,
+        newActionItems: reviewChanges.newActionItems,
+        removedActionItemIds: reviewChanges.removedActionItemIds,
+        transcriptCorrections: reviewChanges.transcriptCorrections,
+      });
+    } catch (error) {
+      saveReviewInFlightRef.current = false;
+      throw new Error(formatReviewSaveError(error, "Không thể lưu review lên máy chủ."));
+    }
 
     const updatedItems = new Map(actionItems.map((item) => [String(item.id), item]));
     const createdItems = (reviewChanges.newActionItems || []).map((item, index) => ({
@@ -564,6 +579,7 @@ export default function MeetingDetailPage() {
       status: 'OPEN',
       reviewDisposition: 'INCLUDED',
       createdByReview: true,
+      pendingSyncAfterSave: true,
       _localKey: `review-created-${Date.now()}-${index}`,
     }));
     const nextActionItems = current.actionItems.map((item) => {
@@ -608,7 +624,9 @@ export default function MeetingDetailPage() {
       resultsSnapshotRef.current = mapped;
       setResults(mapped);
     } catch {
-      setReviewRefreshWarning("Backend đã xác nhận lưu review (HTTP 204); màn hình đang hiển thị giá trị đã gửi vì chưa tải lại được kết quả mới nhất.");
+      setReviewRefreshWarning("Backend đã xác nhận lưu review (HTTP 204), nhưng chưa tải lại được ID mới nhất. Không gửi tạo trùng — hãy bấm tải lại để đồng bộ ID.");
+    } finally {
+      saveReviewInFlightRef.current = false;
     }
     return true;
   }, [id, meetingId, meeting?.id, meeting?.activeJobId, job?.id, job?.status]);
@@ -636,13 +654,29 @@ export default function MeetingDetailPage() {
     if (!current || !Array.isArray(current.actionItems)) {
       throw new Error("Không có Action Items từ Backend để review.");
     }
-    const changes = buildReviewTaskChanges(current.actionItems, draftTasks);
-    await persistReview(current.summary?.executiveSummary || "", changes.actionItems, {
+    const hasPendingSync = current.actionItems.some((item) => item.pendingSyncAfterSave && item.id == null);
+    if (hasPendingSync) {
+      const currentJobId = job?.id || meeting?.activeJobId;
+      try {
+        const refreshed = await api.get(`/meetings/${id}/jobs/${currentJobId}/results`);
+        if (refreshed?.meetingId === id && refreshed?.jobId === currentJobId) {
+          const mapped = mapMeetingResults(refreshed);
+          resultsSnapshotRef.current = mapped;
+          setResults(mapped);
+          setReviewRefreshWarning("");
+        }
+      } catch {
+        throw new Error("Các công việc vừa tạo đã được lưu trên Backend nhưng chưa đồng bộ được ID do lỗi mạng. Vui lòng thử tải lại kết quả trước khi lưu tiếp để tránh tạo trùng.");
+      }
+    }
+    const latest = resultsSnapshotRef.current;
+    const changes = buildReviewTaskChanges(latest.actionItems, draftTasks);
+    await persistReview(latest.summary?.executiveSummary || "", changes.actionItems, {
       newActionItems: changes.newActionItems,
       removedActionItemIds: changes.removedActionItemIds,
     });
     setReviewTasksDirty(false);
-  }, [persistReview]);
+  }, [id, job?.id, meeting?.activeJobId, persistReview]);
 
   const isCurrentMeeting = meetingId === id && meeting?.id === id;
   const currentSpeakers =

@@ -1,5 +1,12 @@
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export function getAssigneeIdentityKind(item) {
+  if (item?.assigneeUserId) return 'user';
+  if (item?.assigneeSpeakerId) return 'speaker';
+  const name = String(item?.assignee ?? item?.assigneeName ?? '').trim();
+  return name ? 'manual' : 'unassigned';
+}
+
 export function buildReviewTaskChanges(actionItems, draftTasks) {
   if (!Array.isArray(actionItems)) throw new Error('Không có Action Items từ Backend để review.');
   const includedItems = actionItems.filter((item) => item.reviewDisposition !== 'EXCLUDED');

@@ -177,11 +177,32 @@ export default function LivePreviewExporter({
             <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#13203d] text-[#38bdf8] border border-[#243b6b]">
               {activeFormatMeta.label}
             </span>
+            {serverBacked && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  hasUnsavedReviewChanges
+                    ? 'bg-amber-950/50 text-amber-300 border-amber-500/40'
+                    : serverExporting
+                      ? 'bg-sky-950/50 text-sky-300 border-sky-500/40'
+                      : noticeType === 'error' && notice
+                        ? 'bg-rose-950/50 text-rose-300 border-rose-500/40'
+                        : 'bg-emerald-950/40 text-emerald-300 border-emerald-500/35'
+                }`}
+              >
+                {hasUnsavedReviewChanges
+                  ? 'Chưa lưu Review'
+                  : serverExporting
+                    ? 'Đang xuất tệp...'
+                    : noticeType === 'error' && notice
+                      ? 'Lỗi xuất'
+                      : 'Đã lưu Review (Chính thức)'}
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">
             {serverBacked
-              ? 'Xem trước nội dung Review đã lưu. Tệp tải về được tạo từ mẫu chuẩn của Backend.'
-              : 'Xem trước trực tiếp thời gian thực — thay đổi tùy chọn bên trái sẽ cập nhật ngay trên bản xem trước.'}
+              ? 'Xem trước nội dung Review đã lưu từ Backend. Chỉnh sửa hiển thị bên trái chỉ áp dụng cho khung xem trước, không thay đổi dữ liệu đã lưu chính thức.'
+              : 'Xem trước trực tiếp thời gian thực — thay đổi tùy chọn bên trái chỉ dùng trong bản xem trước tạm thời.'}
           </p>
         </div>
 
@@ -208,10 +229,19 @@ export default function LivePreviewExporter({
             onClick={handleDownload}
             className="px-4 py-1.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-xs font-semibold text-white shadow-sm disabled:opacity-40 transition"
           >
-            Xuất {activeFormatMeta.ext.toUpperCase()}
+            {serverExporting ? 'Đang xuất...' : `Xuất ${activeFormatMeta.ext.toUpperCase()}`}
           </button>
         </div>
       </div>
+
+      {hasUnsavedReviewChanges && (
+        <div
+          role="alert"
+          className="px-4 py-2.5 rounded-xl border border-amber-500/40 bg-amber-950/30 text-xs text-amber-200"
+        >
+          <strong>Cảnh báo chưa lưu Review:</strong> Bạn đang có thay đổi Summary hoặc Action Items chưa lưu lên Backend. Hãy bấm Lưu Review trước khi xuất để tệp tải về đồng bộ với nội dung mới nhất.
+        </div>
+      )}
 
       {notice && (
         <div

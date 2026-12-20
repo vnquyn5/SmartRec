@@ -33,6 +33,7 @@ export default function MeetingTasksTab({
   meetingId,
   tasks = [],
   transcripts = [],
+  speakers = [],
   onEvidenceClick,
   onSeekSegment,
   onSaveTasks,
@@ -68,6 +69,7 @@ export default function MeetingTasksTab({
         <TaskTableEditor
           meetingId={meetingId}
           initialTasks={editorTasks}
+          speakers={speakers}
           onSeekSegment={onSeekSegment}
           onSaveTasks={onSaveTasks}
           onDraftChange={onDraftChange}

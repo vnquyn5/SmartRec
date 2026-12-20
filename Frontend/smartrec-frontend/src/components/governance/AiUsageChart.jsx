@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import ChartJsCanvas from './ChartJsCanvas';
+import { useTheme } from '../../context/ThemeContext.jsx';
 
 function formatCompactTokens(value) {
   if (value == null || !Number.isFinite(Number(value))) return '—';
@@ -19,12 +20,27 @@ const DARK_TOOLTIP = {
   cornerRadius: 10,
 };
 
+const LIGHT_TOOLTIP = {
+  backgroundColor: 'rgba(255, 255, 255, 0.96)',
+  borderColor: '#cbd5e1',
+  borderWidth: 1,
+  titleColor: '#0f172a',
+  bodyColor: '#334155',
+  padding: 10,
+  cornerRadius: 10,
+};
+
 export default function AiUsageChart({
   dailySeries = [],
   modelBreakdown = [],
   summary = {},
 }) {
   const [resourceMode, setResourceMode] = useState('hardware'); // 'hardware' | 'tokens'
+  const { isLight } = useTheme();
+  const activeTooltip = isLight ? LIGHT_TOOLTIP : DARK_TOOLTIP;
+  const legendColor = isLight ? '#334155' : '#cbd5e1';
+  const tickColor = isLight ? '#64748b' : '#94a3b8';
+  const gridColor = isLight ? 'rgba(148, 163, 184, 0.22)' : 'rgba(148, 163, 184, 0.12)';
 
   const localJobs = summary.localJobs || 0;
   const cloudJobs = summary.cloudJobs || 0;
@@ -114,22 +130,28 @@ export default function AiUsageChart({
       interaction: { mode: 'index', intersect: false },
       plugins: {
         legend: {
-          labels: { color: '#cbd5e1', font: { size: 11 }, boxWidth: 12 },
+          labels: {
+            color: legendColor,
+            usePointStyle: true,
+            pointStyle: 'circle',
+            font: { size: 11, weight: '600' },
+            boxWidth: 8,
+          },
         },
-        tooltip: DARK_TOOLTIP,
+        tooltip: activeTooltip,
       },
       scales: {
         x: {
-          grid: { color: 'rgba(148, 163, 184, 0.08)' },
-          ticks: { color: '#94a3b8', font: { size: 10 } },
+          grid: { color: isLight ? 'rgba(148, 163, 184, 0.14)' : 'rgba(148, 163, 184, 0.08)' },
+          ticks: { color: tickColor, font: { size: 10 } },
         },
         y: {
           position: 'left',
           beginAtZero: true,
           suggestedMax: resourceMode === 'hardware' ? 100 : undefined,
-          grid: { color: 'rgba(148, 163, 184, 0.12)' },
+          grid: { color: gridColor },
           ticks: {
-            color: '#38bdf8',
+            color: isLight ? '#0284c7' : '#38bdf8',
             font: { size: 10 },
             callback: (val) =>
               resourceMode === 'hardware' ? `${val}%` : formatCompactTokens(val),
@@ -140,14 +162,21 @@ export default function AiUsageChart({
           beginAtZero: true,
           grid: { drawOnChartArea: false },
           ticks: {
-            color: resourceMode === 'hardware' ? '#c084fc' : '#fbbf24',
+            color:
+              resourceMode === 'hardware'
+                ? isLight
+                  ? '#7c3aed'
+                  : '#c084fc'
+                : isLight
+                  ? '#b45309'
+                  : '#fbbf24',
             font: { size: 10 },
             callback: (val) => (resourceMode === 'hardware' ? `${val}G` : `${val}s`),
           },
         },
       },
     }),
-    [resourceMode]
+    [resourceMode, isLight, legendColor, activeTooltip, tickColor, gridColor]
   );
 
   // 2. Cost Trend Chart: null means the Backend did not record a verified estimate.

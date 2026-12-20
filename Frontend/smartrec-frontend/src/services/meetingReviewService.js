@@ -82,6 +82,45 @@ export async function saveMeetingTasks(meetingId, tasks) {
   return normalized;
 }
 
+export function loadTaskDescriptions(meetingId) {
+  const saved = readStorageJson(buildKey('task_descriptions', meetingId), {});
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+}
+
+export function saveTaskDescriptions(meetingId, descriptionMap) {
+  const safeMap = descriptionMap && typeof descriptionMap === 'object' && !Array.isArray(descriptionMap)
+    ? descriptionMap
+    : {};
+  return writeStorageJson(buildKey('task_descriptions', meetingId), safeMap);
+}
+
+export function loadTranscriptEditHistory(meetingId) {
+  const saved = readStorageJson(buildKey('transcript_history', meetingId), {});
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+}
+
+export function appendTranscriptEditHistory(meetingId, segmentId, entry) {
+  if (!meetingId || !segmentId || !entry) return {};
+  const key = String(segmentId);
+  const current = loadTranscriptEditHistory(meetingId);
+  const existing = Array.isArray(current[key]) ? current[key] : [];
+  const next = {
+    ...current,
+    [key]: [
+      {
+        versionId: `ver-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        previousText: entry.previousText ?? '',
+        nextText: entry.nextText ?? '',
+        action: entry.action || 'EDIT',
+        savedAt: new Date().toISOString(),
+      },
+      ...existing,
+    ].slice(0, 20),
+  };
+  writeStorageJson(buildKey('transcript_history', meetingId), next);
+  return next;
+}
+
 /**
  * Clears saved task overrides for a meeting so it reverts to original AI tasks.
  */
