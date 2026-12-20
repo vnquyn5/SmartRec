@@ -1,5 +1,9 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
+  appendTranscriptEditHistory,
+  loadTranscriptEditHistory,
+} from '../../services/meetingReviewService';
+import {
   filterTranscriptSegments,
   formatTranscriptTime,
   findActiveTranscriptSegment,
@@ -27,6 +31,9 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
   const [transcriptSaveErrors, setTranscriptSaveErrors] = useState({});
   const [savingTranscriptId, setSavingTranscriptId] = useState(null);
   const [originalOpen, setOriginalOpen] = useState({});
+  const [historyOpen, setHistoryOpen] = useState({});
+  const [transcriptHistory, setTranscriptHistory] = useState(() => loadTranscriptEditHistory(meetingId));
+  const [pendingRestore, setPendingRestore] = useState(null); // { segment, targetText, label }
   const scrollContainerRef = useRef(null);
   const segmentNodesRef = useRef(new Map());
   const lastAutoScrolledSegmentIdRef = useRef(null);
@@ -48,6 +55,8 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
   useEffect(() => {
     setTranscriptDrafts({});
     setTranscriptSaveErrors({});
+    setPendingRestore(null);
+    setTranscriptHistory(loadTranscriptEditHistory(meetingId));
     setOriginalOpen({});
   }, [meetingId, jobId]);
 
@@ -192,6 +201,13 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
     setTranscriptSaveErrors((current) => ({ ...current, [id]: '' }));
     try {
       await onSaveTranscriptCorrection([{ id: segment.id, textContent }]);
+      setTranscriptHistory(
+        appendTranscriptEditHistory(meetingId, id, {
+          previousText: segment.text,
+          nextText: textContent,
+          action: 'EDIT',
+        }),
+      );
       setTranscriptDrafts((current) => {
         const next = { ...current };
         delete next[id];
@@ -201,6 +217,37 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
       setTranscriptSaveErrors((current) => ({
         ...current,
         [id]: saveError?.message || 'Không thể lưu chỉnh sửa transcript lên Backend.',
+      }));
+    } finally {
+      setSavingTranscriptId(null);
+    }
+  };
+
+  const confirmRestoreTranscript = async () => {
+    if (!pendingRestore || savingTranscriptId) return;
+    const { segment, targetText } = pendingRestore;
+    const id = String(segment.id);
+    const cleanText = String(targetText || '').trim();
+    if (!cleanText || cleanText === segment.text) {
+      setPendingRestore(null);
+      return;
+    }
+    setSavingTranscriptId(id);
+    setTranscriptSaveErrors((current) => ({ ...current, [id]: '' }));
+    try {
+      await onSaveTranscriptCorrection([{ id: segment.id, textContent: cleanText }]);
+      setTranscriptHistory(
+        appendTranscriptEditHistory(meetingId, id, {
+          previousText: segment.text,
+          nextText: cleanText,
+          action: 'RESTORE',
+        }),
+      );
+      setPendingRestore(null);
+    } catch (saveError) {
+      setTranscriptSaveErrors((current) => ({
+        ...current,
+        [id]: saveError?.message || 'Không thể khôi phục phiên bản transcript.',
       }));
     } finally {
       setSavingTranscriptId(null);
@@ -303,6 +350,15 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
                     Attribution unavailable
                   </span>
                 )}
+                {segment.humanCorrected ? (
+                  <span className="rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                    Người dùng đã sửa
+                  </span>
+                ) : (
+                  <span className="rounded border border-slate-600/50 bg-slate-800/60 px-1.5 py-0.5 text-[9px] font-medium text-slate-300">
+                    Bản gốc AI
+                  </span>
+                )}
                 {isActive && isPlaying && <span className="text-[10px] font-semibold text-sky-300">▶ Đang phát</span>}
                 {isActive && !isPlaying && <span className="text-[10px] font-semibold text-sky-300">Đang chọn</span>}
               </button>
@@ -331,25 +387,52 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
                     <button type="button" onClick={() => setOriginalOpen((current) => ({
                       ...current, [String(segment.id)]: !current[String(segment.id)],
                     }))} className="text-[10px] text-sky-300 hover:text-white">
-                      {originalOpen[String(segment.id)] ? 'Hide original AI text' : 'Show original AI text'}
+                      {originalOpen[String(segment.id)] ? 'Ẩn bản gốc AI' : 'Xem bản gốc AI'}
+                    </button>
+                  )}
+                  {canEditTranscript && segment.humanCorrected && segment.originalAiText != null && segment.originalAiText !== segment.text && (
+                    <button
+                      type="button"
+                      onClick={() => setPendingRestore({
+                        segment,
+                        targetText: segment.originalAiText,
+                        label: 'Bản gốc AI',
+                      })}
+                      disabled={savingTranscriptId === String(segment.id)}
+                      className="text-[10px] text-amber-300 hover:text-amber-200 disabled:opacity-50"
+                    >
+                      Khôi phục bản gốc AI
+                    </button>
+                  )}
+                  {Array.isArray(transcriptHistory[String(segment.id)]) && transcriptHistory[String(segment.id)].length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setHistoryOpen((current) => ({
+                        ...current, [String(segment.id)]: !current[String(segment.id)],
+                      }))}
+                      className="text-[10px] text-violet-300 hover:text-white"
+                    >
+                      {historyOpen[String(segment.id)]
+                        ? 'Ẩn lịch sử sửa'
+                        : `Lịch sử sửa (${transcriptHistory[String(segment.id)].length})`}
                     </button>
                   )}
                   {canEditTranscript && !Object.hasOwn(transcriptDrafts, String(segment.id)) && (
                     <button type="button" onClick={() => setTranscriptDrafts((current) => ({
                       ...current, [String(segment.id)]: segment.text,
-                    }))} className="text-[10px] text-sky-300 hover:text-white">Edit transcript</button>
+                    }))} className="text-[10px] text-sky-300 hover:text-white">Sửa transcript</button>
                   )}
                   {canEditTranscript && Object.hasOwn(transcriptDrafts, String(segment.id)) && (
                     <>
                       <button type="button" onClick={() => setTranscriptDrafts((current) => {
                         const next = { ...current }; delete next[String(segment.id)]; return next;
-                      })} disabled={savingTranscriptId === String(segment.id)} className="text-[10px] text-slate-400 hover:text-white">Cancel</button>
+                      })} disabled={savingTranscriptId === String(segment.id)} className="text-[10px] text-slate-400 hover:text-white">Hủy</button>
                       <button type="button" onClick={() => saveTranscriptCorrection(segment)}
                         disabled={savingTranscriptId === String(segment.id)
                           || !String(transcriptDrafts[String(segment.id)] || '').trim()
                           || transcriptDrafts[String(segment.id)] === segment.text}
                         className="rounded bg-blue-600 px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-50">
-                        {savingTranscriptId === String(segment.id) ? 'Saving…' : 'Save correction'}
+                        {savingTranscriptId === String(segment.id) ? 'Đang lưu…' : 'Lưu chỉnh sửa'}
                       </button>
                     </>
                   )}
@@ -357,8 +440,70 @@ const TranscriptPanel = forwardRef(function TranscriptPanel({ meetingId, jobId, 
               </div>
               {originalOpen[String(segment.id)] && (
                 <p className="mt-2 rounded border border-[#263653] bg-[#080e1d] p-2 text-[11px] text-slate-400">
-                  Original AI transcript: {segment.originalAiText}
+                  Bản gốc AI: {segment.originalAiText}
                 </p>
+              )}
+              {historyOpen[String(segment.id)] && Array.isArray(transcriptHistory[String(segment.id)]) && (
+                <div className="mt-2 space-y-1.5 rounded border border-[#263653] bg-[#080e1d] p-2.5 text-[11px]">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+                    Các phiên bản trước đó (Audit Log được giữ nguyên)
+                  </div>
+                  {transcriptHistory[String(segment.id)].map((ver) => (
+                    <div key={ver.versionId} className="flex items-start justify-between gap-2 border-t border-[#18233c] pt-1.5">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[10px] text-slate-500">
+                          {ver.action === 'RESTORE' ? 'Trước khi khôi phục' : 'Trước khi sửa'} · {new Date(ver.savedAt).toLocaleString()}
+                        </span>
+                        <p className="mt-0.5 text-slate-300 whitespace-pre-wrap">{ver.previousText}</p>
+                      </div>
+                      {canEditTranscript && ver.previousText && ver.previousText !== segment.text && (
+                        <button
+                          type="button"
+                          onClick={() => setPendingRestore({
+                            segment,
+                            targetText: ver.previousText,
+                            label: `phiên bản lúc ${new Date(ver.savedAt).toLocaleTimeString()}`,
+                          })}
+                          className="shrink-0 rounded border border-amber-500/40 bg-amber-950/30 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-900/40"
+                        >
+                          Khôi phục
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {pendingRestore && String(pendingRestore.segment.id) === String(segment.id) && (
+                <div
+                  role="alertdialog"
+                  aria-label="Xác nhận khôi phục transcript"
+                  className="mt-2 rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5 text-[11px] text-amber-100"
+                >
+                  <p className="font-semibold">
+                    Xác nhận khôi phục đoạn transcript này về {pendingRestore.label}?
+                  </p>
+                  <p className="mt-1 text-[10px] text-amber-200/80">
+                    Thao tác này sẽ lưu nội dung mới lên Backend và ghi nhận thêm một mục trong Audit Log (không xóa lịch sử kiểm toán cũ).
+                  </p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={confirmRestoreTranscript}
+                      disabled={savingTranscriptId === String(segment.id)}
+                      className="rounded bg-amber-500 px-2.5 py-1 text-[10px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      {savingTranscriptId === String(segment.id) ? 'Đang khôi phục…' : 'Xác nhận khôi phục'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingRestore(null)}
+                      disabled={savingTranscriptId === String(segment.id)}
+                      className="rounded border border-slate-600 px-2.5 py-1 text-[10px] text-slate-300 hover:text-white"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                </div>
               )}
               {transcriptSaveErrors[String(segment.id)] && (
                 <p role="alert" className="mt-2 text-[11px] text-rose-300">{transcriptSaveErrors[String(segment.id)]}</p>

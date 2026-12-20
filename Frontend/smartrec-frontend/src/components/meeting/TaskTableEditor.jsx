@@ -9,9 +9,12 @@ import {
 import {
   hasSavedMeetingTasks,
   loadMeetingTasks,
+  loadTaskDescriptions,
   resetMeetingTasks,
   saveMeetingTasks,
+  saveTaskDescriptions,
 } from '../../services/meetingReviewService';
+import { getAssigneeIdentityKind } from './reviewMapping.js';
 
 const DEFAULT_MEMBERS = [
   'dev_team',
@@ -91,6 +94,7 @@ function normalizeTask(task, index) {
     task_index: safeIndex,
     timestamp: task?.timestamp ?? (task?.id ? '' : '00:00'),
     content: task?.content ?? task?.title ?? '',
+    description: task?.description ?? '',
     assignee: task?.assignee ?? task?.assigneeName ?? '',
     responsible: task?.responsible || '',
     deadline: task?.deadline ?? (dueDateInput || task?.deadlineRaw || ''),
@@ -118,6 +122,7 @@ function isSameRowValues(a, b) {
   if (!a || !b) return false;
   return (
     a.content === b.content &&
+    (a.description || '') === (b.description || '') &&
     a.assignee === b.assignee &&
     a.responsible === b.responsible &&
     a.deadline === b.deadline &&
@@ -327,13 +332,211 @@ function TaskTimestampCell({
   );
 }
 
+const IDENTITY_BADGE_MAP = {
+  user: { label: 'Tài khoản', cls: 'border-sky-500/40 bg-sky-950/40 text-sky-300' },
+  speaker: { label: 'Speaker', cls: 'border-violet-500/40 bg-violet-950/40 text-violet-300' },
+  manual: { label: 'Ngoài cuộc họp / Thủ công', cls: 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300' },
+};
+
+function AssigneeCombobox({
+  value,
+  identityKind,
+  locked,
+  lockReason,
+  speakerOptions = [],
+  accountOptions = [],
+  onChange,
+  index,
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState(value || '');
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    setQuery(value || '');
+  }, [value]);
+
+  const resolveIdentityKind = (cleanName, explicitKind = null) => {
+    if (!cleanName) return null;
+    if (explicitKind) return explicitKind;
+    const lower = cleanName.toLowerCase();
+    if (speakerOptions.some((s) => s.toLowerCase() === lower)) return 'speaker';
+    if (accountOptions.some((a) => a.toLowerCase() === lower)) return 'user';
+    return 'manual';
+  };
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleOutside = (event) => {
+      if (containerRef.current && !containerRef.current.contains(event.target)) {
+        setOpen(false);
+        const trimmed = String(query || '').trim();
+        if (trimmed !== String(value || '').trim()) {
+          onChange(trimmed, resolveIdentityKind(trimmed));
+        }
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [open, query, value, onChange, speakerOptions, accountOptions]);
+
+  const badge = IDENTITY_BADGE_MAP[identityKind] || null;
+
+  if (locked) {
+    return (
+      <div className="flex flex-col gap-1 min-w-[165px]">
+        <div className="flex items-center justify-between gap-1.5 rounded-lg border border-[#24365b] bg-[#0a1122]/80 px-2.5 py-1.5 text-xs text-slate-300">
+          <span className="truncate font-medium">{value || 'Đã liên kết'}</span>
+          {badge && (
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold border ${badge.cls}`}>
+              {badge.label}
+            </span>
+          )}
+        </div>
+        <span className="text-[10px] leading-snug text-amber-300/90 whitespace-normal">
+          {lockReason}
+        </span>
+      </div>
+    );
+  }
+
+  const normalizedQuery = String(query || '').trim().toLowerCase();
+  const speakerSet = new Set(speakerOptions);
+  const filteredSpeakers = speakerOptions.filter((name) =>
+    !normalizedQuery || name.toLowerCase().includes(normalizedQuery)
+  );
+  const filteredAccounts = accountOptions.filter((name) =>
+    !speakerSet.has(name) && (!normalizedQuery || name.toLowerCase().includes(normalizedQuery))
+  );
+  const trimmedQuery = String(query || '').trim();
+  const exactExists = [...speakerOptions, ...accountOptions].some(
+    (name) => name.toLowerCase() === trimmedQuery.toLowerCase()
+  );
+
+  const commitChoice = (nextName, explicitKind = null) => {
+    const clean = String(nextName || '').trim();
+    setQuery(clean);
+    onChange(clean, resolveIdentityKind(clean, explicitKind));
+    setOpen(false);
+  };
+
+  return (
+    <div ref={containerRef} className="relative min-w-[165px]">
+      <div className="flex items-center gap-1">
+        <input
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-label={`Người thực hiện cho việc ${index + 1}`}
+          value={query}
+          placeholder="Tìm hoặc nhập tên..."
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitChoice(query);
+            } else if (e.key === 'Escape') {
+              setQuery(value || '');
+              setOpen(false);
+            }
+          }}
+          className={`w-full rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#38bdf8] transition ${
+            value
+              ? 'border border-[#1f3054] bg-[#0a1122] text-slate-200'
+              : 'border border-amber-500/60 bg-amber-950/40 text-amber-200 placeholder:text-amber-300/70'
+          }`}
+        />
+        {value && (
+          <button
+            type="button"
+            title="Xóa người thực hiện"
+            aria-label={`Xóa người thực hiện cho việc ${index + 1}`}
+            onClick={() => commitChoice('')}
+            className="shrink-0 rounded px-1.5 py-1 text-[11px] text-slate-400 hover:bg-white/5 hover:text-rose-300"
+          >
+            ×
+          </button>
+        )}
+      </div>
+
+      {badge && (
+        <span className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold border ${badge.cls}`}>
+          {badge.label}
+        </span>
+      )}
+
+      {open && (
+        <div className="absolute left-0 right-0 z-30 mt-1 max-h-52 overflow-y-auto rounded-xl border border-[#24365b] bg-[#0b1325] p-1 shadow-2xl">
+          <button
+            type="button"
+            onMouseDown={(e) => { e.preventDefault(); commitChoice('', null); }}
+            className="w-full text-left rounded-lg px-2.5 py-1.5 text-xs text-amber-300 hover:bg-white/5"
+          >
+            -- Chưa gán --
+          </button>
+
+          {trimmedQuery && !exactExists && (
+            <button
+              type="button"
+              onMouseDown={(e) => { e.preventDefault(); commitChoice(trimmedQuery, 'manual'); }}
+              className="w-full text-left rounded-lg px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-950/40"
+            >
+              + Giao cho &ldquo;{trimmedQuery}&rdquo; (Ngoài cuộc họp)
+            </button>
+          )}
+
+          {filteredSpeakers.length > 0 && (
+            <div className="px-2 pt-1.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-400">
+              Speaker trong cuộc họp
+            </div>
+          )}
+          {filteredSpeakers.map((name) => (
+            <button
+              key={`spk-${name}`}
+              type="button"
+              onMouseDown={(e) => { e.preventDefault(); commitChoice(name, 'speaker'); }}
+              className="w-full flex items-center justify-between gap-2 text-left rounded-lg px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/5"
+            >
+              <span className="truncate">{name}</span>
+              <span className="text-[10px] text-violet-300">Speaker</span>
+            </button>
+          ))}
+
+          {filteredAccounts.length > 0 && (
+            <div className="px-2 pt-1.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-400">
+              Tài khoản SmartRec
+            </div>
+          )}
+          {filteredAccounts.map((name) => (
+            <button
+              key={`acc-${name}`}
+              type="button"
+              onMouseDown={(e) => { e.preventDefault(); commitChoice(name, 'user'); }}
+              className="w-full flex items-center justify-between gap-2 text-left rounded-lg px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/5"
+            >
+              <span className="truncate">{name}</span>
+              <span className="text-[10px] text-sky-300">Tài khoản</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TaskTableRow({
   task,
   index,
   isModified,
+  isSavingRow = false,
   editingField,
   error,
   availableMembers,
+  speakerOptions,
   onStartEditCell,
   onCancelEditCell,
   onCommitContent,
@@ -346,6 +549,7 @@ function TaskTableRow({
   transcripts = [],
   onEvidenceClick,
 }) {
+  const [descExpanded, setDescExpanded] = useState(false);
   const overdue = isDeadlineOverdue(task.deadline);
   const evidenceRefs = task.sourceRefs?.length
     ? task.sourceRefs
@@ -360,16 +564,35 @@ function TaskTableRow({
         isModified ? 'bg-[#101a33]/80 hover:bg-[#142140]' : 'hover:bg-[#121c33]'
       }`}
     >
-      {/* Index */}
+      {/* Index & Row Sync State */}
       <td className="py-3.5 px-3 text-center font-bold text-slate-400 whitespace-nowrap align-top">
         <div className="flex flex-col items-center gap-1">
           <span>{index + 1}</span>
-          {isModified && (
+          {isSavingRow ? (
+            <span className="rounded px-1 py-0.5 text-[9px] font-semibold bg-sky-950/60 text-sky-300 border border-sky-500/40">
+              Đang lưu
+            </span>
+          ) : task.pendingSyncAfterSave && task.id == null ? (
+            <span
+              title="Đã lưu lên Backend nhưng chưa đồng bộ ID; hãy tải lại trước khi lưu tiếp"
+              className="rounded px-1 py-0.5 text-[9px] font-semibold bg-amber-950/60 text-amber-300 border border-amber-500/40"
+            >
+              Chờ ID
+            </span>
+          ) : serverBacked && task.id == null ? (
+            <span className="rounded px-1 py-0.5 text-[9px] font-semibold bg-amber-950/50 text-amber-300 border border-amber-500/40">
+              Chưa lưu
+            </span>
+          ) : isModified ? (
             <span
               title="Dòng đã được chỉnh sửa"
               className="w-1.5 h-1.5 rounded-full bg-amber-400"
             />
-          )}
+          ) : serverBacked && task.id != null ? (
+            <span className="rounded px-1 py-0.5 text-[9px] font-semibold bg-emerald-950/40 text-emerald-300 border border-emerald-500/30">
+              Đã lưu
+            </span>
+          ) : null}
         </div>
       </td>
 
@@ -385,6 +608,41 @@ function TaskTableRow({
           onCancel={onCancelEditCell}
         />
         {task.createdByReview && <span className="mt-1 pl-1 text-[10px] font-semibold text-emerald-300">Human added</span>}
+        <div className="mt-1.5 pl-1">
+          <button
+            type="button"
+            onClick={() => setDescExpanded((prev) => !prev)}
+            className="text-[11px] font-medium text-sky-300/90 hover:text-sky-200 transition"
+          >
+            {descExpanded
+              ? '▾ Ẩn mô tả chi tiết'
+              : task.description
+                ? '▸ Xem / sửa mô tả chi tiết'
+                : '+ Thêm mô tả chi tiết'}
+          </button>
+          {!descExpanded && task.description && (
+            <p className="mt-1 text-[11px] text-slate-400 line-clamp-2 whitespace-pre-line">
+              {task.description}
+            </p>
+          )}
+          {descExpanded && (
+            <div className="mt-1.5 flex flex-col gap-1">
+              <textarea
+                rows={3}
+                value={task.description || ''}
+                onChange={(e) => onUpdateField(task._uid, 'description', e.target.value)}
+                placeholder="Nhập mô tả chi tiết cho công việc (hỗ trợ nhiều dòng)..."
+                aria-label={`Mô tả chi tiết cho việc ${index + 1}`}
+                className="w-full rounded-lg border border-[#24365b] bg-[#0a1122] px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-[#38bdf8] resize-y"
+              />
+              {serverBacked && (
+                <span className="text-[10px] text-slate-500">
+                  Mô tả được lưu cục bộ để hiển thị trên Review &amp; Preview (BE chưa có trường mô tả chính thức).
+                </span>
+              )}
+            </div>
+          )}
+        </div>
         <EvidenceReferences references={evidenceRefs} transcripts={transcripts} onNavigate={onEvidenceClick} />
       </td>
 
@@ -407,38 +665,20 @@ function TaskTableRow({
 
       {/* Assignee */}
       <td className="py-3.5 px-4 whitespace-nowrap align-top">
-        <select
-          aria-label={`Người thực hiện cho việc ${index + 1}`}
+        <AssigneeCombobox
           value={task.assignee}
-          onChange={(e) => onUpdateField(task._uid, 'assignee', e.target.value)}
-          disabled={serverBacked && Boolean(task.assigneeSpeakerId || task.assigneeUserId)}
-          title={serverBacked && (task.assigneeSpeakerId || task.assigneeUserId)
-            ? 'Người phụ trách đang liên kết với Speaker hoặc User; review-save giữ liên kết này.'
-            : undefined}
-          className={`w-full rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#38bdf8] cursor-pointer transition [color-scheme:dark] ${
-            task.assignee
-              ? 'border border-[#1f3054] bg-[#0a1122] text-slate-200'
-              : 'border border-amber-500/60 bg-amber-950/40 text-amber-300 font-medium'
-          }`}
-        >
-          <option value="" className="bg-[#0b1325] text-amber-400 font-semibold">
-            -- Chưa gán --
-          </option>
-          {availableMembers.map((member) => (
-            <option
-              key={member}
-              value={member}
-              className="bg-[#0b1325] text-slate-200 font-normal"
-            >
-              {member}
-            </option>
-          ))}
-          {task.assignee && !availableMembers.includes(task.assignee) && (
-            <option value={task.assignee} className="bg-[#0b1325] text-slate-200 font-normal">
-              {task.assignee}
-            </option>
-          )}
-        </select>
+          identityKind={task.selectedIdentityKind || getAssigneeIdentityKind(task)}
+          locked={serverBacked && Boolean(task.assigneeSpeakerId || task.assigneeUserId)}
+          lockReason={
+            task.assigneeSpeakerId
+              ? 'Người phụ trách đang liên kết với Speaker hoặc User — hãy đổi tên tại tab Speaker để cập nhật đồng bộ.'
+              : 'Người phụ trách đang liên kết với Speaker hoặc User — không thể đổi tên trực tiếp tại đây.'
+          }
+          speakerOptions={speakerOptions}
+          accountOptions={availableMembers}
+          onChange={(nextVal, nextKind) => onUpdateField(task._uid, 'assignee', nextVal, nextKind)}
+          index={index}
+        />
       </td>
 
       {/* Responsible */}
@@ -556,6 +796,7 @@ export default function TaskTableEditor({
   meetingId,
   initialTasks,
   memberOptions = DEFAULT_MEMBERS,
+  speakers = [],
   currentTime = 0,
   onSeekSegment,
   onSaveTasks,
@@ -574,7 +815,15 @@ export default function TaskTableEditor({
 
   const baseTasks = useMemo(() => {
     const loaded = serverBacked ? defaultTasks : loadMeetingTasks(meetingId, defaultTasks);
-    return loaded.map((item, idx) => normalizeTask(item, idx));
+    const savedDescriptions = loadTaskDescriptions(meetingId);
+    return loaded.map((item, idx) => {
+      const normalized = normalizeTask(item, idx);
+      const descKey = normalized.id ? String(normalized.id) : normalized.content;
+      const storedDesc = descKey ? savedDescriptions[descKey] : undefined;
+      return storedDesc !== undefined && !normalized.description
+        ? { ...normalized, description: storedDesc }
+        : normalized;
+    });
   }, [meetingId, defaultTasks, serverBacked]);
 
   const [tasks, setTasks] = useState(baseTasks);
@@ -585,6 +834,7 @@ export default function TaskTableEditor({
   const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'reset' | 'error'
   const [saveError, setSaveError] = useState('');
   const uidCounterRef = useRef(baseTasks.length + 1);
+  const inFlightSaveRef = useRef(false);
 
   useEffect(() => {
     setTasks(baseTasks);
@@ -614,6 +864,15 @@ export default function TaskTableEditor({
     [hasCustomSaved, tasks, defaultTasks]
   );
 
+  const speakerOptions = useMemo(() => {
+    const set = new Set();
+    (Array.isArray(speakers) ? speakers : []).forEach((s) => {
+      const label = String(s?.displayName || s?.speakerLabel || '').trim();
+      if (label) set.add(label);
+    });
+    return Array.from(set);
+  }, [speakers]);
+
   const availableMembers = useMemo(() => {
     const set = new Set(memberOptions);
     tasks.forEach((t) => {
@@ -641,9 +900,16 @@ export default function TaskTableEditor({
     return count;
   }, [tasks, savedByUid, savedSnapshot]);
 
-  const updateTaskField = useCallback((uid, field, value) => {
+  const updateTaskField = useCallback((uid, field, value, identityKind = undefined) => {
     setTasks((prev) =>
-      prev.map((task) => (task._uid === uid ? { ...task, [field]: value } : task))
+      prev.map((task) => {
+        if (task._uid !== uid) return task;
+        const patch = { ...task, [field]: value };
+        if (field === 'assignee' && identityKind !== undefined) {
+          patch.selectedIdentityKind = identityKind;
+        }
+        return patch;
+      })
     );
     setSaveStatus((prev) => (prev === 'saved' || prev === 'reset' ? 'idle' : prev));
     if (field === 'content') {
@@ -692,6 +958,7 @@ export default function TaskTableEditor({
 
   const handleSaveAll = useCallback(
     async (overrideList = null) => {
+      if (inFlightSaveRef.current) return;
       const targetTasks = Array.isArray(overrideList) ? overrideList : tasks;
       if (!validateTaskList(targetTasks)) {
         setSaveStatus('error');
@@ -699,6 +966,7 @@ export default function TaskTableEditor({
         return;
       }
 
+      inFlightSaveRef.current = true;
       setSaveStatus('saving');
       setSaveError('');
       const cleanPayload = serializeTasks(targetTasks);
@@ -710,6 +978,12 @@ export default function TaskTableEditor({
           await saveMeetingTasks(meetingId, cleanPayload);
           setHasCustomSaved(true);
         }
+        const descMap = {};
+        cleanPayload.forEach((item) => {
+          const key = item.id ? String(item.id) : item.content;
+          if (key && item.description) descMap[key] = item.description;
+        });
+        saveTaskDescriptions(meetingId, descMap);
         const nextSnapshot = cleanPayload.map((item, idx) =>
           normalizeTask({ ...item, _uid: targetTasks[idx]?._uid }, idx)
         );
@@ -718,7 +992,14 @@ export default function TaskTableEditor({
         setSaveStatus(persistedToBackend ? 'saved' : 'draft-saved');
       } catch (err) {
         setSaveStatus('error');
-        setSaveError(err?.message || 'Không thể lưu bảng công việc. Vui lòng thử lại.');
+        const status = err?.status || err?.response?.status;
+        const code = err?.code || err?.response?.data?.code;
+        const baseMsg = err?.message || 'Không thể lưu bảng công việc. Vui lòng thử lại.';
+        setSaveError(status && !String(baseMsg).startsWith('[HTTP')
+          ? `[HTTP ${status}${code ? ` · ${code}` : ''}] ${baseMsg}`
+          : baseMsg);
+      } finally {
+        inFlightSaveRef.current = false;
       }
     },
     [meetingId, onSaveTasks, tasks]
@@ -931,9 +1212,11 @@ export default function TaskTableEditor({
                   task={task}
                   index={idx}
                   isModified={!isSameRowValues(task, savedByUid.get(task._uid))}
+                  isSavingRow={saveStatus === 'saving' && (!isSameRowValues(task, savedByUid.get(task._uid)) || task.id == null)}
                   editingField={editingCell?.uid === task._uid ? editingCell.field : null}
                   error={rowErrors[task._uid]}
                   availableMembers={availableMembers}
+                  speakerOptions={speakerOptions}
                   onStartEditCell={(uid, field) => setEditingCell({ uid, field })}
                   onCancelEditCell={() => setEditingCell(null)}
                   onCommitContent={handleCommitContent}

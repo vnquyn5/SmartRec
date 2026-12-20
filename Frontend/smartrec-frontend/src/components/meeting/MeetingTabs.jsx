@@ -355,6 +355,7 @@ export default function MeetingTabs({
             meetingId={meetingId}
             tasks={results?.actionItems || []}
             transcripts={results?.transcripts || []}
+            speakers={speakers}
             onEvidenceClick={onEvidenceClick}
             onSeekSegment={onSeekSegment}
             onSaveTasks={onSaveTasks}

@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState } from "react";
+import { useTheme } from "../../context/ThemeContext.jsx";
 
 const rangeOptions = [
   { value: "day", label: "Theo ngày" },
@@ -98,6 +99,7 @@ const MeetingChart = ({
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const [dimensions, setDimensions] = useState({ w: 0, h: 0 });
+  const { isLight } = useTheme();
 
   useEffect(() => {
     const resizeObserver = new ResizeObserver((entries) => {
@@ -143,15 +145,20 @@ const MeetingChart = ({
     // Clear
     ctx.clearRect(0, 0, w, h);
 
+    const axisColor = isLight ? "#64748b" : "#4b5672";
+    const gridColor = isLight ? "rgba(148, 163, 184, 0.35)" : "rgba(75, 86, 114, 0.2)";
+    const lineColor = isLight ? "#2563eb" : "#3e89ff";
+    const dotStrokeColor = isLight ? "#ffffff" : "#101624";
+
     // Y axis labels & grid
-    ctx.font = "11px Inter, sans-serif";
+    ctx.font = '500 11px "Inter", "Be Vietnam Pro", sans-serif';
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     ySteps.forEach((v) => {
       const y = padTop + chartH - (v / maxVal) * chartH;
-      ctx.fillStyle = "#4b5672";
+      ctx.fillStyle = axisColor;
       ctx.fillText(v.toString(), padLeft - 10, y);
-      ctx.strokeStyle = "rgba(75,86,114,0.2)";
+      ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -169,7 +176,7 @@ const MeetingChart = ({
     labels.forEach((label, i) => {
       if (i % labelStep !== 0 && i !== labels.length - 1) return;
       const x = padLeft + i * xStep;
-      ctx.fillStyle = "#4b5672";
+      ctx.fillStyle = axisColor;
       ctx.fillText(label, x, padTop + chartH + 10);
     });
 
@@ -219,7 +226,7 @@ const MeetingChart = ({
     // Stroke line
     ctx.beginPath();
     drawSmoothCurve(points);
-    ctx.strokeStyle = "#3e89ff";
+    ctx.strokeStyle = lineColor;
     ctx.lineWidth = 2.5;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
@@ -229,13 +236,13 @@ const MeetingChart = ({
     points.forEach((p) => {
       ctx.beginPath();
       ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = "#3e89ff";
+      ctx.fillStyle = lineColor;
       ctx.fill();
-      ctx.strokeStyle = "#101624";
+      ctx.strokeStyle = dotStrokeColor;
       ctx.lineWidth = 2;
       ctx.stroke();
     });
-  }, [dimensions, meetings, range]);
+  }, [dimensions, meetings, range, isLight]);
 
   return (
     <div

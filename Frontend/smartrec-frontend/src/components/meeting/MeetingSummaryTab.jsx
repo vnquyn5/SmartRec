@@ -139,6 +139,44 @@ export default function MeetingSummaryTab({
     }
   };
 
+  const renderExecutiveSummaryEditor = () => (
+    <section className="rounded-xl border border-[#1b2742] bg-[#0d1526] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-xs font-bold uppercase tracking-wide text-[#38bdf8]">Executive Summary · Human Review</h4>
+        {onSaveSummary && (
+          <button
+            type="button"
+            onClick={saveSummary}
+            disabled={!isDirty || saving || !draftText.trim()}
+            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {saving ? 'Đang lưu…' : 'Lưu review'}
+          </button>
+        )}
+      </div>
+      {onSaveSummary ? (
+        <textarea
+          value={draftText}
+          onChange={(event) => {
+            setDraftText(event.target.value);
+            setSaveError('');
+            setSavedNotice(false);
+          }}
+          placeholder="Nhập tóm tắt cuộc họp để lưu review (mở khóa sửa transcript và đồng bộ công việc)..."
+          rows={5}
+          aria-label="Executive Summary đã review"
+          className="mt-2 w-full resize-y rounded-lg border border-[#253559] bg-[#080e1d] p-3 text-sm leading-relaxed text-slate-200 focus:border-[#38bdf8] focus:outline-none"
+        />
+      ) : (
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-200">{savedText}</p>
+      )}
+      {isDirty && <p className="mt-2 text-xs text-amber-300">Có bản nháp chưa lưu trên Backend. Export chỉ dùng dữ liệu đã lưu.</p>}
+      {savedNotice && !isDirty && <p role="status" className="mt-2 text-xs text-emerald-300">Review đã được Backend xác nhận và ghi audit.</p>}
+      {saveError && <p role="alert" className="mt-2 text-xs text-rose-300">{saveError}</p>}
+      <EvidenceReferences references={summary?.executiveSummaryRefs} transcripts={transcripts} onNavigate={onEvidenceClick} />
+    </section>
+  );
+
   return (
     <div className="w-full min-w-0 flex flex-col gap-4 text-slate-300">
       <header className="pb-3 border-b border-[#1b2640]">
@@ -157,40 +195,7 @@ export default function MeetingSummaryTab({
         <p role="status" className="rounded-xl border border-[#1e2742] bg-[#0c101d] px-4 py-5 text-sm text-slate-400">Đang tải kết quả AI…</p>
       ) : viewState === 'success' ? (
         <>
-          <section className="rounded-xl border border-[#1b2742] bg-[#0d1526] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-xs font-bold uppercase tracking-wide text-[#38bdf8]">Executive Summary · Human Review</h4>
-              {onSaveSummary && (
-                <button
-                  type="button"
-                  onClick={saveSummary}
-                  disabled={!isDirty || saving || !draftText.trim()}
-                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {saving ? 'Đang lưu…' : 'Lưu review'}
-                </button>
-              )}
-            </div>
-            {onSaveSummary ? (
-              <textarea
-                value={draftText}
-                onChange={(event) => {
-                  setDraftText(event.target.value);
-                  setSaveError('');
-                  setSavedNotice(false);
-                }}
-                rows={5}
-                aria-label="Executive Summary đã review"
-                className="mt-2 w-full resize-y rounded-lg border border-[#253559] bg-[#080e1d] p-3 text-sm leading-relaxed text-slate-200 focus:border-[#38bdf8] focus:outline-none"
-              />
-            ) : (
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-200">{savedText}</p>
-            )}
-            {isDirty && <p className="mt-2 text-xs text-amber-300">Có bản nháp chưa lưu trên Backend. Export chỉ dùng dữ liệu đã lưu.</p>}
-            {savedNotice && !isDirty && <p role="status" className="mt-2 text-xs text-emerald-300">Review đã được Backend xác nhận và ghi audit.</p>}
-            {saveError && <p role="alert" className="mt-2 text-xs text-rose-300">{saveError}</p>}
-            <EvidenceReferences references={summary.executiveSummaryRefs} transcripts={transcripts} onNavigate={onEvidenceClick} />
-          </section>
+          {renderExecutiveSummaryEditor()}
           <ExplainabilityPanel summary={summary} transcripts={transcripts} onEvidenceClick={onEvidenceClick} />
           <div className="grid grid-cols-1 gap-3">
             {sections.map(([title, key, emptyMessage]) => (
@@ -203,9 +208,15 @@ export default function MeetingSummaryTab({
       ) : viewState === 'failed' ? (
         <p className="rounded-xl border border-rose-500/30 bg-rose-950/20 px-4 py-5 text-sm text-rose-200">Xử lý cuộc họp thất bại; không có AI Summary khả dụng.</p>
       ) : viewState === 'enrichment_failed' ? (
-        <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-5 text-sm text-amber-200">Xử lý transcript đã hoàn tất nhưng AI Summary không tạo được. Transcript vẫn khả dụng.</p>
+        <>
+          <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-5 text-sm text-amber-200">Xử lý transcript đã hoàn tất nhưng AI Summary không tạo được. Transcript vẫn khả dụng.</p>
+          {onSaveSummary && renderExecutiveSummaryEditor()}
+        </>
       ) : viewState === 'enrichment_disabled' ? (
-        <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-5 text-sm text-amber-200">Xử lý transcript đã hoàn tất nhưng AI Summary đang bị tắt. Transcript vẫn khả dụng.</p>
+        <>
+          <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-5 text-sm text-amber-200">Xử lý transcript đã hoàn tất nhưng AI Summary đang bị tắt. Transcript vẫn khả dụng.</p>
+          {onSaveSummary && renderExecutiveSummaryEditor()}
+        </>
       ) : viewState === 'unprocessed' ? (
         <p className="rounded-xl border border-[#1e2742] bg-[#0c101d] px-4 py-5 text-sm text-slate-400">Cuộc họp chưa được xử lý.</p>
       ) : (
