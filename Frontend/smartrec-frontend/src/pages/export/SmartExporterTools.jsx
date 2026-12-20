@@ -341,7 +341,7 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
           <h3 className="text-xs font-semibold text-slate-200">Tải biểu mẫu DOCX lên</h3>
           <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
             <input className={INPUT} value={templateName} onChange={(event) => setTemplateName(event.target.value)} maxLength={100} placeholder="Tên biểu mẫu" aria-label="Tên biểu mẫu mới" />
-            <input className={`${INPUT} file:mr-2 file:rounded file:border-0 file:bg-[#182b4c] file:px-2 file:py-1 file:text-xs`} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => {
+            <input className={`${INPUT} file:mr-2 file:rounded file:border-0 file:bg-[#182b4c] file:px-2 file:py-1 file:text-xs file:font-semibold file:text-slate-100`} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => {
               const file = event.target.files?.[0] || null;
               setTemplateFile(file);
               if (file && !templateName.trim()) setTemplateName(file.name.replace(/\.docx$/i, ''));

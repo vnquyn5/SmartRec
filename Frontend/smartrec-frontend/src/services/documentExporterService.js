@@ -622,25 +622,26 @@ export function generateDocumentHtml(docModel, config = DEFAULT_EXPORT_CONFIG, {
     .meta-table {
       width: 100%;
       border-collapse: collapse;
-      background: ${theme.soft};
-      border: 1px solid ${theme.border};
+      background: #ffffff;
+      border: 1px solid #1e293b;
       margin-bottom: 16px;
       font-size: 12px;
+      font-family: "Times New Roman", Times, Georgia, serif;
     }
-    .meta-table td { padding: 7px 10px; border: 1px solid ${theme.border}; }
+    .meta-table td { padding: 7px 10px; border: 1px solid #1e293b; color: #0f172a; }
     .summary-card, .ocr-card {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 6px;
-      padding: 10px 12px;
-      margin-bottom: 8px;
+      background: #ffffff;
+      border-left: 3px solid #1e293b;
+      padding: 6px 12px;
+      margin-bottom: 10px;
+      font-family: "Times New Roman", Times, Georgia, serif;
     }
     .ocr-head { display: flex; justify-content: space-between; margin-bottom: 4px; }
     .badge {
       font-family: monospace;
       font-size: 11px;
-      background: ${theme.soft};
-      color: ${theme.primary};
+      background: #f1f5f9;
+      color: #0f172a;
       padding: 1px 6px;
       border-radius: 4px;
     }
@@ -648,63 +649,66 @@ export function generateDocumentHtml(docModel, config = DEFAULT_EXPORT_CONFIG, {
       width: 100%;
       border-collapse: collapse;
       font-size: 12px;
+      font-family: "Times New Roman", Times, Georgia, serif;
     }
     .data-table th {
-      background: ${theme.primary};
-      color: #ffffff;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 700;
       text-align: left;
       padding: 7px 8px;
-      border: 1px solid ${theme.primary};
+      border: 1px solid #1e293b;
     }
     .data-table td {
       padding: 7px 8px;
-      border: 1px solid #cbd5e1;
+      border: 1px solid #1e293b;
       vertical-align: top;
+      color: #0f172a;
     }
     .transcript-row {
       padding: 7px 0;
-      border-bottom: 1px solid #f1f5f9;
+      border-bottom: 1px solid #e2e8f0;
     }
-    .speaker { font-weight: 700; color: ${theme.primary}; margin-right: 6px; }
-    .ts { font-family: monospace; font-size: 11px; color: #64748b; }
+    .speaker { font-weight: 700; color: #0f172a; margin-right: 6px; }
+    .ts { font-family: monospace; font-size: 11px; color: #475569; }
     .cover-page {
-      border: 1.5px solid ${theme.border};
-      padding: 32px;
+      border: 2px solid #1e293b;
+      outline: 1px solid #334155;
+      outline-offset: -5px;
+      padding: 36px;
       margin-bottom: 24px;
       background: #ffffff;
       page-break-after: always;
+      font-family: "Times New Roman", Times, Georgia, serif;
     }
     .cover-brand-row {
       display: flex;
-      justify-content: space-between;
+      justify-content: center;
       align-items: center;
-      border-bottom: 2px solid ${theme.primary};
-      padding-bottom: 14px;
-      margin-bottom: 36px;
+      text-align: center;
+      padding-bottom: 10px;
+      margin-bottom: 24px;
     }
     .cover-brand-left { display: flex; align-items: center; gap: 10px; }
     .cover-brand-name { font-size: 18px; font-weight: 800; color: #0f172a; }
     .cover-brand-name span { color: #0284c7; }
     .cover-hero {
       text-align: center;
-      padding: 28px 16px;
-      background: ${theme.soft};
-      border-top: 3px solid ${theme.primary};
-      border-bottom: 3px solid ${theme.primary};
-      margin-bottom: 32px;
+      padding: 18px 16px;
+      background: #ffffff;
+      margin-bottom: 24px;
     }
     .toc-box {
-      border: 1px solid #e2e8f0;
-      background: #f8fafc;
-      border-radius: 6px;
-      padding: 12px 16px;
+      background: #ffffff;
+      padding: 8px 0;
       margin-bottom: 18px;
+      font-family: "Times New Roman", Times, Georgia, serif;
     }
     .toc-item {
       display: flex;
       justify-content: space-between;
       padding: 4px 0;
-      border-bottom: 1px dotted #cbd5e1;
+      border-bottom: 1px dotted #64748b;
       font-size: 12.5px;
     }
     .sig-grid {

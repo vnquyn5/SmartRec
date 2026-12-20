@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import DocxLivePreview from './DocxLivePreview';
+import InlineEditableText from './InlineEditableText';
 import SmartRecDocLogo from './SmartRecDocLogo';
 import {
   ACCENT_THEMES,
@@ -15,6 +16,8 @@ export default function DocumentA4Preview({
   onWordOptionsChange,
   onDownloadDocx,
   serverBacked = false,
+  onInlineEdit,
+  reportDraft,
 }) {
   const [viewMode, setViewMode] = useState(
     config?.format === 'docx' ? 'docx' : config?.format === 'csv' ? 'csv' : 'a4'
@@ -69,8 +72,8 @@ export default function DocumentA4Preview({
               type="button"
               onClick={() => setViewMode(mode.id)}
               className={`px-3 py-1 rounded-md font-semibold transition ${viewMode === mode.id
-                  ? 'bg-[#2563eb] text-white'
-                  : 'text-slate-400 hover:text-white'
+                ? 'bg-[#2563eb] text-white'
+                : 'text-slate-400 hover:text-white'
                 }`}
             >
               {mode.label}
@@ -109,6 +112,8 @@ export default function DocumentA4Preview({
             wordOptions={wordOptions}
             onWordOptionsChange={onWordOptionsChange}
             onDownloadDocx={onDownloadDocx}
+            onInlineEdit={onInlineEdit}
+            reportDraft={reportDraft}
           />
         </div>
       ) : (
@@ -165,95 +170,157 @@ export default function DocumentA4Preview({
               {jsonSource}
             </pre>
           ) : (
-            <div className="flex justify-center">
+            <div className="flex flex-col items-center gap-6">
+              {config.includeCoverPage !== false && (
+                <article
+                  aria-label="Live A4 Cover Page"
+                  style={{
+                    width: `${Math.round(740 * zoom)}px`,
+                    minHeight: `${Math.round(1046 * zoom)}px`,
+                    padding: `${Math.round(48 * zoom)}px`,
+                    fontSize: `${Math.round(13 * zoom)}px`,
+                    fontFamily: '"Times New Roman", Times, Georgia, serif',
+                  }}
+                  className="bg-white text-slate-900 rounded-md shadow-2xl border border-slate-300 flex flex-col justify-between transition-all"
+                >
+                  <div
+                    className="flex-1 flex flex-col justify-between bg-white p-[3px]"
+                    style={{ border: '2px solid #1e293b' }}
+                  >
+                    <div
+                      className="flex-1 flex flex-col justify-between px-8 py-8 bg-white"
+                      style={{ border: '1px solid #334155' }}
+                    >
+                      <div className="flex flex-col items-center text-center">
+                        <SmartRecDocLogo size={38} organizationName={docModel.organizationName} />
+                      </div>
+
+                      <div className="my-6 w-full text-center flex flex-col gap-2.5">
+                        <div className="w-full text-[1.12em] font-bold text-slate-900">
+                          <InlineEditableText
+                            value={docModel.documentSubtitle}
+                            defaultAlign="center"
+                            styleState={reportDraft?.fieldStyles?.documentSubtitle}
+                            ariaLabel="Chỉnh sửa tiêu đề phụ trang bìa"
+                            onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'documentSubtitle', value: val, style }) : undefined}
+                          />
+                        </div>
+                        <div className="text-[0.88em] font-bold text-slate-800">
+                          Số / Ký hiệu: {docModel.documentCode}
+                        </div>
+                        <div className="text-[0.85em] font-semibold text-slate-700">
+                          Ngày ban hành: {docModel.exportedAtLabel}
+                        </div>
+                        <h2 className="w-full text-[1.6em] font-bold text-slate-900 leading-snug mt-2 break-words">
+                          <InlineEditableText
+                            value={docModel.title}
+                            defaultAlign="center"
+                            styleState={reportDraft?.titleStyle}
+                            ariaLabel="Chỉnh sửa tiêu đề báo cáo"
+                            onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'title', value: val, style }) : undefined}
+                          />
+                        </h2>
+                        <div className="w-full text-[0.9em] text-slate-700 leading-relaxed">
+                          <InlineEditableText
+                            value={docModel.coverDescription || 'Biên bản tổng hợp nội dung thảo luận, kết luận điều hành và bảng phân công nhiệm vụ.'}
+                            defaultAlign="center"
+                            styleState={reportDraft?.fieldStyles?.coverDescription}
+                            multiline
+                            ariaLabel="Chỉnh sửa mô tả trang bìa"
+                            onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'coverDescription', value: val, style }) : undefined}
+                          />
+                        </div>
+                        <div className="mt-4 w-full flex flex-col gap-1 text-[0.88em]">
+                          <div className="font-bold text-slate-900">Người lập &amp; Thành phần</div>
+                          <div className="w-full text-slate-800">
+                            <InlineEditableText
+                              value={docModel.authorName}
+                              defaultAlign="center"
+                              styleState={reportDraft?.fieldStyles?.authorName}
+                              ariaLabel="Chỉnh sửa người lập biên bản"
+                              onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'authorName', value: val, style }) : undefined}
+                            />
+                          </div>
+                          <div className="w-full text-slate-700">
+                            <InlineEditableText
+                              value={docModel.participants?.join(', ') || ''}
+                              defaultAlign="center"
+                              emptyLabel="Thành phần tham dự (nhấp để nhập)"
+                              styleState={reportDraft?.fieldStyles?.participantsText}
+                              ariaLabel="Chỉnh sửa thành phần tham dự"
+                              onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'participantsText', value: val, style }) : undefined}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-4">
+                        <div className="text-center font-bold text-[0.9em] text-slate-900 mb-5">
+                          Phê duyệt (Approved by)
+                        </div>
+                        <div className="max-w-md mx-auto space-y-5 text-[0.82em] text-slate-800">
+                          <div>
+                            <div className="font-bold border-b border-slate-800 pb-0.5 mb-1.5">
+                              Đại diện Ban Giám đốc / Phê duyệt:
+                            </div>
+                            <div className="grid grid-cols-3 text-center text-slate-700">
+                              <span>Họ tên</span>
+                              <span>Chữ ký</span>
+                              <span>Ngày</span>
+                            </div>
+                          </div>
+                          <div>
+                            <div className="font-bold border-b border-slate-800 pb-0.5 mb-1.5">
+                              Người lập biên bản:
+                            </div>
+                            <div className="grid grid-cols-3 text-center text-slate-700">
+                              <span>{docModel.authorName}</span>
+                              <span>Chữ ký</span>
+                              <span>Ngày</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              )}
+
               <article
                 aria-label="Live A4 Document Preview"
                 style={{
                   width: `${Math.round(740 * zoom)}px`,
+                  minHeight: `${Math.round(1046 * zoom)}px`,
+                  padding: `${Math.round(48 * zoom)}px`,
                   fontSize: `${Math.round(13 * zoom)}px`,
+                  fontFamily: '"Times New Roman", Times, Georgia, serif',
                 }}
-                className="bg-white text-slate-900 rounded-xl shadow-2xl border border-slate-200 p-6 sm:p-8 transition-all"
+                className="bg-white text-slate-900 rounded-md shadow-2xl border border-slate-300 flex flex-col justify-between transition-all"
               >
-                {/* Cover / Header */}
-                {config.includeCoverPage !== false ? (
-                  <section className="mb-6 pb-6 border-b-2 border-dashed border-slate-200">
-                    <div
-                      className="flex flex-wrap items-start justify-between gap-4 pb-3 mb-5"
-                      style={{ borderBottom: `2px solid ${theme.primary}` }}
-                    >
-                      <SmartRecDocLogo size={38} organizationName={docModel.organizationName} />
-                      <div className="text-right text-[11px] text-slate-600 leading-snug">
-                        <div>
-                          <strong>Số / Ký hiệu:</strong>{' '}
-                          <span className="font-mono text-slate-900">{docModel.documentCode}</span>
-                        </div>
-                        <div>
-                          <strong>Ngày lập:</strong> {docModel.exportedAtLabel}
-                        </div>
-                      </div>
-                    </div>
-                    <div
-                      className="rounded-lg p-5 text-center mb-4"
-                      style={{
-                        backgroundColor: theme.soft,
-                        borderTop: `3px solid ${theme.primary}`,
-                        borderBottom: `3px solid ${theme.primary}`,
-                      }}
-                    >
-                      <div
-                        className="text-[10px] font-bold uppercase tracking-widest"
-                        style={{ color: theme.primary }}
-                      >
-                        {docModel.documentSubtitle}
-                      </div>
-                      <h2 className="text-xl font-extrabold text-slate-900 mt-1.5 break-words">
-                        {docModel.title}
-                      </h2>
-                      <p className="text-[11px] text-slate-600 mt-1.5">
-                        Kính gửi: <strong className="text-slate-800">{docModel.recipientGroup}</strong>
-                      </p>
-                    </div>
-                  </section>
-                ) : (
-                  <header
-                    className="pb-3 mb-4 flex items-center justify-between gap-3"
-                    style={{ borderBottom: `3px solid ${theme.primary}` }}
-                  >
-                    <div>
-                      <div
-                        className="text-[10px] font-bold uppercase tracking-widest"
-                        style={{ color: theme.primary }}
-                      >
-                        {docModel.organizationName} · {docModel.documentCode}
-                      </div>
-                      <h2 className="text-xl font-bold text-slate-900 mt-1 break-words">
-                        {docModel.title}
-                      </h2>
-                    </div>
-                    <SmartRecDocLogo size={34} showWordmark={false} />
-                  </header>
-                )}
+                <div>
+                  <div className="pb-2 mb-4 border-b border-slate-300 flex items-center justify-between text-[0.78em] text-slate-500">
+                    <span className="truncate max-w-[65%]">{docModel.title}</span>
+                    <span>{docModel.organizationName} · {docModel.documentCode}</span>
+                  </div>
 
                 {/* Mục lục */}
                 {config.includeToc !== false && docModel.tocItems?.length > 0 && (
                   <nav
                     aria-label="Mục lục"
-                    className="mb-5 rounded-lg border border-slate-200 bg-slate-50/90 px-4 py-3 text-xs"
+                    className="mb-5 bg-white text-xs"
+                    style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
                   >
-                    <div
-                      className="font-bold uppercase tracking-wide text-[11px] pb-1.5 mb-2 border-b"
-                      style={{ color: theme.primary, borderColor: theme.border }}
-                    >
-                      Mục lục tài liệu
+                    <div className="font-bold uppercase text-sm text-slate-900 mb-2">
+                      MỤC LỤC
                     </div>
-                    <ul className="flex flex-col gap-1">
+                    <ul className="flex flex-col gap-1.5">
                       {docModel.tocItems.map((item) => (
-                        <li key={item.key} className="flex items-baseline justify-between gap-2">
-                          <span>
+                        <li key={item.key} className="flex items-baseline justify-between gap-2 text-slate-900">
+                          <span className="font-semibold">
                             <strong>{item.number}.</strong> {item.label}
                           </span>
-                          <span className="flex-1 border-b border-dotted border-slate-300 mx-2" />
-                          <span className="font-mono text-[11px] text-slate-500">§{item.number}</span>
+                          <span className="flex-1 border-b border-dotted border-slate-500 mx-2" />
+                          <span className="font-semibold text-[11px] text-slate-800">§{item.number}</span>
                         </li>
                       ))}
                     </ul>
@@ -262,33 +329,53 @@ export default function DocumentA4Preview({
 
                 {/* Metadata Grid */}
                 {sections.metadata && (
-                  <div
-                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg p-3 mb-5 text-xs border"
-                    style={{ backgroundColor: theme.soft, borderColor: theme.border }}
-                  >
-                    <div>
-                      <strong className="text-slate-700">Đơn vị:</strong>{' '}
-                      <span className="text-slate-900">{docModel.organizationName}</span>
-                    </div>
-                    <div>
-                      <strong className="text-slate-700">Người lập:</strong>{' '}
-                      <span className="text-slate-900">{docModel.authorName}</span>
-                    </div>
-                    <div>
-                      <strong className="text-slate-700">Ngày cuộc họp:</strong>{' '}
-                      <span className="text-slate-900">{docModel.createdAtLabel}</span>
-                    </div>
-                    <div>
-                      <strong className="text-slate-700">Thời lượng:</strong>{' '}
-                      <span className="text-slate-900">{docModel.durationLabel}</span>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <strong className="text-slate-700">Thành phần tham gia:</strong>{' '}
-                      <span className="text-slate-900">
-                        {docModel.participants.join(', ') || '—'}
-                      </span>
-                    </div>
-                  </div>
+                  <section className="mb-6">
+                    <h3 className="text-center text-[1.05em] font-bold uppercase text-slate-900 mb-3">
+                      THÔNG TIN CUỘC HỌP
+                    </h3>
+                    <table className="w-full border-collapse text-[0.9em] border border-slate-800">
+                      <tbody>
+                        <tr className="border-b border-slate-800">
+                          <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800 w-36">Đơn vị chủ trì</td>
+                          <td className="py-2 px-3 text-slate-900 border-r border-slate-800">
+                            <InlineEditableText
+                              value={docModel.organizationName}
+                              styleState={reportDraft?.fieldStyles?.organizationName}
+                              ariaLabel="Chỉnh sửa đơn vị"
+                              onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'organizationName', value: val, style }) : undefined}
+                            />
+                          </td>
+                          <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800 w-28">Người lập</td>
+                          <td className="py-2 px-3 text-slate-900">
+                            <InlineEditableText
+                              value={docModel.authorName}
+                              styleState={reportDraft?.fieldStyles?.authorName}
+                              ariaLabel="Chỉnh sửa người lập"
+                              onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'authorName', value: val, style }) : undefined}
+                            />
+                          </td>
+                        </tr>
+                        <tr className="border-b border-slate-800">
+                          <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800">Ngày họp</td>
+                          <td className="py-2 px-3 text-slate-900 border-r border-slate-800">{docModel.createdAtLabel}</td>
+                          <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800">Thời lượng</td>
+                          <td className="py-2 px-3 text-slate-900">{docModel.durationLabel}</td>
+                        </tr>
+                        <tr>
+                          <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800">Thành phần</td>
+                          <td colSpan={3} className="py-2 px-3 text-slate-900">
+                            <InlineEditableText
+                              value={docModel.participants.join(', ')}
+                              emptyLabel="— Nhấp để nhập thành phần tham gia"
+                              styleState={reportDraft?.fieldStyles?.participantsText}
+                              ariaLabel="Chỉnh sửa thành phần tham gia"
+                              onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'participantsText', value: val, style }) : undefined}
+                            />
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </section>
                 )}
 
                 {/* AI Summary */}
@@ -310,12 +397,33 @@ export default function DocumentA4Preview({
                         docModel.summary.map((item, idx) => (
                           <div
                             key={idx}
-                            className="rounded-lg border border-slate-200 bg-slate-50/80 p-3"
+                            className="border-l-[3px] pl-3 py-1 mb-2"
+                            style={{ borderLeftColor: theme.primary }}
                           >
                             <div className="text-xs font-bold text-slate-900 mb-1">
-                              {item.heading || `Mục ${idx + 1}`}
+                              <InlineEditableText
+                                value={item.heading || `Mục ${idx + 1}`}
+                                ariaLabel={`Chỉnh sửa tiêu đề mục ${idx + 1}`}
+                                onCommit={
+                                  onInlineEdit
+                                    ? (val) => onInlineEdit({ type: 'summary-heading', index: idx, value: val })
+                                    : undefined
+                                }
+                              />
                             </div>
-                            <p className="text-xs text-slate-700 leading-relaxed">{item.content}</p>
+                            <div className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">
+                              <InlineEditableText
+                                value={item.content}
+                                styleState={reportDraft?.summaryStyles?.[String(idx)]}
+                                multiline
+                                ariaLabel={`Chỉnh sửa nội dung ${item.heading || `Mục ${idx + 1}`}`}
+                                onCommit={
+                                  onInlineEdit
+                                    ? (val, style) => onInlineEdit({ type: 'summary', index: idx, value: val, style })
+                                    : undefined
+                                }
+                              />
+                            </div>
                           </div>
                         ))
                       )}
@@ -339,41 +447,91 @@ export default function DocumentA4Preview({
                       <p className="text-xs italic text-slate-500">Chưa có công việc nào.</p>
                     ) : (
                       <div className="overflow-x-auto">
-                        <table className="w-full border-collapse text-xs">
+                        <table className="w-full border-collapse text-[0.9em] border border-slate-800">
                           <thead>
-                            <tr style={{ backgroundColor: theme.primary }} className="text-white">
-                              <th className="p-2 text-center border border-slate-300 w-8">#</th>
-                              <th className="p-2 text-left border border-slate-300">Công việc</th>
-                              <th className="p-2 text-left border border-slate-300 w-24">Thực hiện</th>
-                              <th className="p-2 text-left border border-slate-300 w-24">Phụ trách</th>
-                              <th className="p-2 text-left border border-slate-300 w-20">Hạn chót</th>
+                            <tr className="bg-slate-100 text-slate-900 font-bold">
+                              <th className="p-2 text-center border border-slate-800 w-8">#</th>
+                              <th className="p-2 text-left border border-slate-800">Công việc</th>
+                              <th className="p-2 text-left border border-slate-800 w-24">Thực hiện</th>
+                              <th className="p-2 text-left border border-slate-800 w-24">Phụ trách</th>
+                              <th className="p-2 text-left border border-slate-800 w-20">Hạn chót</th>
                               {config.includeTimestamps && (
-                                <th className="p-2 text-center border border-slate-300 w-14">TG</th>
+                                <th className="p-2 text-center border border-slate-800 w-14">TG</th>
                               )}
                             </tr>
                           </thead>
                           <tbody>
                             {docModel.tasks.map((task, idx) => (
-                              <tr key={idx} className="even:bg-slate-50">
-                                <td className="p-2 text-center border border-slate-300 font-semibold">
+                              <tr key={idx}>
+                                <td className="p-2 text-center border border-slate-800 font-semibold">
                                   {task.task_index ?? idx + 1}
                                 </td>
-                                <td className="p-2 border border-slate-300 text-slate-800">
-                                  <div>{task.content}</div>
-                                  {task.description && (
-                                    <div className="mt-1 text-[11px] leading-snug text-slate-600 whitespace-pre-line">
-                                      {task.description}
-                                    </div>
-                                  )}
+                                <td className="p-2 border border-slate-800 text-slate-900">
+                                  <div>
+                                    <InlineEditableText
+                                      value={task.content}
+                                      styleState={reportDraft?.taskStyles?.[String(idx)]?.content}
+                                      ariaLabel={`Chỉnh sửa tên công việc ${idx + 1}`}
+                                      onCommit={
+                                        onInlineEdit
+                                          ? (val, style) => onInlineEdit({ type: 'task-content', index: idx, value: val, style })
+                                          : undefined
+                                      }
+                                    />
+                                  </div>
+                                  <div className="mt-1 text-[11px] leading-snug text-slate-600 whitespace-pre-line">
+                                    <InlineEditableText
+                                      value={task.description || ''}
+                                      styleState={reportDraft?.taskStyles?.[String(idx)]?.description}
+                                      multiline
+                                      emptyLabel="+ Thêm mô tả báo cáo"
+                                      ariaLabel={`Chỉnh sửa mô tả công việc ${idx + 1}`}
+                                      onCommit={
+                                        onInlineEdit
+                                          ? (val, style) => onInlineEdit({ type: 'task-description', index: idx, value: val, style })
+                                          : undefined
+                                      }
+                                    />
+                                  </div>
                                 </td>
                                 <td className="p-2 border border-slate-300 text-slate-700">
-                                  {task.assignee || '—'}
+                                  <InlineEditableText
+                                    value={task.assignee || ''}
+                                    emptyLabel="—"
+                                    styleState={reportDraft?.taskStyles?.[String(idx)]?.assignee}
+                                    ariaLabel={`Chỉnh sửa người thực hiện việc ${idx + 1}`}
+                                    onCommit={
+                                      onInlineEdit
+                                        ? (val, style) => onInlineEdit({ type: 'task-assignee', index: idx, value: val, style })
+                                        : undefined
+                                    }
+                                  />
                                 </td>
                                 <td className="p-2 border border-slate-300 text-slate-700">
-                                  {task.responsible || '—'}
+                                  <InlineEditableText
+                                    value={task.responsible || ''}
+                                    emptyLabel="—"
+                                    styleState={reportDraft?.taskStyles?.[String(idx)]?.responsible}
+                                    ariaLabel={`Chỉnh sửa người phụ trách việc ${idx + 1}`}
+                                    onCommit={
+                                      onInlineEdit
+                                        ? (val, style) => onInlineEdit({ type: 'task-responsible', index: idx, value: val, style })
+                                        : undefined
+                                    }
+                                  />
                                 </td>
                                 <td className="p-2 border border-slate-300 text-slate-700 whitespace-nowrap">
-                                  {task.deadline || '—'}
+                                  <InlineEditableText
+                                    value={task.deadline || ''}
+                                    emptyLabel="—"
+                                    styleState={reportDraft?.taskStyles?.[String(idx)]?.deadline}
+                                    ariaLabel={`Chỉnh sửa hạn chót việc ${idx + 1}`}
+                                    onCommit={
+                                      onInlineEdit
+                                        ? (val, style) => onInlineEdit({ type: 'task-deadline', index: idx, value: val, style })
+                                        : undefined
+                                    }
+                                  />
                                 </td>
                                 {config.includeTimestamps && (
                                   <td className="p-2 text-center border border-slate-300 font-mono text-[11px] text-slate-600">
@@ -476,6 +634,7 @@ export default function DocumentA4Preview({
                     <div className="mt-10 font-semibold text-slate-900">{docModel.recipientGroup}</div>
                   </div>
                 </section>
+                </div>
 
                 {config.includeWatermark && (
                   <footer className="mt-6 pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
