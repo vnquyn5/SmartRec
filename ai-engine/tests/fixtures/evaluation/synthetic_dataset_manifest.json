@@ -1,0 +1,38 @@
+{
+  "manifest_schema": "smartrec.evaluation.dataset.v1",
+  "dataset_id": "smartrec.synthetic.llm-evaluation",
+  "dataset_version": "synthetic-1",
+  "description": "Deterministic synthetic inputs for runner-contract tests only; not a quality benchmark dataset.",
+  "samples": [
+    {
+      "sample_id": "SYN-LLM-001",
+      "input_type": "LLM_CONTEXT",
+      "input_artifact": "synthetic_inputs.json#SYN-LLM-001",
+      "ground_truth_artifact": "synthetic_ground_truth.json#SYN-LLM-001",
+      "source_provenance": "SYNTHETIC_TEST_FIXTURE",
+      "language": "vi",
+      "duration_ms": null,
+      "annotation_status": "SYNTHETIC_EXPECTED",
+      "ground_truth_kinds": ["ACTION_ITEMS"],
+      "data_usage_permission": "SYNTHETIC_FIXTURE",
+      "external_provider_approved": false,
+      "artifact_checksum": null,
+      "metrics": ["JSON_VALIDITY", "SCHEMA_VALIDITY", "EVIDENCE_REF_VALIDITY", "ACTION_ITEM_PRF", "ASSIGNEE_ACCURACY", "DEADLINE_ACCURACY", "LATENCY", "TOKENS"]
+    },
+    {
+      "sample_id": "SYN-LLM-002",
+      "input_type": "LLM_CONTEXT",
+      "input_artifact": "synthetic_inputs.json#SYN-LLM-002",
+      "ground_truth_artifact": "synthetic_ground_truth.json#SYN-LLM-002",
+      "source_provenance": "SYNTHETIC_TEST_FIXTURE",
+      "language": "vi",
+      "duration_ms": null,
+      "annotation_status": "SYNTHETIC_EXPECTED",
+      "ground_truth_kinds": ["ACTION_ITEMS"],
+      "data_usage_permission": "SYNTHETIC_FIXTURE",
+      "external_provider_approved": false,
+      "artifact_checksum": null,
+      "metrics": ["JSON_VALIDITY", "SCHEMA_VALIDITY", "EVIDENCE_REF_VALIDITY", "ACTION_ITEM_PRF", "ASSIGNEE_ACCURACY", "DEADLINE_ACCURACY", "LATENCY", "TOKENS"]
+    }
+  ]
+}

@@ -48,4 +48,37 @@ env/
 node_modules/
 dist/
 build/
-.npm
+
+# Python Virtual Environment & Cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv-ocr/
+*.pytest_cache/
+
+# Audio & Media Test Files
+*.wav
+*.mp3
+*.m4a
+*.mp4
+*.flac
+
+# Local Workspace & OS
+/private/tmp/smartrec_workspace/
+.DS_Store
+*.db
+
+# Local backups and Python test environments
+backups/
+.venv-test/
+
+# Local Spring Boot secrets
+/config/application-local-secrets.properties
+
+# Spring Boot local environment
+/.env.spring.local
+
+# Local persisted ASR test data
+/ai-engine/tests/fixtures/persisted_asr_*.json

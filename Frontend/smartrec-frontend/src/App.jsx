@@ -1,19 +1,25 @@
-import React from 'react';
-import { BrowserRouter } from 'react-router-dom';
-import AppRoutes from './routes/AppRoutes';
+import React from "react";
+import { BrowserRouter } from "react-router-dom";
+import AppRoutes from "./routes/AppRoutes";
+import { AuthProvider } from "./features/auth/AuthProvider.jsx";
+import ErrorBoundary from "./components/common/ErrorBoundary.jsx";
+import ToastContainer from "./components/common/ToastContainer.jsx";
+import SessionExpiryHandler from "./features/auth/SessionExpiryHandler.jsx";
+import { ThemeProvider } from "./context/ThemeContext.jsx";
 
 function App() {
   return (
-    <BrowserRouter>
-      <div className="min-h-screen bg-dark text-white font-sans">
-        <header className="bg-primary p-4 shadow-md">
-          <h1 className="text-2xl font-bold">SmartRec</h1>
-        </header>
-        <main className="container mx-auto p-4">
-          <AppRoutes />
-        </main>
-      </div>
-    </BrowserRouter>
+    <ThemeProvider>
+      <ErrorBoundary level="app">
+        <AuthProvider>
+          <BrowserRouter>
+            <AppRoutes />
+            <SessionExpiryHandler />
+            <ToastContainer />
+          </BrowserRouter>
+        </AuthProvider>
+      </ErrorBoundary>
+    </ThemeProvider>
   );
 }
 

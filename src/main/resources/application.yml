@@ -1,33 +1,51 @@
 server:
   port: 8082
+  # Mặc định lấy IP của kết nối trực tiếp và bỏ qua các header chuyển tiếp.
+  forward-headers-strategy: none
+  tomcat:
+    remoteip:
+      # (?!) không khớp IP nào. Khi bật chế độ native, khai báo chính xác IP các proxy tin cậy.
+      internal-proxies: '(?!)'
   servlet:
     context-path: /api/v1
 
 spring:
+  config:
+    import: "optional:file:.env[.properties]"
   application:
     name: smartrec-backend
   profiles:
     active: dev
-
+    import: optional:file:./config/application-local-secrets.properties
   # 1. CSDL PostgreSQL
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/smartrec_db}
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
-    password: ${SPRING_DATASOURCE_PASSWORD:123456}
+    password: ${SPRING_DATASOURCE_PASSWORD}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      # Thời gian tối đa Hikari chờ mở kết nối DB, tính bằng mili giây.
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:5000}
   jpa:
+    defer-datasource-initialization: true
     hibernate:
       ddl-auto: update
-    show-sql: true
+    show-sql: false
     properties:
       hibernate:
         format_sql: true
+  sql:
+    init:
+      mode: always
 
   # 2. Redis Configuration (Message Broker)
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # Giới hạn thời gian kết nối và chờ phản hồi Redis để lần kiểm tra không chờ vô hạn.
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:3s}
+      timeout: ${REDIS_TIMEOUT:3s}
 
   # 3. Giới hạn upload file lớn (Chunked Upload support)
   servlet:
@@ -35,19 +53,158 @@ spring:
       max-file-size: 2GB
       max-request-size: 2GB
 
- # 4. Custom JWT Configuration (Thay thế hoàn toàn Keycloak)
+  # 4. Custom JWT Configuration (Thay thế hoàn toàn Keycloak)
 jwt:
   # Chuỗi khóa bí mật (Secret Key) - Dùng 1 chuỗi Hex 256-bit dài để bảo mật
-  secret: ${JWT_SECRET:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+  secret: \${JWT_SECRET}
   # Thời gian sống của Token: 86400000 milliseconds = 24 giờ
   expiration: ${JWT_EXPIRATION:86400000}
+  refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000}
+  guest-expiration: ${JWT_GUEST_EXPIRATION:900000} # TTL Guest JWT tính bằng mili giây; mặc định 15 phút.
 # 5. MinIO Object Storage Configuration
 minio:
   endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
-  access-key: ${MINIO_ACCESS_KEY:minioadmin}
-  secret-key: ${MINIO_SECRET_KEY:minioadmin}
+  public-endpoint: ${MINIO_PUBLIC_ENDPOINT:${MINIO_ENDPOINT:http://localhost:9000}}
+  access-key: \${MINIO_ACCESS_KEY}
+  secret-key: \${MINIO_SECRET_KEY}
   bucket-name: ${MINIO_BUCKET:smartrec-media}
+  slide-bucket-name: ${MINIO_SLIDE_BUCKET:smartrec-slides}
+  playback-url-expiry-seconds: ${MINIO_PLAYBACK_URL_EXPIRY_SECONDS:900}
+  # Thời gian chờ của HTTP client dùng chung cho MinioClient nội bộ và playback.
+  http:
+    connect-timeout-ms: ${MINIO_CONNECT_TIMEOUT_MS:10000}
+    read-timeout-ms: ${MINIO_READ_TIMEOUT_MS:10000}
+    write-timeout-ms: ${MINIO_WRITE_TIMEOUT_MS:10000}
+  presign-min-expiry-seconds: ${MINIO_PRESIGN_MIN_EXPIRY_SECONDS:60}
+  presign-max-expiry-seconds: ${MINIO_PRESIGN_MAX_EXPIRY_SECONDS:3600}
+
+# 6. WebSocket Configuration
+websocket:
+  endpoint: /ws
+  application-prefix: /app
+  broker-prefix: /topic
 
 app:
+  rate-limit:
+    # Quota theo IP trong mỗi JVM. GENERAL và CORS preflight là hai bucket độc lập.
+    general-per-minute: ${RATE_LIMIT_GENERAL_PER_MINUTE:25}
+    cors-preflight-per-minute: ${RATE_LIMIT_CORS_PREFLIGHT_PER_MINUTE:25}
+    upload-per-minute: ${RATE_LIMIT_UPLOAD_PER_MINUTE:600}
+    worker-per-minute: ${RATE_LIMIT_WORKER_PER_MINUTE:300}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+
+trash:
+  retention-days: ${TRASH_RETENTION_DAYS:30}
+  purge-cron: "${TRASH_PURGE_CRON:0 0 2 * * *}"
+
+logging:
+  level:
+    org.hibernate.SQL: DEBUG
+
+media:
+  max-duration-hours: 4
+
+job:
+  max-retry: 5
+  heartbeat-timeout-seconds: ${JOB_HEARTBEAT_TIMEOUT_SECONDS:90}
+  watchdog-scan-interval-ms: ${JOB_WATCHDOG_SCAN_INTERVAL_MS:30000}
+
+smartrec:
+  llm:
+    enabled: ${SMARTREC_LLM_ENABLED:true}
+  ai-engine:
+    base-url: ${AI_ENGINE_BASE_URL:http://localhost:8000}
+    # Kiểm tra AI Engine bằng GET /health theo hợp đồng giao tiếp hiện có.
+    health-path: ${AI_ENGINE_HEALTH_PATH:/health}
+    # Thời gian chờ riêng cho kiểm tra tình trạng; không dùng giới hạn dài của yêu cầu sinh nội dung AI.
+    health-connect-timeout: ${AI_ENGINE_HEALTH_CONNECT_TIMEOUT_MS:3000}
+    health-read-timeout: ${AI_ENGINE_HEALTH_READ_TIMEOUT_MS:3000}
+    worker-monitor-path: ${AI_ENGINE_WORKER_MONITOR_PATH:/internal/monitoring/workers}
+    worker-monitor-connect-timeout-ms: ${AI_ENGINE_WORKER_MONITOR_CONNECT_TIMEOUT_MS:500}
+    worker-monitor-read-timeout-ms: ${AI_ENGINE_WORKER_MONITOR_READ_TIMEOUT_MS:2000}
+    prepare-path: ${AI_ENGINE_PREPARE_PATH:/api/v1/internal/llm/prepare}
+    generate-path: ${AI_ENGINE_GENERATE_PATH:/api/v1/internal/llm/generate}
+    custom-task-path: ${AI_ENGINE_CUSTOM_TASK_PATH:/api/v1/internal/llm/custom-task}
+    validate-path: ${AI_ENGINE_VALIDATE_PATH:/api/v1/internal/llm/validate}
+    reload-path: ${AI_ENGINE_RELOAD_PATH:/api/v1/internal/llm/config/reload}
+    prompt-test-path: ${AI_ENGINE_PROMPT_TEST_PATH:/api/v1/internal/llm/prompt/test}
+    internal-token: ${smartrec.internal-token}
+    connect-timeout: ${AI_ENGINE_CONNECT_TIMEOUT:5000}
+    read-timeout: ${AI_ENGINE_READ_TIMEOUT:210000}
+  ai-router:
+    enabled: ${SMARTREC_LLM_ENABLED:true}
+    local-max-attempts: ${AI_LOCAL_MAX_ATTEMPTS:2}
+    local-retry-backoff-ms: ${AI_LOCAL_RETRY_BACKOFF_MS:100}
+    local-circuit-failure-threshold: ${AI_LOCAL_CIRCUIT_FAILURE_THRESHOLD:3}
+    local-circuit-open-ms: ${AI_LOCAL_CIRCUIT_OPEN_MS:30000}
+    gemini-fallback-enabled: ${GEMINI_FALLBACK_ENABLED:false}
+    gemini-data-sharing-approved: ${GEMINI_DATA_SHARING_APPROVED:false}
+    gemini-redaction-policy-version: ${GEMINI_REDACTION_POLICY_VERSION:}
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:}
+    gemini-timeout-ms: ${GEMINI_TIMEOUT_MS:30000}
+    gemini-max-attempts: ${GEMINI_MAX_ATTEMPTS:1}
+    gemini-max-requests-per-job: ${GEMINI_MAX_REQUESTS_PER_JOB:0}
+    gemini-max-cost-per-job-usd: ${GEMINI_MAX_COST_PER_JOB_USD:0}
+    gemini-max-output-tokens: ${GEMINI_MAX_OUTPUT_TOKENS:2048}
+  internal-token: ${SMARTREC_INTERNAL_TOKEN:}
+  file-access:
+    # Secret riêng bắt buộc; không dùng JWT secret mặc định cho route đổi token truy cập file.
+    token-secret: ${FILE_ACCESS_TOKEN_SECRET:}
+
+  stt:
+    request-path: ${STT_REQUEST_PATH:/api/v1/stt}
+    default-model: ${STT_DEFAULT_MODEL:default-stt}
+    default-language: ${STT_DEFAULT_LANGUAGE:vi}
+
+  ai-stt:
+    base-url: ${AI_WORKER_BASE_URL:http://localhost:8000}
+    transcribe-path: ${AI_WORKER_TRANSCRIBE_PATH:/ai/stt/transcribe}
+    model-name: ${AI_STT_MODEL_NAME:faster-whisper-large-v3}
+    model-version: "1.0.0"
+
+google:
+  client-id: ${GOOGLE_CLIENT_ID:}
+
+management:
+  # Actuator tự kiểm tra PostgreSQL qua DataSource và Redis qua RedisConnectionFactory.
+  # Kết hợp với context-path /api/v1, endpoint được gọi tại /api/v1/actuator/health.
+  endpoints:
+    web:
+      exposure:
+        # Chỉ bật endpoint health qua HTTP; không bật các endpoint Actuator khác.
+        include: health
+  endpoint:
+    health:
+      # Liveness phản ánh process Backend; readiness chỉ kiểm tra dependency của API Backend.
+      # AI /health chỉ là liveness của HTTP process; Worker control có nhóm riêng.
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis,minio
+        worker:
+          include: workerControl
+      # Cho phép xem tên và trạng thái thành phần; ẩn chi tiết kỹ thuật khỏi phản hồi.
+      show-components: always
+      show-details: never
+      status:
+        # UNKNOWN phải làm trạng thái tổng hợp chưa sẵn sàng; DOWN có mức ưu tiên cao nhất.
+        order: down,out-of-service,unknown,up
+        http-mapping:
+          # Trạng thái chưa sẵn sàng hoặc chưa xác định đều trả 503 cho hệ thống giám sát.
+          down: 503
+          out-of-service: 503
+          unknown: 503
+          up: 200
+  health:
+    # Tắt các bộ kiểm tra mặc định không thuộc phạm vi Sprint này.
+    diskspace:
+      enabled: false
+    ping:
+      enabled: false
+
+

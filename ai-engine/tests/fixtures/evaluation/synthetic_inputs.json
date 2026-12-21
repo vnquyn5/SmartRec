@@ -1,0 +1,40 @@
+{
+  "samples": {
+    "SYN-LLM-001": {
+      "system_prompt": "You summarize synthetic meeting evidence. Return only the declared JSON schema and cite only allowed references.",
+      "allowed_source_refs": ["S1", "S2"],
+      "evidence": [
+        {
+          "sourceType": "TRANSCRIPT",
+          "sourceId": "10000000-0000-4000-8000-000000000101",
+          "speakerId": null,
+          "startTimeMs": 1000,
+          "endTimeMs": 2300,
+          "text": "Minh sẽ chuẩn bị danh sách kiểm tra triển khai."
+        },
+        {
+          "sourceType": "TRANSCRIPT",
+          "sourceId": "10000000-0000-4000-8000-000000000102",
+          "speakerId": null,
+          "startTimeMs": 2400,
+          "endTimeMs": 3600,
+          "text": "Hạn hoàn thành là ngày 15 tháng 12 năm 2026."
+        }
+      ]
+    },
+    "SYN-LLM-002": {
+      "system_prompt": "You summarize synthetic meeting evidence. Return only the declared JSON schema and cite only allowed references.",
+      "allowed_source_refs": ["S1"],
+      "evidence": [
+        {
+          "sourceType": "TRANSCRIPT",
+          "sourceId": "10000000-0000-4000-8000-000000000201",
+          "speakerId": null,
+          "startTimeMs": 500,
+          "endTimeMs": 1800,
+          "text": "Lan sẽ rà soát các phát hiện về khả năng tiếp cận."
+        }
+      ]
+    }
+  }
+}

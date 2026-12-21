@@ -1,0 +1,14 @@
+{
+  "samples": {
+    "SYN-LLM-001": {
+      "action_items": [
+        {"title": "Prepare deployment checklist", "assignee": "Minh", "deadline": "2026-12-15"}
+      ]
+    },
+    "SYN-LLM-002": {
+      "action_items": [
+        {"title": "Review accessibility findings", "assignee": "Lan", "deadline": null}
+      ]
+    }
+  }
+}
