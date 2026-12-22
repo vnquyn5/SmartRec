@@ -20,21 +20,26 @@ class MeetingReportPreviewServiceImplTest {
     @Test
     void returnsOnlyThePersistedReviewReportFieldsFromTheSharedReader() {
         UUID meetingId = UUID.randomUUID();
+        UUID reviewedJobId = UUID.randomUUID();
+        UUID actionItemId = UUID.randomUUID();
         Instant createdAt = Instant.parse("2026-11-25T09:30:00Z");
         when(reportReader.read(meetingId, "MEETING_REPORT_PREVIEW"))
-                .thenReturn(new ReviewedMeetingReportReader.ReviewedMeetingReport(meetingId, "Planning", createdAt,
-                        "Approved summary", List.of(new ReviewedMeetingReportReader.ReviewedActionItem(
-                                "Send minutes", "An", "2026-12-10", "", "OPEN"))));
+                .thenReturn(new ReviewedMeetingReportReader.ReviewedMeetingReport(meetingId, reviewedJobId,
+                        UUID.randomUUID(), "Planning", createdAt, "Approved summary", null,
+                        List.of(new ReviewedMeetingReportReader.ReviewedActionItem(actionItemId,
+                                "Send minutes", "An", "raw Friday", "2026-12-10", "OPEN"))));
 
         var result = new MeetingReportPreviewServiceImpl(reportReader).getPreview(meetingId);
 
         assertThat(result.meetingId()).isEqualTo(meetingId);
+        assertThat(result.reviewedJobId()).isEqualTo(reviewedJobId);
         assertThat(result.title()).isEqualTo("Planning");
         assertThat(result.createdAt()).isEqualTo(createdAt);
         assertThat(result.executiveSummary()).isEqualTo("Approved summary");
         assertThat(result.actionItems()).containsExactly(
                 new com.example.smartrec.model.dto.MeetingReportPreviewResponse.ActionItem(
-                        "Send minutes", "An", "2026-12-10", "OPEN"));
+                        actionItemId, "Send minutes", "An", "raw Friday / 2026-12-10",
+                        "2026-12-10", "raw Friday", "OPEN"));
         verify(reportReader).read(meetingId, "MEETING_REPORT_PREVIEW");
     }
 }
