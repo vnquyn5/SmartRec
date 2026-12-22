@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import LivePreviewExporter from './LivePreviewExporter';
+import SmartExporterTools from '../../pages/export/SmartExporterTools.jsx';
 import {
   CSV_SCOPES,
   DEFAULT_EXPORT_CONFIG,
@@ -198,7 +199,7 @@ export default function ExportModal({
         aria-modal="true"
         aria-labelledby="export-modal-title"
         className={`w-full ${
-          mode === 'preview' ? 'max-w-7xl' : 'max-w-3xl'
+          mode === 'quick' ? 'max-w-3xl' : 'max-w-7xl'
         } max-h-[92vh] flex flex-col rounded-2xl border border-[#233357] bg-[#070b19] text-slate-100 shadow-2xl overflow-hidden transition-all`}
       >
         {/* Modal Header */}
@@ -236,6 +237,17 @@ export default function ExportModal({
               >
                 Live Preview đầy đủ
               </button>
+              <button
+                type="button"
+                onClick={() => setMode('template')}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                  mode === 'template'
+                    ? 'bg-[#2563eb] text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Biểu mẫu cá nhân (DOCX)
+              </button>
             </div>
 
             <button
@@ -266,6 +278,15 @@ export default function ExportModal({
               hasUnsavedReviewChanges={hasUnsavedReviewChanges}
               editableReview={serverBacked}
               onSaveReview={onSaveReview}
+            />
+          </div>
+        ) : mode === 'template' ? (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            <SmartExporterTools
+              meetingId={meeting?.id}
+              reviewReady={true}
+              templateOnly
+              onConfirmReviewSave={onConfirmReviewSave}
             />
           </div>
         ) : (
