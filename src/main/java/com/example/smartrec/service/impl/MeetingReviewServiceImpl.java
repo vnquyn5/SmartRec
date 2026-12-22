@@ -56,8 +56,8 @@ public class MeetingReviewServiceImpl implements MeetingReviewService {
         if (!java.util.Collections.disjoint(tasks.keySet(), removedIds)) {
             throw invalidTask("actionItems: không thể vừa cập nhật vừa loại bỏ cùng một ID");
         }
-        Set<UUID> createdIds = newTasks.stream().map(CreatedTask::id)
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        // The persistence provider owns generated IDs. Collect the saved IDs in the audit callback.
+        Set<UUID> createdIds = new LinkedHashSet<>();
 
         // Audit xác minh actor, quyền Meeting và phạm vi record, rồi chụp giá trị cũ trước callback.
         // Nếu lưu hoặc ghi audit lỗi, transaction hiện tại rollback cả hai phần.
@@ -71,7 +71,6 @@ public class MeetingReviewServiceImpl implements MeetingReviewService {
             if (!newTasks.isEmpty()) {
                 List<ActionItem> createdItems = newTasks.stream().map(task -> {
                     ActionItem item = new ActionItem();
-                    item.setId(task.id());
                     item.setMeetingId(meetingId);
                     item.setProcessingJobId(jobId);
                     item.setTaskName(task.title());
@@ -85,7 +84,13 @@ public class MeetingReviewServiceImpl implements MeetingReviewService {
                     item.setSourceRefs(null);
                     return item;
                 }).toList();
-                actionItems.saveAll(createdItems);
+                List<ActionItem> savedItems = actionItems.saveAll(createdItems);
+                if (savedItems.size() != createdItems.size()
+                        || savedItems.stream().anyMatch(item -> item.getId() == null)) {
+                    throw new BusinessException(HttpStatus.CONFLICT, "MEETING_RESULT_SCOPE_MISMATCH",
+                            "Không thể xác định Action Item mới đã lưu");
+                }
+                savedItems.stream().map(ActionItem::getId).forEach(createdIds::add);
             }
             if (!transcriptUpdates.isEmpty()) {
                 List<com.example.smartrec.entity.Transcript> corrected = transcripts.findAllById(transcriptUpdates.keySet());
@@ -118,7 +123,7 @@ public class MeetingReviewServiceImpl implements MeetingReviewService {
             throw invalidTask("newActionItems.dueDate: ngày giờ phải theo ISO-8601 và có offset");
         }
         String deadlineRaw = blankToNull(optionalText(draft.getDeadlineRaw(), "newActionItems.deadlineRaw"));
-        return new CreatedTask(UUID.randomUUID(), title, assignee, dueDate, deadlineRaw);
+        return new CreatedTask(title, assignee, dueDate, deadlineRaw);
     }
 
     private Map<UUID, String> indexTranscriptCorrections(List<TranscriptCorrection> corrections) {
@@ -233,5 +238,5 @@ public class MeetingReviewServiceImpl implements MeetingReviewService {
 
     private record TaskUpdate(TaskDraft draft, String assigneeName, Instant dueDate, String deadlineRaw) {}
 
-    private record CreatedTask(UUID id, String title, String assigneeName, Instant dueDate, String deadlineRaw) {}
+    private record CreatedTask(String title, String assigneeName, Instant dueDate, String deadlineRaw) {}
 }

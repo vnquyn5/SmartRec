@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -22,6 +23,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import jakarta.persistence.EntityManager;
 
@@ -53,9 +56,15 @@ class MeetingAuditLogServiceImplTest {
     @Mock Runnable saveReview;
     @InjectMocks MeetingAuditLogServiceImpl service;
 
+    @BeforeEach
+    void markWriteTransactionActive() {
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+    }
+
     @AfterEach
     void clearAuthentication() {
         SecurityContextHolder.clearContext();
+        TransactionSynchronizationManager.clear();
     }
 
     @Test
@@ -63,6 +72,17 @@ class MeetingAuditLogServiceImplTest {
         assertThatThrownBy(() -> service.auditReviewSave(null, UUID.randomUUID(), Set.of(), saveReview))
                 .isInstanceOfSatisfying(BusinessException.class,
                         error -> assertThat(error.getCode()).isEqualTo("VALIDATION_ERROR"));
+        verifyNoInteractions(meetings, users, jobs, summaries, items, audits, saveReview);
+    }
+
+    @Test
+    void requiresAnActiveTransactionBeforeAccessingRepositories() {
+        TransactionSynchronizationManager.setActualTransactionActive(false);
+
+        assertThatThrownBy(() -> service.auditReviewSave(
+                UUID.randomUUID(), UUID.randomUUID(), Set.of(), saveReview))
+                .isInstanceOf(IllegalTransactionStateException.class);
+
         verifyNoInteractions(meetings, users, jobs, summaries, items, audits, saveReview);
     }
 

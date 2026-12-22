@@ -199,7 +199,7 @@ class MeetingAuditLogServiceIntegrationTest {
         ObjectNode draft = reviewDraft();
         draft.withObject("/summary").put("executiveSummary", "Đã chốt kế hoạch");
         task(draft).put("title", "Gửi tài liệu").put("assigneeName", "Nguyễn An")
-                .put("dueDate", "2026-11-29T17:00:00+07:00");
+                .put("dueDate", "2026-11-29T17:00:00+07:00").putNull("deadlineRaw");
         // Review Save commit trước khi export đọc lại Summary, Action Items và audit từ PostgreSQL.
         saveReview(draft);
 

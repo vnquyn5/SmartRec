@@ -21,7 +21,17 @@ public interface MeetingAuditLogService {
         auditReviewSave(meetingId, jobId, actionItemIds, Set.of(), Set.of(), Set.of(), saveReview);
     }
 
-    /** Saves field diffs and the snapshot marker in the Review-Save transaction. */
+    /**
+     * Saves field diffs and the snapshot marker in the Review-Save transaction.
+     *
+     * @param meetingId cuộc họp đang được chỉnh sửa
+     * @param jobId job chứa kết quả AI cần review
+     * @param actionItemIds các ActionItem hiện có được phép chỉnh sửa
+     * @param transcriptIds các Transcript hiện có được phép hiệu chỉnh
+     * @param createdActionItemIds set callback điền bằng ID thực tế của ActionItem mới đã lưu
+     * @param removedActionItemIds các ActionItem hiện có sẽ được đánh dấu loại khỏi snapshot
+     * @param saveReview thao tác backend dùng để lưu Review
+     */
     void auditReviewSave(
             UUID meetingId,
             UUID jobId,
