@@ -20,9 +20,10 @@ public class MeetingReportPreviewServiceImpl implements MeetingReportPreviewServ
         var report = reportReader.read(meetingId, "MEETING_REPORT_PREVIEW");
         var actionItems = report.actionItems().stream()
                 .map(item -> new MeetingReportPreviewResponse.ActionItem(
-                        item.title(), item.assigneeName(), item.deadline(), item.status()))
+                        item.id(), item.title(), item.assigneeName(), item.deadline(),
+                        item.dueDate(), item.deadlineRaw(), item.status()))
                 .toList();
-        return new MeetingReportPreviewResponse(report.meetingId(), report.title(), report.createdAt(),
-                report.executiveSummary(), actionItems);
+        return new MeetingReportPreviewResponse(report.meetingId(), report.reviewedJobId(), report.title(),
+                report.createdAt(), report.executiveSummary(), actionItems);
     }
 }

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import InlineReviewField from './InlineReviewField';
 import SmartRecDocLogo from './SmartRecDocLogo';
 import {
   ACCENT_THEMES,
@@ -133,7 +134,7 @@ function renderCoverPage({ docModel, theme }) {
   );
 }
 
-function renderWordBlock(block, { docModel, config, theme }) {
+function renderWordBlock(block, { docModel, config, theme, editableReview, onUpdateSummary, onUpdateTask }) {
   switch (block.kind) {
     case 'cover_page':
       return <React.Fragment key={block.id}>{renderCoverPage({ docModel, theme })}</React.Fragment>;
@@ -249,7 +250,15 @@ function renderWordBlock(block, { docModel, config, theme }) {
           <div className="font-bold text-slate-900 mb-0.5">
             {block.item.heading || `Mục ${block.index + 1}`}
           </div>
-          <p className="text-slate-700">{block.item.content}</p>
+          <div className="text-slate-700">
+            <InlineReviewField
+              value={block.item.content}
+              label={`Summary ${block.index + 1}`}
+              multiline
+              editable={editableReview}
+              onChange={(value) => onUpdateSummary?.(block.index, value)}
+            />
+          </div>
         </div>
       );
 
@@ -281,7 +290,13 @@ function renderWordBlock(block, { docModel, config, theme }) {
                     {task.task_index ?? idx + 1}
                   </td>
                   <td className="p-1.5 border border-slate-300 text-slate-800">
-                    <div>{task.content}</div>
+                    <InlineReviewField
+                      value={task.content}
+                      label={`Action Item ${task.task_index ?? idx + 1}`}
+                      multiline
+                      editable={editableReview}
+                      onChange={(value) => onUpdateTask?.(task.id, 'title', value)}
+                    />
                     {task.description && (
                       <div className="mt-1 text-[0.88em] leading-snug text-slate-600 whitespace-pre-line">
                         {task.description}
@@ -289,13 +304,35 @@ function renderWordBlock(block, { docModel, config, theme }) {
                     )}
                   </td>
                   <td className="p-1.5 border border-slate-300 text-slate-700">
-                    {task.assignee || '—'}
+                    <InlineReviewField
+                      value={task.assignee}
+                      label={`người thực hiện Action Item ${task.task_index ?? idx + 1}`}
+                      editable={editableReview}
+                      onChange={(value) => onUpdateTask?.(task.id, 'assigneeName', value)}
+                    />
                   </td>
                   <td className="p-1.5 border border-slate-300 text-slate-700">
                     {task.responsible || '—'}
                   </td>
                   <td className="p-1.5 border border-slate-300 text-slate-700 whitespace-nowrap">
-                    {task.deadline || '—'}
+                    {editableReview ? (
+                      <div className="min-w-32 space-y-1">
+                        <label className="block text-[9px] text-slate-500">dueDate (ISO-8601)</label>
+                        <InlineReviewField
+                          value={task.dueDate}
+                          label={`dueDate Action Item ${task.task_index ?? idx + 1}`}
+                          editable
+                          onChange={(value) => onUpdateTask?.(task.id, 'dueDate', value)}
+                        />
+                        <label className="block text-[9px] text-slate-500">deadlineRaw</label>
+                        <InlineReviewField
+                          value={task.deadlineRaw}
+                          label={`deadlineRaw Action Item ${task.task_index ?? idx + 1}`}
+                          editable
+                          onChange={(value) => onUpdateTask?.(task.id, 'deadlineRaw', value)}
+                        />
+                      </div>
+                    ) : task.deadline || '—'}
                   </td>
                   {config.includeTimestamps && (
                     <td className="p-1.5 text-center border border-slate-300 font-mono text-[0.88em] text-slate-600">
@@ -402,6 +439,9 @@ export default function DocxLivePreview({
   onWordOptionsChange,
   onDownloadDocx,
   hideDownloadButton = false,
+  editableReview = false,
+  onUpdateSummary,
+  onUpdateTask,
 }) {
   const [internalWordOptions, setInternalWordOptions] = useState(DEFAULT_WORD_OPTIONS);
   const [zoom, setZoom] = useState(0.88);
@@ -634,7 +674,9 @@ export default function DocxLivePreview({
                 )}
 
                 {page.blocks.map((block) =>
-                  renderWordBlock(block, { docModel, config, theme })
+                  renderWordBlock(block, {
+                    docModel, config, theme, editableReview, onUpdateSummary, onUpdateTask,
+                  })
                 )}
               </div>
 

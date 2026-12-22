@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import LivePreviewExporter from './LivePreviewExporter';
+import SmartExporterTools from '../../pages/export/SmartExporterTools.jsx';
 import {
   CSV_SCOPES,
   DEFAULT_EXPORT_CONFIG,
@@ -12,7 +13,13 @@ import {
   WORD_FONTS,
   paginateWordBlocks,
 } from '../../services/docxGeneratorService';
-import { downloadMeetingExport } from '../../services/meetingExportService.js';
+import { downloadMeetingExport, getMeetingExportPreview } from '../../services/meetingExportService.js';
+
+function isReviewConfirmationError(error) {
+  const code = error?.code || error?.response?.data?.code || '';
+  const status = error?.status || error?.response?.status;
+  return status === 409 && String(code).includes('REVIEW_NOT_CONFIRMED');
+}
 
 const MODAL_FORMAT_CARDS = [
   {
@@ -57,6 +64,8 @@ export default function ExportModal({
   onExported,
   hasUnsavedReviewChanges = false,
   serverBacked = false,
+  onConfirmReviewSave,
+  onSaveReview,
 }) {
   const [mode, setMode] = useState(initialMode);
   const [config, setConfig] = useState(() => ({
@@ -68,11 +77,14 @@ export default function ExportModal({
   const [notice, setNotice] = useState('');
   const [noticeType, setNoticeType] = useState('success');
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isConfirmingReview, setIsConfirmingReview] = useState(false);
+  const [reviewConfirmationRequired, setReviewConfirmationRequired] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setMode(initialMode);
     setNotice('');
+    setReviewConfirmationRequired(false);
   }, [isOpen, initialMode]);
 
   useEffect(() => {
@@ -146,7 +158,32 @@ export default function ExportModal({
     } catch (error) {
       setNoticeType('error');
       setNotice(error?.message || 'Không thể xuất báo cáo từ Backend.');
+      if (isReviewConfirmationError(error)) setReviewConfirmationRequired(true);
     } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  const handleConfirmReviewAndRetry = async () => {
+    if (!onConfirmReviewSave || hasUnsavedReviewChanges || isConfirmingReview || isDownloading) return;
+    setIsConfirmingReview(true);
+    setNoticeType('success');
+    setNotice('Đang xác nhận snapshot Review…');
+    try {
+      await onConfirmReviewSave();
+      await getMeetingExportPreview(meeting?.id);
+      setReviewConfirmationRequired(false);
+      setIsDownloading(true);
+      const result = await downloadMeetingExport(meeting?.id, config.format);
+      setNoticeType('success');
+      setNotice(`Review-Save đã xác nhận và Backend đã tải ${result.fileName}.`);
+      onExported?.(result);
+    } catch (error) {
+      setNoticeType('error');
+      setNotice(error?.message || 'Không thể xác nhận Review-Save và xuất báo cáo.');
+      if (isReviewConfirmationError(error)) setReviewConfirmationRequired(true);
+    } finally {
+      setIsConfirmingReview(false);
       setIsDownloading(false);
     }
   };
@@ -162,7 +199,7 @@ export default function ExportModal({
         aria-modal="true"
         aria-labelledby="export-modal-title"
         className={`w-full ${
-          mode === 'preview' ? 'max-w-7xl' : 'max-w-3xl'
+          mode === 'quick' ? 'max-w-3xl' : 'max-w-7xl'
         } max-h-[92vh] flex flex-col rounded-2xl border border-[#233357] bg-[#070b19] text-slate-100 shadow-2xl overflow-hidden transition-all`}
       >
         {/* Modal Header */}
@@ -200,6 +237,17 @@ export default function ExportModal({
               >
                 Live Preview đầy đủ
               </button>
+              <button
+                type="button"
+                onClick={() => setMode('template')}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                  mode === 'template'
+                    ? 'bg-[#2563eb] text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Biểu mẫu cá nhân (DOCX)
+              </button>
             </div>
 
             <button
@@ -228,6 +276,17 @@ export default function ExportModal({
               onExported={onExported}
               serverBacked={serverBacked}
               hasUnsavedReviewChanges={hasUnsavedReviewChanges}
+              editableReview={serverBacked}
+              onSaveReview={onSaveReview}
+            />
+          </div>
+        ) : mode === 'template' ? (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            <SmartExporterTools
+              meetingId={meeting?.id}
+              reviewReady={true}
+              templateOnly
+              onConfirmReviewSave={onConfirmReviewSave}
             />
           </div>
         ) : (
@@ -457,6 +516,16 @@ export default function ExportModal({
                   {notice}
                 </div>
               )}
+              {reviewConfirmationRequired && onConfirmReviewSave && !hasUnsavedReviewChanges && (
+                <button
+                  type="button"
+                  onClick={handleConfirmReviewAndRetry}
+                  disabled={isConfirmingReview || isDownloading}
+                  className="self-start rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {isConfirmingReview ? 'Đang xác nhận…' : 'Xác nhận Review–Save ngay và xuất lại'}
+                </button>
+              )}
             </div>
 
             {/* Modal Footer with Download Button */}
@@ -464,6 +533,7 @@ export default function ExportModal({
               <span className="text-[11px] text-slate-400">
                 Backend export đọc review đã lưu. Tùy chọn layout trong preview không thay đổi template server.
                 {hasUnsavedReviewChanges && <strong className="ml-1 text-amber-300">Lưu review trước khi tải.</strong>}
+                {reviewConfirmationRequired && <strong className="ml-1 text-amber-300">Chưa xác nhận snapshot Review.</strong>}
               </span>
               <div className="flex items-center gap-2.5">
                 <button

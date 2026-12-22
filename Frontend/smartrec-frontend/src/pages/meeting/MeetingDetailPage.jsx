@@ -15,6 +15,8 @@ import { mapSpeakerManagementSegments } from "../../components/meeting/transcrip
 import { mapMeetingResults } from "../../components/meeting/meetingResults";
 import { buildReviewTaskChanges } from "../../components/meeting/reviewMapping.js";
 import { saveMeetingReview, renameSpeakerApi } from "../../services/meetingReviewService";
+import { buildReviewSaveActionItems } from "../../services/reviewSaveDraft.js";
+import { getMeetingExportPreview } from "../../services/meetingExportService.js";
 import { subscribeToJobProgress } from "../../services/jobProgressSocket.js";
 import { acceptJobProgressMessage } from "../../services/jobProgressState.js";
 
@@ -632,9 +634,32 @@ export default function MeetingDetailPage() {
   }, [id, meetingId, meeting?.id, meeting?.activeJobId, job?.id, job?.status]);
 
   const handleSaveReviewedSummary = useCallback(async (summaryText) => {
+    const current = resultsSnapshotRef.current;
+    if (!current?.summary?.executiveSummary?.trim()) {
+      throw new Error("Cuộc họp chưa có Summary AI đã lưu. Không thể tạo Review-Save hoặc xuất báo cáo cho đến khi Summary khả dụng.");
+    }
     await persistReview(summaryText, []);
     setReviewSummaryDirty(false);
   }, [persistReview]);
+
+  const handleSaveExportReview = useCallback(async (draft = null) => {
+    const current = resultsSnapshotRef.current;
+    const savedSummary = current?.summary?.executiveSummary;
+    if (!savedSummary?.trim()) {
+      throw new Error("Cuộc họp chưa có Summary AI đã lưu. Không thể tạo Review-Save hoặc xuất báo cáo cho đến khi Summary khả dụng.");
+    }
+    if (reviewSummaryDirty || reviewTasksDirty || reviewTranscriptDirty) {
+      throw new Error("Có thay đổi chưa lưu trong tab Review. Hãy lưu các thay đổi đó trước khi xác nhận snapshot.");
+    }
+    const summary = draft?.summary ?? savedSummary;
+    const currentIncluded = (current.actionItems || []).filter((item) => item.reviewDisposition !== "EXCLUDED");
+    const actionItems = draft?.actionItems
+      ? buildReviewSaveActionItems(currentIncluded, draft.actionItems)
+      : [];
+    await persistReview(summary, actionItems);
+    await getMeetingExportPreview(id);
+    return true;
+  }, [id, persistReview, reviewSummaryDirty, reviewTasksDirty, reviewTranscriptDirty]);
 
   const handleSaveTranscriptCorrection = useCallback(async (transcriptCorrections) => {
     const current = resultsSnapshotRef.current;
@@ -942,12 +967,16 @@ export default function MeetingDetailPage() {
               id: task.id,
               content: task.title,
               assignee: task.assigneeName || "",
+              dueDate: task.dueDate || "",
+              deadlineRaw: task.deadlineRaw || "",
               responsible: "",
               deadline: task.dueDate || task.deadlineRaw || "",
             }))}
             ocrSlides={[]}
             transcripts={results?.transcripts || []}
             hasUnsavedReviewChanges={reviewSummaryDirty || reviewTasksDirty || reviewTranscriptDirty}
+            onConfirmReviewSave={handleSaveExportReview}
+            onSaveReview={handleSaveExportReview}
             defaultAuthorName={user?.name || ""}
             serverBacked
           />

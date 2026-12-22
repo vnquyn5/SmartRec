@@ -1,7 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { api } from '../lib/http/client.js';
-import { getMeetingExportPreview, mapMeetingTemplate, requestCustomMeetingReport } from './meetingExportService.js';
+import { downloadMeetingExport, getMeetingExportPreview, mapMeetingTemplate, requestCustomMeetingReport, uploadMeetingTemplate } from './meetingExportService.js';
+
+test('preserves a review-not-confirmed error code for the export confirmation CTA', async () => {
+  const originalGet = api.get;
+  api.get = async () => {
+    throw {
+      response: {
+        status: 409,
+        data: new Blob([JSON.stringify({
+          code: 'MEETING_WORD_EXPORT_REVIEW_NOT_CONFIRMED',
+          message: 'Review-Save marker is missing',
+        })], { type: 'application/json' }),
+      },
+    };
+  };
+  try {
+    await assert.rejects(() => downloadMeetingExport('meeting-1', 'docx'), (error) => {
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'MEETING_WORD_EXPORT_REVIEW_NOT_CONFIRMED');
+      assert.equal(error.message, 'Review-Save marker is missing');
+      return true;
+    });
+  } finally {
+    api.get = originalGet;
+  }
+});
 
 test('export preview reads the owner-scoped persisted review endpoint without requesting speaker data', async () => {
   const originalGet = api.get;
@@ -51,6 +76,27 @@ test('template mapping is meeting-scoped and uses the existing API client', asyn
     assert.deepEqual(calls, [[
       '/meetings/meeting-1/export/templates/template-2/mapping', {}, {},
     ]]);
+  } finally {
+    api.post = originalPost;
+  }
+});
+
+test('template upload sends the DOCX and display name to the meeting template endpoint', async () => {
+  const originalPost = api.post;
+  const calls = [];
+  const file = new Blob(['docx bytes'], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  api.post = async (...args) => { calls.push(args); return { id: 'template-2', name: 'Team template' }; };
+  try {
+    const result = await uploadMeetingTemplate('meeting-1', file, ' Team template ');
+    assert.equal(result.id, 'template-2');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], '/meetings/meeting-1/export/templates');
+    assert.ok(calls[0][1] instanceof FormData);
+    const uploadedFile = calls[0][1].get('file');
+    assert.ok(uploadedFile instanceof Blob);
+    assert.equal(await uploadedFile.text(), 'docx bytes');
+    assert.equal(uploadedFile.type, file.type);
+    assert.equal(calls[0][1].get('name'), 'Team template');
   } finally {
     api.post = originalPost;
   }

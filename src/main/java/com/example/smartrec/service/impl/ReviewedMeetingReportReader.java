@@ -149,7 +149,7 @@ public class ReviewedMeetingReportReader {
                     "Không thể xác nhận Action Item có nội dung đã được Review-Save");
         }
         confirmField(changes == null ? null : changes.get("title"), item.getTaskName(), errorPrefix);
-        return new ReviewedActionItem(item.getTaskName(),
+        return new ReviewedActionItem(item.getId(), item.getTaskName(),
                 confirmedOptionalField(changes == null ? null : changes.get("assigneeName"),
                         item.getAssigneeName(), errorPrefix),
                 confirmedOptionalField(changes == null ? null : changes.get("deadlineRaw"),
@@ -198,7 +198,11 @@ public class ReviewedMeetingReportReader {
         }
     }
 
-    record ReviewedActionItem(String title, String assigneeName, String deadlineRaw, String dueDate, String status) {
+    record ReviewedActionItem(UUID id, String title, String assigneeName, String deadlineRaw, String dueDate, String status) {
+        ReviewedActionItem(String title, String assigneeName, String deadlineRaw, String dueDate, String status) {
+            this(null, title, assigneeName, deadlineRaw, dueDate, status);
+        }
+
         String deadline() {
             return Stream.of(deadlineRaw, dueDate).filter(value -> !value.isBlank()).collect(Collectors.joining(" / "));
         }

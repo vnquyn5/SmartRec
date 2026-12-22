@@ -61,6 +61,19 @@ async function serverErrorMessage(error) {
   return error?.message || 'Backend không thể tạo tệp báo cáo.';
 }
 
+async function serverError(error) {
+  const response = error?.cause?.response || error?.response;
+  const data = response?.data;
+  let parsed = data;
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    try { parsed = JSON.parse(await data.text()); } catch { parsed = null; }
+  }
+  const wrapped = new Error(await serverErrorMessage(error));
+  wrapped.status = response?.status || error?.status;
+  wrapped.code = parsed?.code || error?.code;
+  return wrapped;
+}
+
 /** Downloads the Backend's persisted, owner-authorized reviewed report as a binary response. */
 export async function downloadMeetingExport(meetingId, format) {
   const definition = EXPORT_FORMATS[format];
@@ -90,7 +103,7 @@ export async function downloadMeetingExport(meetingId, format) {
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     return { fileName, format };
   } catch (error) {
-    throw new Error(await serverErrorMessage(error));
+    throw await serverError(error);
   }
 }
 
@@ -154,7 +167,7 @@ async function downloadGeneratedDocx(path, payload) {
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     return { fileName, format: 'docx' };
   } catch (error) {
-    throw new Error(await serverErrorMessage(error));
+    throw await serverError(error);
   }
 }
 
