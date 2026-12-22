@@ -41,6 +41,7 @@ import com.example.smartrec.entity.Meeting;
 import com.example.smartrec.entity.MeetingAuditLog;
 import com.example.smartrec.entity.Speaker;
 import com.example.smartrec.entity.Summary;
+import com.example.smartrec.entity.Transcript;
 import com.example.smartrec.entity.User;
 import com.example.smartrec.enums.JobStatus;
 import com.example.smartrec.exception.BusinessException;
@@ -125,7 +126,7 @@ class MeetingAuditLogServiceIntegrationTest {
                     }));
         }
 
-        assertThat(audits()).extracting(MeetingAuditLog::getEntityType, MeetingAuditLog::getEntityId,
+        assertThat(fieldAudits()).extracting(MeetingAuditLog::getEntityType, MeetingAuditLog::getEntityId,
                 MeetingAuditLog::getFieldName, MeetingAuditLog::getOldValue, MeetingAuditLog::getNewValue)
                 .containsExactlyInAnyOrder(
                         tuple("SUMMARY", owner.summaryId(), "executiveSummary", AI_SUMMARY, REVIEWED_SUMMARY),
@@ -139,6 +140,7 @@ class MeetingAuditLogServiceIntegrationTest {
             assertThat(row.getEventType()).isEqualTo("HUMAN_REVIEW_SAVE");
             assertThat(row.getCreatedAt()).isBetween(started.minusMillis(1), Instant.now());
         });
+        assertThat(snapshotMarkers()).hasSize(2);
         assertThat(summary().getExecutiveSummary()).isEqualTo(REVIEWED_SUMMARY);
         assertThat(summary().getRawLlmResponse().path("executiveSummary").asText()).isEqualTo(AI_SUMMARY);
         assertThat(actionItem().getAssigneeName()).isEqualTo("Reviewer assigned");
@@ -162,7 +164,7 @@ class MeetingAuditLogServiceIntegrationTest {
             assertThat(item.isVerified()).isFalse();
         });
         assertThat(actionItems.findByProcessingJobId(owner.jobId())).hasSize(1);
-        assertThat(audits()).extracting(MeetingAuditLog::getFieldName, MeetingAuditLog::getOldValue,
+        assertThat(fieldAudits()).extracting(MeetingAuditLog::getFieldName, MeetingAuditLog::getOldValue,
                 MeetingAuditLog::getNewValue).containsExactlyInAnyOrder(
                         tuple("executiveSummary", AI_SUMMARY, REVIEWED_SUMMARY),
                         tuple("title", "AI title", REVIEWED_TITLE),
@@ -174,6 +176,7 @@ class MeetingAuditLogServiceIntegrationTest {
             assertThat(row.getJobId()).isEqualTo(owner.jobId());
             assertThat(row.getEventType()).isEqualTo("HUMAN_REVIEW_SAVE");
         });
+        assertThat(snapshotMarkers()).hasSize(2);
 
         task(draft).remove("deadlineRaw");
         task(draft).put("dueDate", "2026-11-29T17:00:00+07:00");
@@ -185,7 +188,7 @@ class MeetingAuditLogServiceIntegrationTest {
         saveReview(draft);
         assertThat(actionItem().getDueDate()).isNull();
         assertThat(actionItem().getAssigneeName()).isNull();
-        assertThat(audits()).hasSize(7).extracting(MeetingAuditLog::getFieldName,
+        assertThat(fieldAudits()).hasSize(7).extracting(MeetingAuditLog::getFieldName,
                 MeetingAuditLog::getOldValue, MeetingAuditLog::getNewValue).contains(
                         tuple("dueDate", "2026-11-29T10:00:00Z", null),
                         tuple("assigneeName", "Reviewer assigned", null));
@@ -196,7 +199,7 @@ class MeetingAuditLogServiceIntegrationTest {
         ObjectNode draft = reviewDraft();
         draft.withObject("/summary").put("executiveSummary", "Đã chốt kế hoạch");
         task(draft).put("title", "Gửi tài liệu").put("assigneeName", "Nguyễn An")
-                .put("dueDate", "2026-11-29T17:00:00+07:00");
+                .put("dueDate", "2026-11-29T17:00:00+07:00").putNull("deadlineRaw");
         // Review Save commit trước khi export đọc lại Summary, Action Items và audit từ PostgreSQL.
         saveReview(draft);
 
@@ -206,6 +209,74 @@ class MeetingAuditLogServiceIntegrationTest {
                     .contains("Đã chốt kế hoạch", "Gửi tài liệu", "Nguyễn An", "2026-11-29T10:00:00Z")
                     .doesNotContain(AI_SUMMARY, "AI title", "Friday");
         }
+    }
+
+    @Test
+    void noOpReviewSaveWritesSnapshotMarkerAndExports() throws Exception {
+        ObjectNode draft = JSON.createObjectNode();
+        draft.put("jobId", owner.jobId().toString());
+        draft.putObject("summary").put("executiveSummary", AI_SUMMARY);
+        draft.putArray("actionItems");
+
+        saveReview(draft);
+
+        assertThat(fieldAudits()).isEmpty();
+        assertThat(snapshotMarkers()).singleElement().satisfies(marker ->
+                assertThat(marker.getNewValue()).matches("[0-9a-f]{64}"));
+        assertCsvContains("AI summary", "AI title");
+    }
+
+    @Test
+    void transcriptOnlyReviewSaveKeepsTranscriptDiffAndExports() throws Exception {
+        ObjectNode draft = JSON.createObjectNode();
+        draft.put("jobId", owner.jobId().toString());
+        draft.putObject("summary").put("executiveSummary", AI_SUMMARY);
+        draft.putArray("actionItems");
+        draft.putArray("transcriptCorrections").addObject()
+                .put("id", owner.transcriptId().toString()).put("textContent", "Corrected transcript");
+
+        saveReview(draft);
+
+        assertThat(fieldAudits()).extracting(MeetingAuditLog::getEntityType, MeetingAuditLog::getFieldName,
+                MeetingAuditLog::getOldValue, MeetingAuditLog::getNewValue)
+                .containsExactly(tuple("TRANSCRIPT", "textContent", "Original transcript", "Corrected transcript"));
+        assertThat(snapshotMarkers()).hasSize(1);
+        assertCsvContains("AI summary", "AI title");
+    }
+
+    @Test
+    void partialActionItemReviewExportsUnchangedAddedAndExcludesRemovedItems() throws Exception {
+        UUID untouchedId = createActionItem("Untouched action");
+        UUID removedId = createActionItem("Removed action");
+        ObjectNode draft = reviewDraft();
+        draft.withArray("newActionItems").addObject().put("title", "Human added action");
+        draft.withArray("removedActionItemIds").add(removedId.toString());
+
+        saveReview(draft);
+
+        assertThat(fieldAudits()).noneMatch(row -> untouchedId.equals(row.getEntityId()));
+        assertThat(fieldAudits()).anySatisfy(row -> {
+            assertThat(row.getEntityId()).isEqualTo(removedId);
+            assertThat(row.getFieldName()).isEqualTo("reviewDisposition");
+            assertThat(row.getNewValue()).isEqualTo("EXCLUDED");
+        });
+        assertCsvContains("Reviewed title", "Untouched action", "Human added action");
+        assertThat(exportCsv()).doesNotContain("Removed action");
+    }
+
+    @Test
+    void exportRejectsDataChangedAfterTheLatestReviewMarker() throws Exception {
+        ObjectNode draft = JSON.createObjectNode();
+        draft.put("jobId", owner.jobId().toString());
+        draft.putObject("summary").put("executiveSummary", AI_SUMMARY);
+        draft.putArray("actionItems");
+        saveReview(draft);
+
+        tx.executeWithoutResult(status -> actionItem().setTaskName("Changed without a marker"));
+
+        assertThatThrownBy(() -> reportExport.exportReport(owner.meetingId(), "csv"))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getCode()).isEqualTo("MEETING_EXPORT_REVIEW_DATA_MISMATCH"));
     }
 
     @Test
@@ -237,7 +308,7 @@ class MeetingAuditLogServiceIntegrationTest {
         } finally {
             workers.shutdownNow();
         }
-        assertThat(audits()).extracting(MeetingAuditLog::getFieldName)
+        assertThat(fieldAudits()).extracting(MeetingAuditLog::getFieldName)
                 .containsExactlyInAnyOrder("executiveSummary", "title");
     }
 
@@ -326,7 +397,7 @@ class MeetingAuditLogServiceIntegrationTest {
         saveReview(draft);
         assertThat(actionItem().getAssigneeSpeakerId()).isEqualTo(speakerId);
         assertThat(actionItem().getAssigneeName()).isEqualTo("Fixture speaker");
-        assertThat(audits()).extracting(MeetingAuditLog::getFieldName)
+        assertThat(fieldAudits()).extracting(MeetingAuditLog::getFieldName)
                 .containsExactlyInAnyOrder("executiveSummary", "title");
     }
 
@@ -384,7 +455,7 @@ class MeetingAuditLogServiceIntegrationTest {
                 owner.meetingId(), owner.jobId(), Set.of(owner.itemId()), () -> {
                     actionItem().setDueDate(accepted);
                 }));
-        assertThat(audits()).singleElement().satisfies(row -> {
+        assertThat(fieldAudits()).singleElement().satisfies(row -> {
             assertThat(row.getFieldName()).isEqualTo("dueDate");
             assertThat(row.getOldValue()).isEqualTo(AI_DUE_DATE.toString());
             assertThat(row.getNewValue()).isEqualTo(accepted.toString());
@@ -472,7 +543,8 @@ class MeetingAuditLogServiceIntegrationTest {
                 summary().setExecutiveSummary(REVIEWED_SUMMARY);
             });
             entities.flush();
-            assertThat(audits()).hasSize(1);
+            assertThat(audits()).hasSize(2);
+            assertThat(snapshotMarkers()).hasSize(1);
             jdbc.update("update action_items set task_name = null where id = ?", owner.itemId());
         })).isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("violates not-null constraint");
         assertThat(summary().getExecutiveSummary()).isEqualTo(AI_SUMMARY);
@@ -503,6 +575,40 @@ class MeetingAuditLogServiceIntegrationTest {
     private List<MeetingAuditLog> audits() {
         return entities.createQuery("from MeetingAuditLog where meetingId = :meetingId", MeetingAuditLog.class)
                 .setParameter("meetingId", owner.meetingId()).getResultList();
+    }
+
+    private List<MeetingAuditLog> fieldAudits() {
+        return audits().stream().filter(row -> !"REVIEW_SNAPSHOT".equals(row.getEntityType())).toList();
+    }
+
+    private List<MeetingAuditLog> snapshotMarkers() {
+        return audits().stream().filter(row -> "REVIEW_SNAPSHOT".equals(row.getEntityType())).toList();
+    }
+
+    private String exportCsv() throws Exception {
+        var download = reportExport.exportReport(owner.meetingId(), "csv");
+        try (var stream = download.inputStream()) {
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private void assertCsvContains(String... values) throws Exception {
+        String csv = exportCsv();
+        for (String value : values) {
+            assertThat(csv).contains(value);
+        }
+    }
+
+    private UUID createActionItem(String title) {
+        return tx.execute(status -> {
+            ActionItem item = new ActionItem();
+            item.setMeetingId(owner.meetingId());
+            item.setProcessingJobId(owner.jobId());
+            item.setTaskName(title);
+            item.setStatus("OPEN");
+            entities.persist(item);
+            return item.getId();
+        });
     }
 
     private Scope createScope() {
@@ -536,14 +642,19 @@ class MeetingAuditLogServiceIntegrationTest {
         item.setDueDate(AI_DUE_DATE);
         item.setDeadlineRaw("Friday");
         entities.persist(item);
+        Transcript transcript = Transcript.builder().meetingId(meeting.getId()).processingJobId(job.getId())
+                .attributionStatus("ATTRIBUTED").startTimeMs(0L).endTimeMs(1_000L)
+                .textContent("Original transcript").build();
+        entities.persist(transcript);
         return new Scope(actor.getId(), email, media.getId(), meeting.getId(), job.getId(),
-                summary.getId(), item.getId());
+                summary.getId(), item.getId(), transcript.getId());
     }
 
     private void deleteScope(Scope scope) {
         tx.executeWithoutResult(status -> {
             jdbc.update("delete from meeting_audit_logs where meeting_id = ?", scope.meetingId());
             jdbc.update("delete from action_items where id = ?", scope.itemId());
+            jdbc.update("delete from transcripts where id = ?", scope.transcriptId());
             jdbc.update("delete from meeting_summaries where id = ?", scope.summaryId());
             jdbc.update("delete from speakers where meeting_id = ?", scope.meetingId());
             jdbc.update("delete from processing_jobs where id = ?", scope.jobId());
@@ -554,5 +665,5 @@ class MeetingAuditLogServiceIntegrationTest {
     }
 
     private record Scope(UUID actorId, String email, UUID mediaId, UUID meetingId,
-            UUID jobId, UUID summaryId, UUID itemId) {}
+            UUID jobId, UUID summaryId, UUID itemId, UUID transcriptId) {}
 }

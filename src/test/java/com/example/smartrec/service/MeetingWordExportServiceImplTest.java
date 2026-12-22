@@ -33,11 +33,13 @@ import com.example.smartrec.enums.JobStatus;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.model.dto.WordExportRequest;
+import com.example.smartrec.model.dto.WordExportResponse;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.JobRepository;
 import com.example.smartrec.repository.MeetingAuditLogRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.service.impl.MeetingWordExportServiceImpl;
+import com.example.smartrec.service.impl.MeetingReviewSnapshotHasher;
 import com.example.smartrec.service.impl.ReviewedMeetingReportReader;
 import com.example.smartrec.service.impl.WordExporterServiceImpl;
 
@@ -71,7 +73,7 @@ class MeetingWordExportServiceImplTest {
         setUpReviewedJob();
         Summary summary = summary("Tóm tắt đã duyệt\nChốt kế hoạch");
         ActionItem actionItem = actionItem("Gửi báo cáo", "Đỗ An");
-        setUpReviewChanges(List.of(summaryChange(summary.getExecutiveSummary()),
+        setUpReviewChanges(summary, List.of(actionItem), List.of(summaryChange(summary.getExecutiveSummary()),
                 audit("ACTION_ITEM", ACTION_ITEM_ID, "title", actionItem.getTaskName()),
                 audit("ACTION_ITEM", ACTION_ITEM_ID, "assigneeName", actionItem.getAssigneeName()),
                 audit("ACTION_ITEM", ACTION_ITEM_ID, "dueDate", actionItem.getDueDate().toString()),
@@ -91,7 +93,8 @@ class MeetingWordExportServiceImplTest {
                 .containsEntry("{{MEETING_ID}}", MEETING_ID.toString())
                 .containsEntry("{{APPROVED_SUMMARY}}", summary.getExecutiveSummary())
                 .containsEntry("{{APPROVED_ACTION_ITEMS}}",
-                        "- Gửi báo cáo | Owner: Đỗ An | Deadline: 2026-12-10T00:00:00Z | Status: OPEN");
+                        "- Gửi báo cáo | Owner: Đỗ An | Deadline: unreviewed AI deadline / "
+                                + "2026-12-10T00:00:00Z | Status: OPEN");
         assertThat(request.getValue().values().get("{{MEETING_CREATED_AT}}"))
                 .isEqualTo("2026-11-25T09:30:00Z");
         assertThat(file.fileName()).isEqualTo("meeting-report-" + MEETING_ID + ".docx");
@@ -106,7 +109,8 @@ class MeetingWordExportServiceImplTest {
                         .isEqualTo(MEETING_ID + " / 2026-11-25T09:30:00Z");
                 assertThat(document.getParagraphArray(2).getText()).isEqualTo(summary.getExecutiveSummary());
                 assertThat(document.getTables().get(0).getRow(0).getCell(0).getText())
-                        .isEqualTo("- Gửi báo cáo | Owner: Đỗ An | Deadline: 2026-12-10T00:00:00Z | Status: OPEN");
+                        .isEqualTo("- Gửi báo cáo | Owner: Đỗ An | Deadline: unreviewed AI deadline / "
+                                + "2026-12-10T00:00:00Z | Status: OPEN");
             }
         }
         verify(jobRepository).findById(REVIEWED_JOB_ID);
@@ -116,8 +120,10 @@ class MeetingWordExportServiceImplTest {
     @Test
     void blocksWhenNoAuditCanConfirmThatReviewSaveSucceeded() {
         setUpAuthorizedMeeting(null);
-        when(auditLogRepository.findFirstByMeetingIdAndEventTypeAndJobIdIsNotNullOrderByCreatedAtDesc(
-                MEETING_ID, "HUMAN_REVIEW_SAVE")).thenReturn(Optional.empty());
+        when(auditLogRepository
+                .findFirstByMeetingIdAndEventTypeAndEntityTypeAndFieldNameAndJobIdIsNotNullOrderByCreatedAtDescIdDesc(
+                        MEETING_ID, "HUMAN_REVIEW_SAVE", "REVIEW_SNAPSHOT", "sha256"))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.exportWord(MEETING_ID))
                 .isInstanceOfSatisfying(BusinessException.class, error -> {
@@ -129,21 +135,51 @@ class MeetingWordExportServiceImplTest {
     }
 
     @Test
-    void blocksInsteadOfExportingActionItemsWithoutReviewAuditEvidence() {
+    void exportsUnchangedActionItemsWhenTheSnapshotMarkerConfirmsThem() {
         setUpAuthorizedMeeting(REVIEWED_JOB_ID);
         setUpReviewedJob();
         Summary summary = summary("Stored reviewed summary");
         ActionItem itemWithoutEvidence = actionItem("AI task", "AI owner");
-        setUpReviewChanges(List.of(summaryChange(summary.getExecutiveSummary())));
+        setUpReviewChanges(summary, List.of(itemWithoutEvidence), List.of());
         when(summaryRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(Optional.of(summary));
         when(actionItemRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(List.of(itemWithoutEvidence));
+        when(wordExporterService.exportWord(org.mockito.ArgumentMatchers.any(WordExportRequest.class)))
+                .thenReturn(new WordExportResponse(new byte[0]));
 
-        assertThatThrownBy(() -> service.exportWord(MEETING_ID))
-                .isInstanceOfSatisfying(BusinessException.class, error -> {
-                    assertThat(error.getStatus()).isEqualTo(HttpStatus.CONFLICT);
-                    assertThat(error.getCode()).isEqualTo("MEETING_WORD_EXPORT_ACTION_ITEMS_NOT_CONFIRMED");
-                });
-        verify(wordExporterService, never()).exportWord(org.mockito.ArgumentMatchers.any());
+        service.exportWord(MEETING_ID);
+
+        var request = ArgumentCaptor.forClass(WordExportRequest.class);
+        verify(wordExporterService).exportWord(request.capture());
+        assertThat(request.getValue().values().get("{{APPROVED_ACTION_ITEMS}}"))
+                .isEqualTo("- AI task | Owner: AI owner | Deadline: unreviewed AI deadline / "
+                        + "2026-12-10T00:00:00Z | Status: OPEN");
+    }
+
+    @Test
+    void blocksWhenCurrentSnapshotNoLongerMatchesTheStoredMarker() {
+        setUpAuthorizedMeeting(REVIEWED_JOB_ID);
+        setUpReviewedJob();
+        Summary reviewedSummary = summary("Saved summary");
+        ActionItem reviewedItem = actionItem("Saved title", "Saved owner");
+        setUpReviewChanges(reviewedSummary, List.of(reviewedItem), List.of());
+        when(summaryRepository.findByProcessingJobId(REVIEWED_JOB_ID))
+                .thenReturn(Optional.of(summary("Changed after save")));
+        when(actionItemRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(List.of(reviewedItem));
+
+        assertExportFailure(HttpStatus.CONFLICT, "MEETING_WORD_EXPORT_REVIEW_DATA_MISMATCH");
+    }
+
+    @Test
+    void stillRejectsActionItemsWithBlankTitlesAfterSnapshotConfirmation() {
+        setUpAuthorizedMeeting(REVIEWED_JOB_ID);
+        setUpReviewedJob();
+        Summary summary = summary("Reviewed summary");
+        ActionItem item = actionItem("  ", "Owner");
+        setUpReviewChanges(summary, List.of(item), List.of());
+        when(summaryRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(Optional.of(summary));
+        when(actionItemRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(List.of(item));
+
+        assertExportFailure(HttpStatus.CONFLICT, "MEETING_WORD_EXPORT_ACTION_ITEMS_NOT_CONFIRMED");
     }
 
     @Test
@@ -163,7 +199,7 @@ class MeetingWordExportServiceImplTest {
         Summary summary = summary("Reviewed summary");
         ActionItem item = actionItem("Task", "Owner");
         item.setMeetingId(UUID.randomUUID());
-        setUpReviewChanges(List.of(summaryChange(summary.getExecutiveSummary())));
+        setUpReviewChanges(summary, List.of(item), List.of(summaryChange(summary.getExecutiveSummary())));
         when(summaryRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(Optional.of(summary));
         when(actionItemRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(List.of(item));
 
@@ -174,7 +210,7 @@ class MeetingWordExportServiceImplTest {
     void rejectsSummaryThatDoesNotMatchLatestAuditValue() {
         setUpAuthorizedMeeting(REVIEWED_JOB_ID);
         setUpReviewedJob();
-        setUpReviewChanges(List.of(summaryChange("Reviewed version")));
+        setUpReviewChanges(summary("Reviewed version"), List.of(), List.of(summaryChange("Reviewed version")));
         when(summaryRepository.findByProcessingJobId(REVIEWED_JOB_ID))
                 .thenReturn(Optional.of(summary("Current unaudited text")));
 
@@ -187,7 +223,7 @@ class MeetingWordExportServiceImplTest {
         setUpReviewedJob();
         Summary summary = summary("Reviewed summary");
         ActionItem item = actionItem("Reviewed task", "Unaudited owner");
-        setUpReviewChanges(List.of(summaryChange(summary.getExecutiveSummary()),
+        setUpReviewChanges(summary, List.of(item), List.of(summaryChange(summary.getExecutiveSummary()),
                 audit("ACTION_ITEM", ACTION_ITEM_ID, "assigneeName", "Reviewed owner")));
         when(summaryRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(Optional.of(summary));
         when(actionItemRepository.findByProcessingJobId(REVIEWED_JOB_ID)).thenReturn(List.of(item));
@@ -241,11 +277,23 @@ class MeetingWordExportServiceImplTest {
         return item;
     }
 
-    private void setUpReviewChanges(List<MeetingAuditLog> changes) {
-        when(auditLogRepository.findFirstByMeetingIdAndEventTypeAndJobIdIsNotNullOrderByCreatedAtDesc(
-                MEETING_ID, "HUMAN_REVIEW_SAVE")).thenReturn(Optional.of(changes.get(0)));
-        when(auditLogRepository.findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDesc(
-                MEETING_ID, REVIEWED_JOB_ID, "HUMAN_REVIEW_SAVE")).thenReturn(changes);
+    private void setUpReviewChanges(Summary summary, List<ActionItem> items, List<MeetingAuditLog> changes) {
+        MeetingAuditLog marker = audit("REVIEW_SNAPSHOT", summary.getId(), "sha256", null);
+        marker.setNewValue(MeetingReviewSnapshotHasher.sha256(summary.getId(), summary.getExecutiveSummary(),
+                items.stream().map(item -> MeetingReviewSnapshotHasher.ActionItemValue.from(item, "INCLUDED"))
+                        .toList()));
+        List<MeetingAuditLog> all = new java.util.ArrayList<>(changes);
+        all.add(marker);
+        when(auditLogRepository
+                .findFirstByMeetingIdAndEventTypeAndEntityTypeAndFieldNameAndJobIdIsNotNullOrderByCreatedAtDescIdDesc(
+                        MEETING_ID, "HUMAN_REVIEW_SAVE", "REVIEW_SNAPSHOT", "sha256"))
+                .thenReturn(Optional.of(marker));
+        when(auditLogRepository
+                .findFirstByMeetingIdAndJobIdAndEventTypeAndEntityTypeAndFieldNameOrderByCreatedAtDescIdDesc(
+                        MEETING_ID, REVIEWED_JOB_ID, "HUMAN_REVIEW_SAVE", "REVIEW_SNAPSHOT", "sha256"))
+                .thenReturn(Optional.of(marker));
+        when(auditLogRepository.findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDescIdDesc(
+                MEETING_ID, REVIEWED_JOB_ID, "HUMAN_REVIEW_SAVE")).thenReturn(all);
     }
 
     private MeetingAuditLog summaryChange(String newValue) {

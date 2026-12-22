@@ -48,6 +48,20 @@ jobs:
   backend:
     name: Backend tests and Maven package
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: smartrec_ci
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci-only-postgres-placeholder
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d smartrec_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,6 +79,13 @@ jobs:
       - name: Run Backend test suite
         id: backend-tests
         run: mvn --batch-mode --no-transfer-progress test
+
+      - name: Run review audit PostgreSQL integration tests
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/smartrec_ci
+          SPRING_DATASOURCE_USERNAME: ci_user
+          SPRING_DATASOURCE_PASSWORD: ci-only-postgres-placeholder
+        run: mvn --batch-mode --no-transfer-progress -Dsmartrec.integration=true -Dsmartrec.audit.test.ddl-auto=create-drop -Dtest=MeetingAuditLogServiceIntegrationTest test
 
       - name: Check Maven package
         if: ${{ always() && steps.backend-tests.outcome != 'skipped' }}

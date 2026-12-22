@@ -14,6 +14,14 @@ public interface MeetingAuditLogRepository extends JpaRepository<MeetingAuditLog
     Optional<MeetingAuditLog> findFirstByMeetingIdAndEventTypeAndJobIdIsNotNullOrderByCreatedAtDesc(
             UUID meetingId, String eventType);
 
+    /** Latest snapshot marker for a meeting, excluding ordinary field-diff audit rows. */
+    Optional<MeetingAuditLog> findFirstByMeetingIdAndEventTypeAndEntityTypeAndFieldNameAndJobIdIsNotNullOrderByCreatedAtDescIdDesc(
+            UUID meetingId, String eventType, String entityType, String fieldName);
+
+    /** Latest snapshot marker for one exact meeting/job pair. */
+    Optional<MeetingAuditLog> findFirstByMeetingIdAndJobIdAndEventTypeAndEntityTypeAndFieldNameOrderByCreatedAtDescIdDesc(
+            UUID meetingId, UUID jobId, String eventType, String entityType, String fieldName);
+
     /** Lấy các field change thuộc chính xác Meeting và Processing Job đã review. */
     List<MeetingAuditLog> findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDesc(
             UUID meetingId, UUID jobId, String eventType);

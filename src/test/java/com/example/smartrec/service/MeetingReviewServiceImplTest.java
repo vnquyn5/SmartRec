@@ -81,6 +81,11 @@ class MeetingReviewServiceImplTest {
         when(actionItems.findAllById(Set.of(ITEM_ID))).thenReturn(List.of(existing));
         when(transcripts.findAllById(Set.of(TRANSCRIPT_ID))).thenReturn(List.of(transcript));
         doAnswer(invocation -> {
+            List<ActionItem> saved = invocation.getArgument(0);
+            saved.forEach(item -> item.setId(UUID.randomUUID()));
+            return saved;
+        }).when(actionItems).saveAll(any());
+        doAnswer(invocation -> {
             ((Runnable) invocation.getArgument(6)).run();
             return null;
         }).when(auditService).auditReviewSave(eq(MEETING_ID), eq(JOB_ID), anySet(), anySet(), anySet(), anySet(), any());

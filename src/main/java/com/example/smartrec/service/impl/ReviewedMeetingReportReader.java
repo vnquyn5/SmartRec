@@ -38,6 +38,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class ReviewedMeetingReportReader {
     private static final String REVIEW_SAVE_EVENT = "HUMAN_REVIEW_SAVE";
+    private static final String REVIEW_SNAPSHOT_ENTITY = "REVIEW_SNAPSHOT";
+    private static final String SNAPSHOT_HASH_FIELD = "sha256";
     private static final String SUMMARY_ENTITY = "SUMMARY";
     private static final String ACTION_ITEM_ENTITY = "ACTION_ITEM";
     private static final Set<String> ACTION_ITEM_FIELDS = Set.of(
@@ -56,11 +58,11 @@ public class ReviewedMeetingReportReader {
         MeetingResponseDTO meeting = meetingService.getMeeting(meetingId);
 
         // Audit Review Save xác định job cần xuất vì job hiện hành có thể chứa kết quả AI mới chưa review.
-        MeetingAuditLog latestReviewChange = auditLogRepository
-                .findFirstByMeetingIdAndEventTypeAndJobIdIsNotNullOrderByCreatedAtDesc(
-                        meetingId, REVIEW_SAVE_EVENT)
+        MeetingAuditLog latestReviewMarker = auditLogRepository
+                .findFirstByMeetingIdAndEventTypeAndEntityTypeAndFieldNameAndJobIdIsNotNullOrderByCreatedAtDescIdDesc(
+                        meetingId, REVIEW_SAVE_EVENT, REVIEW_SNAPSHOT_ENTITY, SNAPSHOT_HASH_FIELD)
                 .orElseThrow(() -> reviewNotConfirmed(errorPrefix));
-        UUID reviewedJobId = latestReviewChange.getJobId();
+        UUID reviewedJobId = latestReviewMarker.getJobId();
         Job reviewedJob = jobRepository.findById(reviewedJobId)
                 .filter(job -> meetingId.equals(job.getMeetingId()))
                 .orElseThrow(() -> conflict(errorPrefix, "JOB_SCOPE_MISMATCH",
@@ -69,8 +71,13 @@ public class ReviewedMeetingReportReader {
             throw conflict(errorPrefix, "JOB_NOT_COMPLETED", "Job đã review không ở trạng thái hoàn tất");
         }
 
+        MeetingAuditLog snapshotMarker = auditLogRepository
+                .findFirstByMeetingIdAndJobIdAndEventTypeAndEntityTypeAndFieldNameOrderByCreatedAtDescIdDesc(
+                        meetingId, reviewedJobId, REVIEW_SAVE_EVENT, REVIEW_SNAPSHOT_ENTITY, SNAPSHOT_HASH_FIELD)
+                .orElseThrow(() -> reviewNotConfirmed(errorPrefix));
         List<MeetingAuditLog> reviewChanges = auditLogRepository
-                .findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDesc(meetingId, reviewedJobId, REVIEW_SAVE_EVENT);
+                .findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDescIdDesc(
+                        meetingId, reviewedJobId, REVIEW_SAVE_EVENT);
         Summary summary = summaryRepository.findByProcessingJobId(reviewedJobId)
                 .filter(value -> meetingId.equals(value.getMeetingId())
                         && reviewedJobId.equals(value.getProcessingJobId()))
@@ -87,6 +94,9 @@ public class ReviewedMeetingReportReader {
             throw reviewDataChanged(errorPrefix);
         }
         confirmField(summaryChange, summary.getExecutiveSummary(), errorPrefix);
+        if (!Objects.equals(summary.getId(), snapshotMarker.getEntityId())) {
+            throw reviewDataChanged(errorPrefix);
+        }
 
         List<ActionItem> actionItems = actionItemRepository.findByProcessingJobId(reviewedJobId);
         if (actionItems.stream().anyMatch(item -> !meetingId.equals(item.getMeetingId())
@@ -94,12 +104,19 @@ public class ReviewedMeetingReportReader {
             throw conflict(errorPrefix, "DATA_SCOPE_MISMATCH",
                     "Có Action Item không thuộc cùng cuộc họp và phiên bản review");
         }
-        // Review Save luôn yêu cầu Summary. Nếu chỉ công việc thay đổi, audit có thể chỉ ghi các trường của công việc.
-        if (summaryChange == null && actionItems.isEmpty()) {
-            throw reviewNotConfirmed(errorPrefix);
+        Map<UUID, Map<String, MeetingAuditLog>> itemChanges = latestActionItemChanges(reviewChanges);
+        List<MeetingReviewSnapshotHasher.ActionItemValue> snapshotItems = actionItems.stream()
+                .map(item -> MeetingReviewSnapshotHasher.ActionItemValue.from(
+                        item, latestDisposition(itemChanges.get(item.getId()))))
+                .toList();
+        String currentSnapshotHash = MeetingReviewSnapshotHasher.sha256(
+                summary.getId(), summary.getExecutiveSummary(), snapshotItems);
+        if (snapshotMarker.getNewValue() == null
+                || !snapshotMarker.getNewValue().matches("[0-9a-f]{64}")
+                || !snapshotMarker.getNewValue().equals(currentSnapshotHash)) {
+            throw reviewDataChanged(errorPrefix);
         }
 
-        Map<UUID, Map<String, MeetingAuditLog>> itemChanges = latestActionItemChanges(reviewChanges);
         List<ReviewedActionItem> tasks = actionItems.stream()
                 .sorted(Comparator.comparing(ActionItem::getId))
                 .filter(item -> !"EXCLUDED".equals(Optional.ofNullable(itemChanges.get(item.getId()))
@@ -127,23 +144,30 @@ public class ReviewedMeetingReportReader {
 
     private static ReviewedActionItem reviewedActionItem(ActionItem item, Map<String, MeetingAuditLog> changes,
             String errorPrefix) {
-        // Công việc thiếu audit có thể chưa được gửi trong request Review Save.
-        if (changes == null || item.getTaskName() == null || item.getTaskName().isBlank()) {
+        if (item.getTaskName() == null || item.getTaskName().isBlank()) {
             throw conflict(errorPrefix, "ACTION_ITEMS_NOT_CONFIRMED",
                     "Không thể xác nhận Action Item có nội dung đã được Review-Save");
         }
-        confirmField(changes.get("title"), item.getTaskName(), errorPrefix);
+        confirmField(changes == null ? null : changes.get("title"), item.getTaskName(), errorPrefix);
         return new ReviewedActionItem(item.getTaskName(),
-                confirmedOptionalField(changes.get("assigneeName"), item.getAssigneeName(), errorPrefix),
-                confirmedOptionalField(changes.get("deadlineRaw"), item.getDeadlineRaw(), errorPrefix),
-                confirmedOptionalField(changes.get("dueDate"), item.getDueDate(), errorPrefix),
+                confirmedOptionalField(changes == null ? null : changes.get("assigneeName"),
+                        item.getAssigneeName(), errorPrefix),
+                confirmedOptionalField(changes == null ? null : changes.get("deadlineRaw"),
+                        item.getDeadlineRaw(), errorPrefix),
+                confirmedOptionalField(changes == null ? null : changes.get("dueDate"),
+                        item.getDueDate(), errorPrefix),
                 Objects.toString(item.getStatus(), ""));
     }
 
+    private static String latestDisposition(Map<String, MeetingAuditLog> changes) {
+        MeetingAuditLog change = changes == null ? null : changes.get("reviewDisposition");
+        return MeetingReviewSnapshotHasher.normalizedDisposition(change == null ? null : change.getNewValue());
+    }
+
     private static String confirmedOptionalField(MeetingAuditLog change, Object value, String errorPrefix) {
-        // Trường tùy chọn chỉ xuất khi có audit tương ứng. Giá trị đã xóa được xuất thành ô trống.
+        // Snapshot marker confirms unchanged values; field diffs still detect later edits.
         confirmField(change, value, errorPrefix);
-        return change == null ? "" : Objects.toString(value, "");
+        return Objects.toString(value, "");
     }
 
     private static void confirmField(MeetingAuditLog change, Object value, String errorPrefix) {
