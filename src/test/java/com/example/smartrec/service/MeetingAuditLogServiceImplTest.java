@@ -16,6 +16,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -25,7 +26,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import jakarta.persistence.EntityManager;
 
 import com.example.smartrec.entity.Job;
+import com.example.smartrec.entity.MeetingAuditLog;
 import com.example.smartrec.entity.Summary;
+import com.example.smartrec.entity.Transcript;
 import com.example.smartrec.entity.User;
 import com.example.smartrec.exception.BusinessException;
 import com.example.smartrec.repository.ActionItemRepository;
@@ -64,13 +67,13 @@ class MeetingAuditLogServiceImplTest {
     }
 
     @Test
-    void unchangedSummaryReturnsSaveResultWithoutWritingAnAudit() {
+    void unchangedSummaryStillWritesSnapshotMarkerWithoutFieldDiffs() {
         UUID meetingId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(PRINCIPAL, null, List.of()));
         when(users.findByEmail(PRINCIPAL)).thenReturn(Optional.of(User.builder().id(UUID.randomUUID()).build()));
-        when(jobs.findByIdForUpdate(jobId)).thenReturn(Optional.of(Job.builder().meetingId(meetingId).build()));
+        when(jobs.findByIdForUpdate(jobId)).thenReturn(Optional.of(Job.builder().id(jobId).meetingId(meetingId).build()));
         when(summaries.findByProcessingJobId(jobId)).thenReturn(Optional.of(summary));
         when(summary.getId()).thenReturn(UUID.randomUUID());
         when(summary.getMeetingId()).thenReturn(meetingId);
@@ -78,5 +81,73 @@ class MeetingAuditLogServiceImplTest {
         service.auditReviewSave(meetingId, jobId, Set.of(), saveReview);
         verify(saveReview).run();
         verify(audits, never()).saveAll(anyList());
+        ArgumentCaptor<MeetingAuditLog> marker = ArgumentCaptor.forClass(MeetingAuditLog.class);
+        verify(audits).save(marker.capture());
+        assertThat(marker.getValue().getMeetingId()).isEqualTo(meetingId);
+        assertThat(marker.getValue().getJobId()).isEqualTo(jobId);
+        assertThat(marker.getValue().getEventType()).isEqualTo("HUMAN_REVIEW_SAVE");
+        assertThat(marker.getValue().getEntityType()).isEqualTo("REVIEW_SNAPSHOT");
+        assertThat(marker.getValue().getFieldName()).isEqualTo("sha256");
+        assertThat(marker.getValue().getNewValue()).matches("[0-9a-f]{64}");
+    }
+
+    @Test
+    void reviewHistoryDoesNotExposeSnapshotMarkers() {
+        UUID meetingId = UUID.randomUUID();
+        MeetingAuditLog marker = new MeetingAuditLog();
+        marker.setMeetingId(meetingId);
+        marker.setEventType("HUMAN_REVIEW_SAVE");
+        marker.setEntityType("REVIEW_SNAPSHOT");
+        marker.setFieldName("sha256");
+        MeetingAuditLog fieldChange = new MeetingAuditLog();
+        fieldChange.setMeetingId(meetingId);
+        fieldChange.setEventType("HUMAN_REVIEW_SAVE");
+        fieldChange.setEntityType("SUMMARY");
+        fieldChange.setFieldName("executiveSummary");
+        when(audits.findByMeetingIdOrderByCreatedAtDescIdDesc(meetingId)).thenReturn(List.of(marker, fieldChange));
+
+        var history = service.getReviewHistory(meetingId);
+
+        assertThat(history).singleElement().satisfies(entry ->
+                assertThat(entry.entityType()).isEqualTo("SUMMARY"));
+    }
+
+    @Test
+    void transcriptOnlyReviewWritesTranscriptDiffAndSnapshotMarker() {
+        UUID meetingId = UUID.randomUUID();
+        UUID jobId = UUID.randomUUID();
+        UUID transcriptId = UUID.randomUUID();
+        Transcript transcript = new Transcript();
+        transcript.setId(transcriptId);
+        transcript.setMeetingId(meetingId);
+        transcript.setProcessingJobId(jobId);
+        transcript.setTextContent("Original transcript");
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(PRINCIPAL, null, List.of()));
+        when(users.findByEmail(PRINCIPAL)).thenReturn(Optional.of(User.builder().id(UUID.randomUUID()).build()));
+        when(jobs.findByIdForUpdate(jobId))
+                .thenReturn(Optional.of(Job.builder().id(jobId).meetingId(meetingId).build()));
+        when(summaries.findByProcessingJobId(jobId)).thenReturn(Optional.of(summary));
+        when(summary.getId()).thenReturn(UUID.randomUUID());
+        when(summary.getMeetingId()).thenReturn(meetingId);
+        when(summary.getExecutiveSummary()).thenReturn("Same stored text");
+        when(entityManager.find(Transcript.class, transcriptId)).thenReturn(transcript);
+
+        service.auditReviewSave(meetingId, jobId, Set.of(), Set.of(transcriptId), Set.of(), Set.of(),
+                () -> transcript.setTextContent("Corrected transcript"));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<MeetingAuditLog>> diffRows = ArgumentCaptor.forClass(List.class);
+        verify(audits).saveAll(diffRows.capture());
+        assertThat(diffRows.getValue()).singleElement().satisfies(row -> {
+            assertThat(row.getEntityType()).isEqualTo("TRANSCRIPT");
+            assertThat(row.getFieldName()).isEqualTo("textContent");
+            assertThat(row.getOldValue()).isEqualTo("Original transcript");
+            assertThat(row.getNewValue()).isEqualTo("Corrected transcript");
+        });
+        verify(audits).save(org.mockito.ArgumentMatchers.argThat(marker ->
+                "REVIEW_SNAPSHOT".equals(marker.getEntityType())
+                        && "sha256".equals(marker.getFieldName())
+                        && marker.getNewValue() != null));
     }
 }

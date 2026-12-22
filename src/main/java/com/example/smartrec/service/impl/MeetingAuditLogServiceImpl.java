@@ -44,6 +44,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class MeetingAuditLogServiceImpl implements MeetingAuditLogService {
     private static final String REVIEW_SAVE = "HUMAN_REVIEW_SAVE";
+    private static final String REVIEW_SNAPSHOT = "REVIEW_SNAPSHOT";
+    private static final String SNAPSHOT_HASH_FIELD = "sha256";
     private static final String SPEAKER_RENAME = "HUMAN_SPEAKER_RENAME";
     private static final String INCLUDED = "INCLUDED";
     private static final String EXCLUDED = "EXCLUDED";
@@ -129,8 +131,7 @@ public class MeetingAuditLogServiceImpl implements MeetingAuditLogService {
             throw scopeMismatch();
         }
 
-        // Ghi marker summary/title cùng với thay đổi để export biết toàn bộ snapshot đã được review,
-        // kể cả khi người dùng chỉ sửa Transcript hoặc lưu lại giá trị không đổi.
+        // Giữ field diff chỉ cho giá trị thực sự thay đổi.
         List<MeetingAuditLog> changes = new ArrayList<>();
         addChange(changes, job, actorId, "SUMMARY", summaryBefore.id(),
                 "executiveSummary", summaryBefore.executiveSummary(), summaryAfter.executiveSummary());
@@ -169,6 +170,31 @@ public class MeetingAuditLogServiceImpl implements MeetingAuditLogService {
             // Lưu trong cùng transaction với thao tác Review ở trên.
             auditRepository.saveAll(changes);
         }
+
+        Map<UUID, String> snapshotDispositions = new HashMap<>(currentDispositions);
+        removedIds.forEach(id -> snapshotDispositions.put(id, EXCLUDED));
+        updatedIds.forEach(id -> snapshotDispositions.put(id, INCLUDED));
+        createdIds.forEach(id -> snapshotDispositions.put(id, INCLUDED));
+        List<MeetingReviewSnapshotHasher.ActionItemValue> snapshotItems = itemsAfter.entrySet().stream()
+                .map(entry -> {
+                    UUID id = entry.getKey();
+                    ActionItemSnapshot item = entry.getValue();
+                    return new MeetingReviewSnapshotHasher.ActionItemValue(id, item.title(), item.assigneeName(),
+                            item.dueDate(), item.deadlineRaw(), item.status(),
+                            MeetingReviewSnapshotHasher.normalizedDisposition(snapshotDispositions.get(id)));
+                })
+                .toList();
+        MeetingAuditLog marker = new MeetingAuditLog();
+        marker.setMeetingId(meetingId);
+        marker.setJobId(job.getId());
+        marker.setEventType(REVIEW_SAVE);
+        marker.setEntityType(REVIEW_SNAPSHOT);
+        marker.setEntityId(summaryAfter.id());
+        marker.setFieldName(SNAPSHOT_HASH_FIELD);
+        marker.setNewValue(MeetingReviewSnapshotHasher.sha256(
+                summaryAfter.id(), summaryAfter.executiveSummary(), snapshotItems));
+        marker.setActorId(actorId);
+        auditRepository.save(marker);
     }
 
     @Override
@@ -209,7 +235,8 @@ public class MeetingAuditLogServiceImpl implements MeetingAuditLogService {
         }
         meetingService.getMeeting(meetingId);
         return auditRepository.findByMeetingIdOrderByCreatedAtDescIdDesc(meetingId).stream()
-                .filter(item -> REVIEW_SAVE.equals(item.getEventType()) || SPEAKER_RENAME.equals(item.getEventType()))
+                .filter(item -> (REVIEW_SAVE.equals(item.getEventType()) && !REVIEW_SNAPSHOT.equals(item.getEntityType()))
+                        || SPEAKER_RENAME.equals(item.getEventType()))
                 .map(item -> new MeetingReviewHistoryEntry(item.getId(), item.getJobId(), item.getEventType(),
                         item.getEntityType(), item.getEntityId(), item.getFieldName(), item.getOldValue(),
                         item.getNewValue(), item.getActorId(), item.getCreatedAt()))
@@ -286,10 +313,11 @@ public class MeetingAuditLogServiceImpl implements MeetingAuditLogService {
         }
     }
 
-    private record ActionItemSnapshot(String title, String assigneeName, Instant dueDate, String deadlineRaw) {
+    private record ActionItemSnapshot(
+            String title, String assigneeName, Instant dueDate, String deadlineRaw, String status) {
         private static ActionItemSnapshot from(ActionItem item) {
             return new ActionItemSnapshot(item.getTaskName(), item.getAssigneeName(),
-                    item.getDueDate(), item.getDeadlineRaw());
+                    item.getDueDate(), item.getDeadlineRaw(), item.getStatus());
         }
     }
 
