@@ -11,6 +11,12 @@ import {
   requestCustomMeetingReport,
   uploadMeetingTemplate,
 } from '../../services/meetingExportService.js';
+import {
+  buildManualTemplateMapping,
+  formatTemplateError,
+  isAiTemplateMappingFailure,
+  isTemplateReviewConfirmationError,
+} from './templateExportHelpers.js';
 
 const PANEL = 'rounded-xl border border-[#1b2742] bg-[#0c101d] p-4 sm:p-5';
 const INPUT = 'w-full rounded-lg border border-[#24304b] bg-[#070b19] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#38bdf8]';
@@ -19,12 +25,6 @@ const BUTTON = 'rounded-lg border border-[#294267] bg-[#12203a] px-3 py-2 text-x
 function safeMessage(error, fallback) {
   const message = error?.message;
   return typeof message === 'string' && message.length < 300 ? message : fallback;
-}
-
-function isReviewConfirmationError(error) {
-  const code = error?.code || error?.response?.data?.code || '';
-  const status = error?.status || error?.response?.status;
-  return status === 409 && String(code).includes('REVIEW_NOT_CONFIRMED');
 }
 
 export default function SmartExporterTools({ meetingId, reviewReady, templateOnly = false, onConfirmReviewSave }) {
@@ -77,7 +77,7 @@ export default function SmartExporterTools({ meetingId, reviewReady, templateOnl
           ? current : 'system');
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setTemplateError(safeMessage(error, 'Không thể tải biểu mẫu đã lưu.'));
+        if (!controller.signal.aborted) setTemplateError(formatTemplateError(error, 'Không thể tải biểu mẫu đã lưu.'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setTemplatesLoading(false);
@@ -125,7 +125,7 @@ export default function SmartExporterTools({ meetingId, reviewReady, templateOnl
       setMapping(null);
       setTemplateNotice('Biểu mẫu DOCX đã được kiểm tra và lưu trong kho của bạn.');
     } catch (error) {
-      setTemplateError(safeMessage(error, 'Không thể tải và lưu biểu mẫu DOCX.'));
+      setTemplateError(formatTemplateError(error, 'Không thể tải và lưu biểu mẫu DOCX.'));
     } finally {
       setTemplateBusy(false);
     }
@@ -141,7 +141,7 @@ export default function SmartExporterTools({ meetingId, reviewReady, templateOnl
       setRenameName('');
       setTemplateNotice('Đã cập nhật tên biểu mẫu.');
     } catch (error) {
-      setTemplateError(safeMessage(error, 'Không thể đổi tên biểu mẫu.'));
+      setTemplateError(formatTemplateError(error, 'Không thể đổi tên biểu mẫu.'));
     } finally {
       setTemplateBusy(false);
     }
@@ -159,7 +159,7 @@ export default function SmartExporterTools({ meetingId, reviewReady, templateOnl
       setMapping(null);
       setTemplateNotice('Biểu mẫu đã được xóa khỏi danh sách của bạn.');
     } catch (error) {
-      setTemplateError(safeMessage(error, 'Không thể xóa biểu mẫu.'));
+      setTemplateError(formatTemplateError(error, 'Không thể xóa biểu mẫu.'));
     } finally {
       setTemplateBusy(false);
     }
@@ -172,20 +172,30 @@ export default function SmartExporterTools({ meetingId, reviewReady, templateOnl
     mappingRequest.current = controller;
     setTemplateBusy(true);
     setTemplateError('');
+    setTemplateNotice('');
     setMapping(null);
     setMappingValues({});
     setMappingConfirmed(false);
+    let structure = null;
     try {
-      const structure = await analyzeMeetingTemplate(meetingId, selectedTemplate.id, { signal: controller.signal });
-      const result = await mapMeetingTemplate(meetingId, selectedTemplate.id, { signal: controller.signal });
+      structure = await analyzeMeetingTemplate(meetingId, selectedTemplate.id, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setAnalysis(structure);
+      const result = await mapMeetingTemplate(meetingId, selectedTemplate.id, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setMapping(result);
       setMappingValues(Object.fromEntries((result?.mappings || []).map((item) => [item.fieldId, item.value || ''])));
     } catch (error) {
       if (!controller.signal.aborted) {
-        if (isReviewConfirmationError(error)) setReviewConfirmationRequired(true);
-        setTemplateError(safeMessage(error, 'Không thể phân tích hoặc đối chiếu biểu mẫu.'));
+        if (isTemplateReviewConfirmationError(error)) setReviewConfirmationRequired(true);
+        if (structure && isAiTemplateMappingFailure(error)) {
+          const manualMapping = buildManualTemplateMapping(structure.fields || []);
+          setAnalysis(structure);
+          setMapping(manualMapping);
+          setMappingValues(Object.fromEntries(manualMapping.mappings.map((item) => [item.fieldId, ''])));
+          setTemplateNotice('AI không tạo được gợi ý. Các trường bên dưới đang để trống để bạn tự mapping.');
+        }
+        setTemplateError(formatTemplateError(error, 'Không thể phân tích hoặc đối chiếu biểu mẫu.'));
       }
     } finally {
       if (mappingRequest.current === controller) {
@@ -205,8 +215,8 @@ export default function SmartExporterTools({ meetingId, reviewReady, templateOnl
         .map(([fieldId, value]) => ({ fieldId, value: String(value) }));
       await downloadMappedTemplate(meetingId, selectedTemplate.id, fields);
     } catch (error) {
-      if (isReviewConfirmationError(error)) setReviewConfirmationRequired(true);
-      setTemplateError(safeMessage(error, 'Không thể tạo DOCX từ biểu mẫu.'));
+      if (isTemplateReviewConfirmationError(error)) setReviewConfirmationRequired(true);
+      setTemplateError(formatTemplateError(error, 'Không thể tạo DOCX từ biểu mẫu.'));
     } finally {
       setExportBusy(false);
     }
@@ -222,8 +232,8 @@ export default function SmartExporterTools({ meetingId, reviewReady, templateOnl
       setReviewConfirmationRequired(false);
       setTemplateNotice('Review-Save đã xác nhận. Hãy phân tích và đối chiếu biểu mẫu để tiếp tục.');
     } catch (error) {
-      if (isReviewConfirmationError(error)) setReviewConfirmationRequired(true);
-      setTemplateError(safeMessage(error, 'Không thể xác nhận Review-Save cho template.'));
+      if (isTemplateReviewConfirmationError(error)) setReviewConfirmationRequired(true);
+      setTemplateError(formatTemplateError(error, 'Không thể xác nhận Review-Save cho template.'));
     } finally {
       setConfirmingReview(false);
     }

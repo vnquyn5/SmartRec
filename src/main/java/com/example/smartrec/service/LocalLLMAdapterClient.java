@@ -134,7 +134,7 @@ public class LocalLLMAdapterClient {
             boolean eligible = inferenceRequest && (modelOutputFailure
                     || (hasStructuredErrorCode(ex) && isProviderFailureFallbackEligible(
                             code, ex.getStatusCode().value())));
-            throw new AdapterException(code, eligible, modelOutputFailure, ex);
+            throw new AdapterException(code, eligible, modelOutputFailure, ex.getStatusCode().value(), ex);
         } catch (ResourceAccessException ex) {
             throw new AdapterException(
                     inferenceRequest ? "LOCAL_ADAPTER_UNAVAILABLE" : "AI_ENGINE_UNAVAILABLE",
@@ -222,13 +222,14 @@ public class LocalLLMAdapterClient {
         private final String code;
         private final boolean fallbackEligible;
         private final boolean modelOutputValidationFailure;
+        private final Integer upstreamStatus;
 
         public AdapterException(String code, boolean fallbackEligible) {
-            this(code, fallbackEligible, false, null);
+            this(code, fallbackEligible, false, null, null);
         }
 
         public AdapterException(String code, boolean fallbackEligible, Throwable cause) {
-            this(code, fallbackEligible, false, cause);
+            this(code, fallbackEligible, false, null, cause);
         }
 
         public AdapterException(
@@ -236,10 +237,20 @@ public class LocalLLMAdapterClient {
                 boolean fallbackEligible,
                 boolean modelOutputValidationFailure,
                 Throwable cause) {
+            this(code, fallbackEligible, modelOutputValidationFailure, null, cause);
+        }
+
+        public AdapterException(
+                String code,
+                boolean fallbackEligible,
+                boolean modelOutputValidationFailure,
+                Integer upstreamStatus,
+                Throwable cause) {
             super(code, cause);
             this.code = code;
             this.fallbackEligible = fallbackEligible;
             this.modelOutputValidationFailure = modelOutputValidationFailure;
+            this.upstreamStatus = upstreamStatus;
         }
 
         public String getCode() {
@@ -252,6 +263,10 @@ public class LocalLLMAdapterClient {
 
         public boolean isModelOutputValidationFailure() {
             return modelOutputValidationFailure;
+        }
+
+        public Integer getUpstreamStatus() {
+            return upstreamStatus;
         }
     }
 }
