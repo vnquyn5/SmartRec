@@ -1,7 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { api } from '../lib/http/client.js';
-import { getMeetingExportPreview, mapMeetingTemplate, requestCustomMeetingReport } from './meetingExportService.js';
+import { downloadMeetingExport, getMeetingExportPreview, mapMeetingTemplate, requestCustomMeetingReport } from './meetingExportService.js';
+
+test('preserves a review-not-confirmed error code for the export confirmation CTA', async () => {
+  const originalGet = api.get;
+  api.get = async () => {
+    throw {
+      response: {
+        status: 409,
+        data: new Blob([JSON.stringify({
+          code: 'MEETING_WORD_EXPORT_REVIEW_NOT_CONFIRMED',
+          message: 'Review-Save marker is missing',
+        })], { type: 'application/json' }),
+      },
+    };
+  };
+  try {
+    await assert.rejects(() => downloadMeetingExport('meeting-1', 'docx'), (error) => {
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'MEETING_WORD_EXPORT_REVIEW_NOT_CONFIRMED');
+      assert.equal(error.message, 'Review-Save marker is missing');
+      return true;
+    });
+  } finally {
+    api.get = originalGet;
+  }
+});
 
 test('export preview reads the owner-scoped persisted review endpoint without requesting speaker data', async () => {
   const originalGet = api.get;

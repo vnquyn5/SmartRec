@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import DocxLivePreview from './DocxLivePreview';
+import InlineReviewField from './InlineReviewField';
 import SmartRecDocLogo from './SmartRecDocLogo';
 import {
   ACCENT_THEMES,
@@ -14,6 +15,9 @@ export default function DocumentA4Preview({
   wordOptions,
   onWordOptionsChange,
   onDownloadDocx,
+  editableReview = false,
+  onUpdateSummary,
+  onUpdateTask,
   serverBacked = false,
 }) {
   const [viewMode, setViewMode] = useState(
@@ -109,6 +113,9 @@ export default function DocumentA4Preview({
             wordOptions={wordOptions}
             onWordOptionsChange={onWordOptionsChange}
             onDownloadDocx={onDownloadDocx}
+            editableReview={editableReview}
+            onUpdateSummary={onUpdateSummary}
+            onUpdateTask={onUpdateTask}
           />
         </div>
       ) : (
@@ -315,7 +322,15 @@ export default function DocumentA4Preview({
                             <div className="text-xs font-bold text-slate-900 mb-1">
                               {item.heading || `Mục ${idx + 1}`}
                             </div>
-                            <p className="text-xs text-slate-700 leading-relaxed">{item.content}</p>
+                            <div className="text-xs text-slate-700 leading-relaxed">
+                              <InlineReviewField
+                                value={item.content}
+                                label={`Summary ${idx + 1}`}
+                                multiline
+                                editable={editableReview}
+                                onChange={(value) => onUpdateSummary?.(idx, value)}
+                              />
+                            </div>
                           </div>
                         ))
                       )}
@@ -359,7 +374,13 @@ export default function DocumentA4Preview({
                                   {task.task_index ?? idx + 1}
                                 </td>
                                 <td className="p-2 border border-slate-300 text-slate-800">
-                                  <div>{task.content}</div>
+                                  <InlineReviewField
+                                    value={task.content}
+                                    label={`Action Item ${task.task_index ?? idx + 1}`}
+                                    multiline
+                                    editable={editableReview}
+                                    onChange={(value) => onUpdateTask?.(task.id, 'title', value)}
+                                  />
                                   {task.description && (
                                     <div className="mt-1 text-[11px] leading-snug text-slate-600 whitespace-pre-line">
                                       {task.description}
@@ -367,13 +388,35 @@ export default function DocumentA4Preview({
                                   )}
                                 </td>
                                 <td className="p-2 border border-slate-300 text-slate-700">
-                                  {task.assignee || '—'}
+                                  <InlineReviewField
+                                    value={task.assignee}
+                                    label={`người thực hiện Action Item ${task.task_index ?? idx + 1}`}
+                                    editable={editableReview}
+                                    onChange={(value) => onUpdateTask?.(task.id, 'assigneeName', value)}
+                                  />
                                 </td>
                                 <td className="p-2 border border-slate-300 text-slate-700">
                                   {task.responsible || '—'}
                                 </td>
                                 <td className="p-2 border border-slate-300 text-slate-700 whitespace-nowrap">
-                                  {task.deadline || '—'}
+                                  {editableReview ? (
+                                    <div className="min-w-36 space-y-1">
+                                      <label className="block text-[10px] text-slate-500">dueDate (ISO-8601)</label>
+                                      <InlineReviewField
+                                        value={task.dueDate}
+                                        label={`dueDate Action Item ${task.task_index ?? idx + 1}`}
+                                        editable
+                                        onChange={(value) => onUpdateTask?.(task.id, 'dueDate', value)}
+                                      />
+                                      <label className="block text-[10px] text-slate-500">deadlineRaw</label>
+                                      <InlineReviewField
+                                        value={task.deadlineRaw}
+                                        label={`deadlineRaw Action Item ${task.task_index ?? idx + 1}`}
+                                        editable
+                                        onChange={(value) => onUpdateTask?.(task.id, 'deadlineRaw', value)}
+                                      />
+                                    </div>
+                                  ) : task.deadline || '—'}
                                 </td>
                                 {config.includeTimestamps && (
                                   <td className="p-2 text-center border border-slate-300 font-mono text-[11px] text-slate-600">
