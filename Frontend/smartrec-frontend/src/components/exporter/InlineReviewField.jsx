@@ -9,12 +9,13 @@ export default function InlineReviewField({ value, onChange, label, multiline = 
     return (
       <button
         type="button"
-        title={`Nhấp để sửa ${label}`}
+        title={`Nhấp để chỉnh sửa ${label}`}
         aria-label={`Sửa ${label}`}
         onClick={() => setEditing(true)}
-        className="w-full rounded px-1 py-0.5 text-left hover:bg-sky-100/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 whitespace-pre-wrap"
+        className="group flex w-full items-start gap-1 rounded border border-dashed border-transparent px-1 py-0.5 text-left hover:border-sky-400/60 hover:bg-sky-100/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 whitespace-pre-wrap cursor-text"
       >
-        {display}
+        <span className="min-w-0 flex-1">{display}</span>
+        <span aria-hidden="true" className="shrink-0 text-[0.72em] text-sky-700 opacity-50 group-hover:opacity-100">✎</span>
       </button>
     );
   }

@@ -17,6 +17,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -67,6 +69,7 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class SmartExporterServiceImpl implements SmartExporterService {
+    private static final Logger log = LoggerFactory.getLogger(SmartExporterServiceImpl.class);
     private static final String TEMPLATE_MIME =
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     private static final int MAX_PROMPT_LENGTH = 3000;
@@ -341,10 +344,16 @@ public class SmartExporterServiceImpl implements SmartExporterService {
             if (response == null || !requestId.equals(response.requestId())) throw upstreamInvalid();
             return response;
         } catch (LocalLLMAdapterClient.AdapterException ex) {
+            log.warn("AI Engine custom-task failed: taskType={} requestId={} upstreamStatus={} code={}",
+                    type, requestId, ex.getUpstreamStatus(), ex.getCode());
             HttpStatus status = "LOCAL_ADAPTER_UNAVAILABLE".equals(ex.getCode())
                     || "AI_ENGINE_UNAVAILABLE".equals(ex.getCode())
                     ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_GATEWAY;
             throw new BusinessException(status, "CUSTOM_AI_TASK_FAILED", "Không thể hoàn thành yêu cầu AI nội bộ");
+        } catch (BusinessException ex) {
+            log.warn("AI Engine custom-task rejected response: taskType={} requestId={} status={} code={}",
+                    type, requestId, ex.getStatus().value(), ex.getCode());
+            throw ex;
         }
     }
 

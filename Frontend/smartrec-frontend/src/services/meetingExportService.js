@@ -23,6 +23,10 @@ const EXPORT_FORMATS = {
   },
 };
 
+function templateRequestConfig(config = {}) {
+  return { ...config, silentErrorToast: true };
+}
+
 function safeFilename(value, fallback, extension) {
   const basename = String(value || '')
     .split(/[\\/]/)
@@ -120,7 +124,7 @@ export async function requestCustomMeetingReport(meetingId, prompt, config = {})
 
 export async function listMeetingTemplates(meetingId, config = {}) {
   if (!meetingId) throw new Error('Thiếu Meeting ID để tải biểu mẫu.');
-  return api.get(`/meetings/${encodeURIComponent(meetingId)}/export/templates`, config);
+  return api.get(`/meetings/${encodeURIComponent(meetingId)}/export/templates`, templateRequestConfig(config));
 }
 
 export async function uploadMeetingTemplate(meetingId, file, name, config = {}) {
@@ -128,28 +132,32 @@ export async function uploadMeetingTemplate(meetingId, file, name, config = {}) 
   const data = new FormData();
   data.append('file', file);
   data.append('name', String(name).trim());
-  return api.post(`/meetings/${encodeURIComponent(meetingId)}/export/templates`, data, config);
+  return api.post(`/meetings/${encodeURIComponent(meetingId)}/export/templates`, data, templateRequestConfig(config));
 }
 
 export async function analyzeMeetingTemplate(meetingId, templateId, config = {}) {
-  return api.get(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}/analysis`, config);
+  return api.get(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}/analysis`,
+    templateRequestConfig(config));
 }
 
 export async function mapMeetingTemplate(meetingId, templateId, config = {}) {
-  return api.post(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}/mapping`, {}, config);
+  return api.post(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}/mapping`,
+    {}, templateRequestConfig(config));
 }
 
 export async function renameMeetingTemplate(meetingId, templateId, name, config = {}) {
-  return api.patch(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}`, { name }, config);
+  return api.patch(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}`,
+    { name }, templateRequestConfig(config));
 }
 
 export async function deleteMeetingTemplate(meetingId, templateId, config = {}) {
-  return api.delete(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}`, config);
+  return api.delete(`/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}`,
+    templateRequestConfig(config));
 }
 
-async function downloadGeneratedDocx(path, payload) {
+async function downloadGeneratedDocx(path, payload, config = {}) {
   try {
-    const response = await api.post(path, payload, { responseType: 'blob' });
+    const response = await api.post(path, payload, templateRequestConfig({ ...config, responseType: 'blob' }));
     const blob = response?.data;
     const contentType = String(response?.headers?.['content-type'] || blob?.type || '').toLowerCase();
     if (!(blob instanceof Blob) || !contentType.includes(EXPORT_FORMATS.docx.mediaType)) {
@@ -171,13 +179,14 @@ async function downloadGeneratedDocx(path, payload) {
   }
 }
 
-export function downloadConfirmedCustomReport(meetingId, content) {
-  return downloadGeneratedDocx(`/meetings/${encodeURIComponent(meetingId)}/export/custom-word`, { content });
+export function downloadConfirmedCustomReport(meetingId, content, config = {}) {
+  return downloadGeneratedDocx(`/meetings/${encodeURIComponent(meetingId)}/export/custom-word`, { content }, config);
 }
 
-export function downloadMappedTemplate(meetingId, templateId, fields) {
+export function downloadMappedTemplate(meetingId, templateId, fields, config = {}) {
   return downloadGeneratedDocx(
     `/meetings/${encodeURIComponent(meetingId)}/export/templates/${encodeURIComponent(templateId)}/docx`,
     { fields },
+    config,
   );
 }

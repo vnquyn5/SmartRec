@@ -74,7 +74,7 @@ test('template mapping is meeting-scoped and uses the existing API client', asyn
   try {
     await mapMeetingTemplate('meeting-1', 'template-2');
     assert.deepEqual(calls, [[
-      '/meetings/meeting-1/export/templates/template-2/mapping', {}, {},
+      '/meetings/meeting-1/export/templates/template-2/mapping', {}, { silentErrorToast: true },
     ]]);
   } finally {
     api.post = originalPost;
@@ -97,6 +97,7 @@ test('template upload sends the DOCX and display name to the meeting template en
     assert.equal(await uploadedFile.text(), 'docx bytes');
     assert.equal(uploadedFile.type, file.type);
     assert.equal(calls[0][1].get('name'), 'Team template');
+    assert.deepEqual(calls[0][2], { silentErrorToast: true });
   } finally {
     api.post = originalPost;
   }

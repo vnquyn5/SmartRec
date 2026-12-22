@@ -54,6 +54,7 @@ import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingAuditLogRepository;
 import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.PublicShareLinkRepository;
+import com.example.smartrec.repository.SpeakerRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.security.JwtService;
@@ -96,6 +97,7 @@ class ExportReportControllerTest {
     @MockBean MeetingAuditLogRepository audits;
     @MockBean SummaryRepository summaries;
     @MockBean ActionItemRepository items;
+    @MockBean SpeakerRepository speakers;
 
     private MockMvc mvc;
 

@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.example.smartrec.entity.ActionItem;
 import com.example.smartrec.entity.Job;
 import com.example.smartrec.entity.MeetingAuditLog;
+import com.example.smartrec.entity.Speaker;
 import com.example.smartrec.entity.Summary;
 import com.example.smartrec.enums.JobStatus;
 import com.example.smartrec.exception.BusinessException;
@@ -28,6 +29,7 @@ import com.example.smartrec.model.dto.MeetingResponseDTO;
 import com.example.smartrec.repository.ActionItemRepository;
 import com.example.smartrec.repository.JobRepository;
 import com.example.smartrec.repository.MeetingAuditLogRepository;
+import com.example.smartrec.repository.SpeakerRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.service.MeetingService;
 
@@ -50,6 +52,7 @@ public class ReviewedMeetingReportReader {
     private final MeetingAuditLogRepository auditLogRepository;
     private final SummaryRepository summaryRepository;
     private final ActionItemRepository actionItemRepository;
+    private final SpeakerRepository speakerRepository;
 
     // Đọc quyền, audit và dữ liệu báo cáo từ cùng một ảnh chụp dữ liệu khi Review Save chạy đồng thời.
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -124,9 +127,20 @@ public class ReviewedMeetingReportReader {
                         .map(MeetingAuditLog::getNewValue).orElse(null)))
                 .map(item -> reviewedActionItem(item, itemChanges.get(item.getId()), errorPrefix))
                 .toList();
+        List<ReviewedSpeaker> speakers = speakerRepository.findByMeetingId(meetingId).stream()
+                .map(ReviewedMeetingReportReader::reviewedSpeaker)
+                .filter(speaker -> !speaker.displayName().isBlank())
+                .sorted(Comparator.comparing(ReviewedSpeaker::displayName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
         return new ReviewedMeetingReport(meetingId, reviewedJobId, summary.getId(),
                 Objects.toString(meeting.getTitle(), ""), meeting.getCreatedAt(),
-                summary.getExecutiveSummary(), summary.getRawLlmResponse(), tasks);
+                summary.getExecutiveSummary(), summary.getRawLlmResponse(), speakers, tasks);
+    }
+
+    private static ReviewedSpeaker reviewedSpeaker(Speaker speaker) {
+        String realName = speaker.getRealName();
+        String displayName = realName == null || realName.isBlank() ? speaker.getAiLabel() : realName;
+        return new ReviewedSpeaker(speaker.getId(), Objects.toString(displayName, ""));
     }
 
     private static Map<UUID, Map<String, MeetingAuditLog>> latestActionItemChanges(List<MeetingAuditLog> changes) {
@@ -191,12 +205,22 @@ public class ReviewedMeetingReportReader {
 
     record ReviewedMeetingReport(UUID meetingId, UUID reviewedJobId, UUID summaryId, String title, Instant createdAt,
             String executiveSummary, com.fasterxml.jackson.databind.JsonNode structuredSummary,
+            List<ReviewedSpeaker> speakers,
             List<ReviewedActionItem> actionItems) {
+        ReviewedMeetingReport(UUID meetingId, UUID reviewedJobId, UUID summaryId, String title, Instant createdAt,
+                String executiveSummary, com.fasterxml.jackson.databind.JsonNode structuredSummary,
+                List<ReviewedActionItem> actionItems) {
+            this(meetingId, reviewedJobId, summaryId, title, createdAt, executiveSummary, structuredSummary,
+                    List.of(), actionItems);
+        }
+
         ReviewedMeetingReport(UUID meetingId, String title, Instant createdAt, String executiveSummary,
                 List<ReviewedActionItem> actionItems) {
-            this(meetingId, null, null, title, createdAt, executiveSummary, null, actionItems);
+            this(meetingId, null, null, title, createdAt, executiveSummary, null, List.of(), actionItems);
         }
     }
+
+    record ReviewedSpeaker(UUID id, String displayName) {}
 
     record ReviewedActionItem(UUID id, String title, String assigneeName, String deadlineRaw, String dueDate, String status) {
         ReviewedActionItem(String title, String assigneeName, String deadlineRaw, String dueDate, String status) {
