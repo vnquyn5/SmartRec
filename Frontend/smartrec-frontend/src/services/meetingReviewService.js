@@ -198,3 +198,153 @@ export async function renameSpeakerApi(meetingId, { speakerId, speakerLabel, new
     newName,
   });
 }
+
+const EMPTY_REPORT_DRAFT = {
+  title: null,
+  titleStyle: null,
+  fields: {},
+  fieldStyles: {},
+  summaryOverrides: {},
+  summaryHeadings: {},
+  summaryStyles: {},
+  taskOverrides: {},
+  taskStyles: {},
+};
+
+/**
+ * Loads local inline-edited export report draft for a meeting (separate from Backend Review-Save).
+ */
+export function loadExportReportDraft(meetingId) {
+  const saved = readStorageJson(buildKey('export_report_draft', meetingId), null);
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+    return {
+      ...EMPTY_REPORT_DRAFT,
+      fields: {},
+      fieldStyles: {},
+      summaryOverrides: {},
+      summaryHeadings: {},
+      summaryStyles: {},
+      taskOverrides: {},
+      taskStyles: {},
+    };
+  }
+  return {
+    title: typeof saved.title === 'string' && saved.title.trim() ? saved.title : null,
+    titleStyle: saved.titleStyle && typeof saved.titleStyle === 'object' ? saved.titleStyle : null,
+    fields: saved.fields && typeof saved.fields === 'object' ? saved.fields : {},
+    fieldStyles: saved.fieldStyles && typeof saved.fieldStyles === 'object' ? saved.fieldStyles : {},
+    summaryOverrides: saved.summaryOverrides && typeof saved.summaryOverrides === 'object' ? saved.summaryOverrides : {},
+    summaryHeadings: saved.summaryHeadings && typeof saved.summaryHeadings === 'object' ? saved.summaryHeadings : {},
+    summaryStyles: saved.summaryStyles && typeof saved.summaryStyles === 'object' ? saved.summaryStyles : {},
+    taskOverrides: saved.taskOverrides && typeof saved.taskOverrides === 'object' ? saved.taskOverrides : {},
+    taskStyles: saved.taskStyles && typeof saved.taskStyles === 'object' ? saved.taskStyles : {},
+  };
+}
+
+/**
+ * Saves local inline-edited export report draft for a meeting.
+ */
+export function saveExportReportDraft(meetingId, draft) {
+  const normalized = {
+    title: typeof draft?.title === 'string' && draft.title.trim() ? draft.title.trim() : null,
+    titleStyle: draft?.titleStyle && typeof draft.titleStyle === 'object' ? draft.titleStyle : null,
+    fields: draft?.fields && typeof draft.fields === 'object' ? draft.fields : {},
+    fieldStyles: draft?.fieldStyles && typeof draft.fieldStyles === 'object' ? draft.fieldStyles : {},
+    summaryOverrides: draft?.summaryOverrides && typeof draft.summaryOverrides === 'object' ? draft.summaryOverrides : {},
+    summaryHeadings: draft?.summaryHeadings && typeof draft.summaryHeadings === 'object' ? draft.summaryHeadings : {},
+    summaryStyles: draft?.summaryStyles && typeof draft.summaryStyles === 'object' ? draft.summaryStyles : {},
+    taskOverrides: draft?.taskOverrides && typeof draft.taskOverrides === 'object' ? draft.taskOverrides : {},
+    taskStyles: draft?.taskStyles && typeof draft.taskStyles === 'object' ? draft.taskStyles : {},
+  };
+  writeStorageJson(buildKey('export_report_draft', meetingId), normalized);
+  return normalized;
+}
+
+/**
+ * Clears local inline-edited export report draft for a meeting.
+ */
+export function clearExportReportDraft(meetingId) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    window.localStorage.removeItem(buildKey('export_report_draft', meetingId));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Applies inline report draft overrides onto a built export docModel without mutating Review-Save data.
+ */
+export function applyExportReportDraft(docModel, draft, includeCoverPage = true) {
+  if (!docModel || !draft) return docModel;
+  const fields = draft.fields || {};
+  const summaryOverrides = draft.summaryOverrides || {};
+  const summaryHeadings = draft.summaryHeadings || {};
+  const taskOverrides = draft.taskOverrides || {};
+  const nextTitle = typeof draft.title === 'string' && draft.title.trim()
+    ? draft.title.trim()
+    : docModel.title;
+
+  const nextParticipants = typeof fields.participantsText === 'string'
+    ? fields.participantsText.split(',').map((s) => s.trim()).filter(Boolean)
+    : docModel.participants;
+
+  const nextSummary = Array.isArray(docModel.summary)
+    ? docModel.summary.map((item, idx) => {
+        const key = String(idx);
+        const hasContent = Object.hasOwn(summaryOverrides, key);
+        const hasHeading = Object.hasOwn(summaryHeadings, key);
+        if (!hasContent && !hasHeading) return item;
+        return {
+          ...item,
+          ...(hasHeading ? { heading: summaryHeadings[key] } : {}),
+          ...(hasContent ? { content: summaryOverrides[key] } : {}),
+        };
+      })
+    : [];
+
+  const nextTasks = Array.isArray(docModel.tasks)
+    ? docModel.tasks.map((task, idx) => {
+        const key = String(idx);
+        const patch = taskOverrides[key];
+        if (!patch || typeof patch !== 'object') return task;
+        return {
+          ...task,
+          ...(typeof patch.content === 'string' ? { content: patch.content } : {}),
+          ...(typeof patch.description === 'string' ? { description: patch.description } : {}),
+          ...(typeof patch.assignee === 'string' ? { assignee: patch.assignee } : {}),
+          ...(typeof patch.responsible === 'string' ? { responsible: patch.responsible } : {}),
+          ...(typeof patch.deadline === 'string' ? { deadline: patch.deadline } : {}),
+        };
+      })
+    : [];
+
+  const wordText = [
+    nextTitle,
+    ...nextSummary.map((s) => `${s.heading || ''} ${s.content || ''}`),
+    ...nextTasks.map((t) => `${t.content || ''} ${t.description || ''}`),
+    ...(docModel.transcript || []).map((t) => t.text || ''),
+  ].join(' ').trim();
+  const wordCount = wordText ? wordText.split(/\s+/).length : 0;
+
+  return {
+    ...docModel,
+    title: nextTitle,
+    ...(typeof fields.documentSubtitle === 'string' ? { documentSubtitle: fields.documentSubtitle } : {}),
+    ...(typeof fields.coverDescription === 'string' ? { coverDescription: fields.coverDescription } : {}),
+    ...(typeof fields.recipientGroup === 'string' ? { recipientGroup: fields.recipientGroup } : {}),
+    ...(typeof fields.organizationName === 'string' ? { organizationName: fields.organizationName } : {}),
+    ...(typeof fields.authorName === 'string' ? { authorName: fields.authorName } : {}),
+    ...(typeof fields.meetingLocation === 'string' ? { meetingLocation: fields.meetingLocation } : {}),
+    ...(typeof fields.approverLabel === 'string' ? { approverLabel: fields.approverLabel } : {}),
+    participants: nextParticipants,
+    summary: nextSummary,
+    tasks: nextTasks,
+    stats: {
+      ...(docModel.stats || {}),
+      wordCount,
+      estimatedPages: Math.max(1, Math.ceil(wordCount / 360)) + (includeCoverPage ? 1 : 0),
+    },
+  };
+}

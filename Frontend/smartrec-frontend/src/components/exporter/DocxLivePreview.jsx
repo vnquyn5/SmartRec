@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import InlineEditableText from './InlineEditableText';
 import InlineReviewField from './InlineReviewField';
 import SmartRecDocLogo from './SmartRecDocLogo';
 import {
@@ -46,98 +47,124 @@ function WordRuler({ widthPx, marginPx }) {
   );
 }
 
-function renderCoverPage({ docModel, theme }) {
+function renderCoverPage({ docModel, onInlineEdit, reportDraft }) {
   return (
-    <div className="flex-1 flex flex-col justify-between border border-slate-200 rounded-sm p-6 sm:p-8 bg-white">
-      {/* Top Formal Institution & Code Header */}
+    <div
+      className="flex-1 flex flex-col justify-between bg-white p-[3px]"
+      style={{ border: '2px solid #1e293b' }}
+    >
       <div
-        className="flex flex-wrap items-start justify-between gap-4 pb-4"
-        style={{ borderBottom: `2px solid ${theme.primary}` }}
+        className="flex-1 flex flex-col justify-between px-8 py-8 bg-white"
+        style={{ border: '1px solid #334155' }}
       >
-        <SmartRecDocLogo size={40} organizationName={docModel.organizationName} />
-        <div className="text-right text-[0.82em] text-slate-600 leading-snug">
-          <div>
-            <strong>Số / Ký hiệu:</strong>{' '}
-            <span className="font-mono text-slate-800">{docModel.documentCode}</span>
+        {/* Top Centered Organization & Logo */}
+        <div className="flex flex-col items-center text-center">
+          <SmartRecDocLogo size={38} organizationName={docModel.organizationName} />
+        </div>
+
+        {/* Center Classic Word Title Block */}
+        <div className="my-6 w-full text-center flex flex-col gap-2.5">
+          <div className="w-full text-[1.12em] font-bold text-slate-900">
+            <InlineEditableText
+              value={docModel.documentSubtitle}
+              defaultAlign="center"
+              styleState={reportDraft?.fieldStyles?.documentSubtitle}
+              ariaLabel="Chỉnh sửa tiêu đề phụ trang bìa"
+              onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'documentSubtitle', value: val, style }) : undefined}
+            />
           </div>
-          <div>
-            <strong>Ngày ban hành:</strong> {docModel.exportedAtLabel}
+
+          <div className="text-[0.88em] font-bold text-slate-800">
+            Số / Ký hiệu: {docModel.documentCode}
           </div>
-          <div>
-            <strong>Phân loại:</strong> Tài liệu lưu hành nội bộ
+
+          <div className="text-[0.85em] font-semibold text-slate-700">
+            Ngày ban hành: {docModel.exportedAtLabel}
+          </div>
+
+          <h2 className="w-full text-[1.6em] font-bold text-slate-900 leading-snug mt-2 break-words">
+            <InlineEditableText
+              value={docModel.title}
+              defaultAlign="center"
+              styleState={reportDraft?.titleStyle}
+              ariaLabel="Chỉnh sửa tiêu đề báo cáo"
+              onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'title', value: val, style }) : undefined}
+            />
+          </h2>
+
+          <div className="w-full text-[0.9em] text-slate-700 leading-relaxed">
+            <InlineEditableText
+              value={docModel.coverDescription || 'Biên bản tổng hợp nội dung thảo luận, kết luận điều hành và bảng phân công nhiệm vụ.'}
+              defaultAlign="center"
+              styleState={reportDraft?.fieldStyles?.coverDescription}
+              multiline
+              ariaLabel="Chỉnh sửa mô tả trang bìa"
+              onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'coverDescription', value: val, style }) : undefined}
+            />
+          </div>
+
+          {/* Submitted / Participants Block */}
+          <div className="mt-4 w-full flex flex-col gap-1 text-[0.88em]">
+            <div className="font-bold text-slate-900">Người lập &amp; Thành phần</div>
+            <div className="w-full text-slate-800">
+              <InlineEditableText
+                value={docModel.authorName}
+                defaultAlign="center"
+                styleState={reportDraft?.fieldStyles?.authorName}
+                ariaLabel="Chỉnh sửa người lập biên bản"
+                onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'authorName', value: val, style }) : undefined}
+              />
+            </div>
+            <div className="w-full text-slate-700">
+              <InlineEditableText
+                value={docModel.participants?.join(', ') || ''}
+                defaultAlign="center"
+                emptyLabel="Thành phần tham dự (nhấp để nhập)"
+                styleState={reportDraft?.fieldStyles?.participantsText}
+                ariaLabel="Chỉnh sửa thành phần tham dự"
+                onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'field', key: 'participantsText', value: val, style }) : undefined}
+              />
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Center Hero Title Block */}
-      <div
-        className="my-8 py-8 px-6 text-center rounded-md"
-        style={{
-          backgroundColor: theme.soft,
-          borderTop: `3px solid ${theme.primary}`,
-          borderBottom: `3px solid ${theme.primary}`,
-        }}
-      >
-        <div
-          className="text-[0.85em] font-bold uppercase tracking-widest mb-2"
-          style={{ color: theme.primary }}
-        >
-          {docModel.documentSubtitle}
+        {/* Bottom Classic Approval Lines */}
+        <div className="mt-4">
+          <div className="text-center font-bold text-[0.9em] text-slate-900 mb-5">
+            Phê duyệt (Approved by)
+          </div>
+          <div className="max-w-md mx-auto space-y-5 text-[0.82em] text-slate-800">
+            <div>
+              <div className="font-bold border-b border-slate-800 pb-0.5 mb-1.5">
+                Đại diện Ban Giám đốc / Phê duyệt:
+              </div>
+              <div className="grid grid-cols-3 text-center text-slate-700">
+                <span>Họ tên</span>
+                <span>Chữ ký</span>
+                <span>Ngày</span>
+              </div>
+            </div>
+            <div>
+              <div className="font-bold border-b border-slate-800 pb-0.5 mb-1.5">
+                Người lập biên bản:
+              </div>
+              <div className="grid grid-cols-3 text-center text-slate-700">
+                <span>{docModel.authorName}</span>
+                <span>Chữ ký</span>
+                <span>Ngày</span>
+              </div>
+            </div>
+          </div>
         </div>
-        <h2 className="text-[1.9em] font-extrabold text-slate-900 leading-tight break-words">
-          {docModel.title}
-        </h2>
-        <p className="text-[0.9em] text-slate-600 mt-3 max-w-lg mx-auto leading-relaxed">
-          Tài liệu tổng hợp chính thức nội dung thảo luận, kết luận điều hành và bảng phân công nhiệm vụ được chuẩn hóa từ SmartRec AI.
-        </p>
-      </div>
-
-      {/* Formal Administrative Details Table */}
-      <div className="mb-8">
-        <table className="w-full border-collapse text-[0.88em]">
-          <tbody>
-            <tr className="border-b border-slate-200">
-              <td className="py-2 pr-3 font-semibold text-slate-600 w-40">Kính gửi / Nơi nhận:</td>
-              <td className="py-2 text-slate-900 font-medium">{docModel.recipientGroup}</td>
-            </tr>
-            <tr className="border-b border-slate-200">
-              <td className="py-2 pr-3 font-semibold text-slate-600">Đơn vị chủ trì:</td>
-              <td className="py-2 text-slate-900">{docModel.organizationName}</td>
-            </tr>
-            <tr className="border-b border-slate-200">
-              <td className="py-2 pr-3 font-semibold text-slate-600">Người lập biên bản:</td>
-              <td className="py-2 text-slate-900">{docModel.authorName}</td>
-            </tr>
-            <tr className="border-b border-slate-200">
-              <td className="py-2 pr-3 font-semibold text-slate-600">Ngày họp &amp; Thời lượng:</td>
-              <td className="py-2 text-slate-900">
-                {docModel.createdAtLabel} · Thời lượng {docModel.durationLabel}
-              </td>
-            </tr>
-            <tr className="border-b border-slate-200">
-              <td className="py-2 pr-3 font-semibold text-slate-600">Địa điểm / Nền tảng:</td>
-              <td className="py-2 text-slate-900">{docModel.meetingLocation}</td>
-            </tr>
-            <tr>
-              <td className="py-2 pr-3 font-semibold text-slate-600 align-top">Thành phần tham dự:</td>
-              <td className="py-2 text-slate-900">{docModel.participants?.join(', ') || '—'}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {/* Cover Footer */}
-      <div className="pt-4 border-t border-slate-200 text-center text-[0.8em] text-slate-500 italic">
-        Văn bản được định dạng chuẩn bởi {docModel.organizationName} · SmartRec Meeting Intelligence
       </div>
     </div>
   );
 }
 
-function renderWordBlock(block, { docModel, config, theme, editableReview, onUpdateSummary, onUpdateTask }) {
+function renderWordBlock(block, { docModel, config, theme, onInlineEdit, reportDraft, editableReview, onUpdateSummary, onUpdateTask }) {
   switch (block.kind) {
     case 'cover_page':
-      return <React.Fragment key={block.id}>{renderCoverPage({ docModel, theme })}</React.Fragment>;
+      return <React.Fragment key={block.id}>{renderCoverPage({ docModel, theme, onInlineEdit, reportDraft })}</React.Fragment>;
 
     case 'header':
       return (
@@ -154,7 +181,12 @@ function renderWordBlock(block, { docModel, config, theme, editableReview, onUpd
               {docModel.organizationName} · {docModel.documentCode}
             </div>
             <h2 className="text-[1.45em] font-bold text-slate-900 mt-1 break-words leading-tight">
-              {docModel.title}
+              <InlineEditableText
+                value={docModel.title}
+                styleState={reportDraft?.titleStyle}
+                ariaLabel="Chỉnh sửa tiêu đề báo cáo"
+                onCommit={onInlineEdit ? (val, style) => onInlineEdit({ type: 'title', value: val, style }) : undefined}
+              />
             </h2>
           </div>
           <SmartRecDocLogo size={34} showWordmark={false} />
@@ -166,24 +198,21 @@ function renderWordBlock(block, { docModel, config, theme, editableReview, onUpd
         <nav
           key={block.id}
           aria-label="Mục lục tài liệu Word"
-          className="mb-5 rounded-md border border-slate-200 bg-slate-50/90 px-4 py-3 text-[0.92em]"
+          className="mb-6 bg-white text-[0.95em]"
         >
-          <div
-            className="font-bold uppercase tracking-wide text-[0.88em] pb-1.5 mb-2 border-b"
-            style={{ color: theme.primary, borderColor: theme.border }}
-          >
-            Mục lục tài liệu
+          <div className="font-bold uppercase text-[1.05em] text-slate-900 mb-3">
+            MỤC LỤC
           </div>
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex flex-col gap-2">
             {block.entries.map((entry, idx) => (
               <li
                 key={entry.key || idx}
-                className="flex items-baseline justify-between gap-2 text-slate-800"
+                className="flex items-baseline justify-between gap-2 text-slate-900"
               >
-                <span className="font-medium">{entry.label}</span>
-                <span className="flex-1 border-b border-dotted border-slate-300 mx-2" />
-                <span className="font-semibold text-[0.88em] text-slate-700 whitespace-nowrap">
-                  Trang {entry.pageNumber}
+                <span className="font-semibold">{entry.label}</span>
+                <span className="flex-1 border-b border-dotted border-slate-500 mx-2" />
+                <span className="font-semibold text-[0.9em] text-slate-800 whitespace-nowrap">
+                  {entry.pageNumber}
                 </span>
               </li>
             ))}
@@ -193,33 +222,42 @@ function renderWordBlock(block, { docModel, config, theme, editableReview, onUpd
 
     case 'metadata':
       return (
-        <section key={block.id} className="mb-4">
-          <h3
-            className="text-[1.12em] font-bold pl-2.5 mb-2"
-            style={{ color: theme.primary, borderLeft: `3.5px solid ${theme.primary}` }}
-          >
-            I. Thông tin chung cuộc họp
+        <section key={block.id} className="mb-6">
+          <h3 className="text-center text-[1.05em] font-bold uppercase text-slate-900 mb-3">
+            THÔNG TIN CUỘC HỌP
           </h3>
-          <div
-            className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-md p-2.5 text-[0.92em] border"
-            style={{ backgroundColor: theme.soft, borderColor: theme.border }}
-          >
-            <div>
-              <strong>Đơn vị:</strong> {docModel.organizationName}
-            </div>
-            <div>
-              <strong>Số hiệu:</strong> {docModel.documentCode}
-            </div>
-            <div>
-              <strong>Ngày họp:</strong> {docModel.createdAtLabel}
-            </div>
-            <div>
-              <strong>Thời lượng:</strong> {docModel.durationLabel}
-            </div>
-            <div className="sm:col-span-2">
-              <strong>Thành phần tham dự:</strong> {docModel.participants?.join(', ') || '—'}
-            </div>
-          </div>
+          <table className="w-full border-collapse text-[0.9em] border border-slate-800">
+            <tbody>
+              <tr className="border-b border-slate-800">
+                <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800 w-36">Mã biên bản</td>
+                <td className="py-2 px-3 text-slate-900" colSpan={3}>{docModel.documentCode}</td>
+              </tr>
+              <tr className="border-b border-slate-800">
+                <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800">Tiêu đề</td>
+                <td className="py-2 px-3 text-slate-900" colSpan={3}>{docModel.title}</td>
+              </tr>
+              <tr className="border-b border-slate-800">
+                <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800">Ngày họp</td>
+                <td className="py-2 px-3 text-slate-900 border-r border-slate-800">{docModel.createdAtLabel}</td>
+                <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800 w-28">Thời lượng</td>
+                <td className="py-2 px-3 text-slate-900">{docModel.durationLabel}</td>
+              </tr>
+              <tr className="border-b border-slate-800">
+                <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800">Đơn vị chủ trì</td>
+                <td className="py-2 px-3 text-slate-900" colSpan={3}>{docModel.organizationName}</td>
+              </tr>
+              <tr className="border-b border-slate-800">
+                <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800">Người lập</td>
+                <td className="py-2 px-3 text-slate-900" colSpan={3}>{docModel.authorName}</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-800">Thành phần</td>
+                <td className="py-2 px-3 text-slate-900" colSpan={3}>
+                  {docModel.participants?.join(', ') || '—'}
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </section>
       );
 
@@ -245,19 +283,41 @@ function renderWordBlock(block, { docModel, config, theme, editableReview, onUpd
       return (
         <div
           key={block.id}
-          className="rounded border border-slate-200 bg-slate-50/70 p-2.5 mb-2"
+          className="mb-3"
         >
-          <div className="font-bold text-slate-900 mb-0.5">
-            {block.item.heading || `Mục ${block.index + 1}`}
-          </div>
-          <div className="text-slate-700">
-            <InlineReviewField
-              value={block.item.content}
-              label={`Summary ${block.index + 1}`}
-              multiline
-              editable={editableReview}
-              onChange={(value) => onUpdateSummary?.(block.index, value)}
+          <div className="font-bold text-slate-900 mb-1">
+            <InlineEditableText
+              value={block.item.heading || `1.${block.index + 1}. Nội dung mục ${block.index + 1}`}
+              ariaLabel={`Chỉnh sửa tiêu đề mục ${block.index + 1}`}
+              onCommit={
+                onInlineEdit
+                  ? (val) => onInlineEdit({ type: 'summary-heading', index: block.index, value: val })
+                  : undefined
+              }
             />
+          </div>
+          <div className="text-slate-900 leading-relaxed whitespace-pre-wrap pl-3">
+            {editableReview ? (
+              <InlineReviewField
+                value={block.item.content}
+                label={`Summary ${block.index + 1}`}
+                multiline
+                editable
+                onChange={(value) => onUpdateSummary?.(block.index, value)}
+              />
+            ) : (
+              <InlineEditableText
+                value={block.item.content}
+                styleState={reportDraft?.summaryStyles?.[String(block.index)]}
+                multiline
+                ariaLabel={`Chỉnh sửa nội dung ${block.item.heading || `Mục ${block.index + 1}`}`}
+                onCommit={
+                  onInlineEdit
+                    ? (val, style) => onInlineEdit({ type: 'summary', index: block.index, value: val, style })
+                    : undefined
+                }
+              />
+            )}
           </div>
         </div>
       );
@@ -270,51 +330,112 @@ function renderWordBlock(block, { docModel, config, theme, editableReview, onUpd
               (Tiếp theo bảng Action Items)
             </div>
           )}
-          <table className="w-full border-collapse text-[0.9em]">
+          <table className="w-full border-collapse text-[0.9em] border border-slate-800">
             <thead>
-              <tr style={{ backgroundColor: theme.primary }} className="text-white">
-                <th className="p-1.5 text-center border border-slate-300 w-7">#</th>
-                <th className="p-1.5 text-left border border-slate-300">Nội dung công việc</th>
-                <th className="p-1.5 text-left border border-slate-300 w-24">Thực hiện</th>
-                <th className="p-1.5 text-left border border-slate-300 w-24">Phụ trách</th>
-                <th className="p-1.5 text-left border border-slate-300 w-20">Hạn chót</th>
+              <tr className="bg-slate-100 text-slate-900 font-bold">
+                <th className="p-2 text-center border border-slate-800 w-8">#</th>
+                <th className="p-2 text-left border border-slate-800">Nội dung công việc</th>
+                <th className="p-2 text-left border border-slate-800 w-24">Thực hiện</th>
+                <th className="p-2 text-left border border-slate-800 w-24">Phụ trách</th>
+                <th className="p-2 text-left border border-slate-800 w-20">Hạn chót</th>
                 {config.includeTimestamps && (
-                  <th className="p-1.5 text-center border border-slate-300 w-12">TG</th>
+                  <th className="p-2 text-center border border-slate-800 w-12">TG</th>
                 )}
               </tr>
             </thead>
             <tbody>
-              {block.rows.map((task, idx) => (
-                <tr key={idx} className="even:bg-slate-50">
-                  <td className="p-1.5 text-center border border-slate-300 font-semibold">
+              {block.rows.map((task, idx) => {
+                const allTasks = Array.isArray(docModel.tasks) ? docModel.tasks : [];
+                const globalIndex = allTasks.indexOf(task);
+                const targetIndex = globalIndex >= 0 ? globalIndex : idx;
+                return (
+                <tr key={idx}>
+                  <td className="p-2 text-center border border-slate-800 font-semibold">
                     {task.task_index ?? idx + 1}
                   </td>
-                  <td className="p-1.5 border border-slate-300 text-slate-800">
-                    <InlineReviewField
-                      value={task.content}
-                      label={`Action Item ${task.task_index ?? idx + 1}`}
-                      multiline
-                      editable={editableReview}
-                      onChange={(value) => onUpdateTask?.(task.id, 'title', value)}
-                    />
-                    {task.description && (
-                      <div className="mt-1 text-[0.88em] leading-snug text-slate-600 whitespace-pre-line">
-                        {task.description}
-                      </div>
+                  <td className="p-2 border border-slate-800 text-slate-900">
+                    {editableReview ? (
+                      <>
+                        <InlineReviewField
+                          value={task.content}
+                          label={`Action Item ${task.task_index ?? idx + 1}`}
+                          multiline
+                          editable
+                          onChange={(value) => onUpdateTask?.(task.id, 'title', value)}
+                        />
+                        {task.description && (
+                          <div className="mt-1 text-[0.88em] leading-snug text-slate-600 whitespace-pre-line">
+                            {task.description}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <InlineEditableText
+                            value={task.content}
+                            styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.content}
+                            ariaLabel={`Chỉnh sửa tên công việc ${targetIndex + 1}`}
+                            onCommit={
+                              onInlineEdit
+                                ? (val, style) => onInlineEdit({ type: 'task-content', index: targetIndex, value: val, style })
+                                : undefined
+                            }
+                          />
+                        </div>
+                        <div className="mt-1 text-[0.88em] leading-snug text-slate-600 whitespace-pre-line">
+                          <InlineEditableText
+                            value={task.description || ''}
+                            styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.description}
+                            multiline
+                            emptyLabel="+ Thêm mô tả báo cáo"
+                            ariaLabel={`Chỉnh sửa mô tả công việc ${targetIndex + 1}`}
+                            onCommit={
+                              onInlineEdit
+                                ? (val, style) => onInlineEdit({ type: 'task-description', index: targetIndex, value: val, style })
+                                : undefined
+                            }
+                          />
+                        </div>
+                      </>
                     )}
                   </td>
-                  <td className="p-1.5 border border-slate-300 text-slate-700">
-                    <InlineReviewField
-                      value={task.assignee}
-                      label={`người thực hiện Action Item ${task.task_index ?? idx + 1}`}
-                      editable={editableReview}
-                      onChange={(value) => onUpdateTask?.(task.id, 'assigneeName', value)}
+                  <td className="p-2 border border-slate-800 text-slate-800">
+                    {editableReview ? (
+                      <InlineReviewField
+                        value={task.assignee}
+                        label={`người thực hiện Action Item ${task.task_index ?? idx + 1}`}
+                        editable
+                        onChange={(value) => onUpdateTask?.(task.id, 'assigneeName', value)}
+                      />
+                    ) : (
+                      <InlineEditableText
+                        value={task.assignee || ''}
+                        emptyLabel="—"
+                        styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.assignee}
+                        ariaLabel={`Chỉnh sửa người thực hiện việc ${targetIndex + 1}`}
+                        onCommit={
+                          onInlineEdit
+                            ? (val, style) => onInlineEdit({ type: 'task-assignee', index: targetIndex, value: val, style })
+                            : undefined
+                        }
+                      />
+                    )}
+                  </td>
+                  <td className="p-2 border border-slate-800 text-slate-800">
+                    <InlineEditableText
+                      value={task.responsible || ''}
+                      emptyLabel="—"
+                      styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.responsible}
+                      ariaLabel={`Chỉnh sửa người phụ trách việc ${targetIndex + 1}`}
+                      onCommit={
+                        onInlineEdit
+                          ? (val, style) => onInlineEdit({ type: 'task-responsible', index: targetIndex, value: val, style })
+                          : undefined
+                      }
                     />
                   </td>
-                  <td className="p-1.5 border border-slate-300 text-slate-700">
-                    {task.responsible || '—'}
-                  </td>
-                  <td className="p-1.5 border border-slate-300 text-slate-700 whitespace-nowrap">
+                  <td className="p-2 border border-slate-800 text-slate-800 whitespace-nowrap">
                     {editableReview ? (
                       <div className="min-w-32 space-y-1">
                         <label className="block text-[9px] text-slate-500">dueDate (ISO-8601)</label>
@@ -332,15 +453,28 @@ function renderWordBlock(block, { docModel, config, theme, editableReview, onUpd
                           onChange={(value) => onUpdateTask?.(task.id, 'deadlineRaw', value)}
                         />
                       </div>
-                    ) : task.deadline || '—'}
+                    ) : (
+                      <InlineEditableText
+                        value={task.deadline || ''}
+                        emptyLabel="—"
+                        styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.deadline}
+                        ariaLabel={`Chỉnh sửa hạn chót việc ${targetIndex + 1}`}
+                        onCommit={
+                          onInlineEdit
+                            ? (val, style) => onInlineEdit({ type: 'task-deadline', index: targetIndex, value: val, style })
+                            : undefined
+                        }
+                      />
+                    )}
                   </td>
                   {config.includeTimestamps && (
-                    <td className="p-1.5 text-center border border-slate-300 font-mono text-[0.88em] text-slate-600">
+                    <td className="p-2 text-center border border-slate-800 font-mono text-[0.88em] text-slate-700">
                       {task.timestamp || '—'}
                     </td>
                   )}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -439,6 +573,8 @@ export default function DocxLivePreview({
   onWordOptionsChange,
   onDownloadDocx,
   hideDownloadButton = false,
+  onInlineEdit,
+  reportDraft,
   editableReview = false,
   onUpdateSummary,
   onUpdateTask,
@@ -675,7 +811,14 @@ export default function DocxLivePreview({
 
                 {page.blocks.map((block) =>
                   renderWordBlock(block, {
-                    docModel, config, theme, editableReview, onUpdateSummary, onUpdateTask,
+                    docModel,
+                    config,
+                    theme,
+                    onInlineEdit,
+                    reportDraft,
+                    editableReview,
+                    onUpdateSummary,
+                    onUpdateTask,
                   })
                 )}
               </div>

@@ -785,8 +785,10 @@ const ProfilePage = () => {
                         <input
                           type="text"
                           value={editForm.department || ""}
+                          placeholder="Chưa cập nhật"
                           className="profile-input"
                           readOnly
+                          disabled
                         />
                       </div>
 
@@ -795,8 +797,10 @@ const ProfilePage = () => {
                         <input
                           type="text"
                           value={editForm.position || ""}
+                          placeholder="Chưa cập nhật"
                           className="profile-input"
                           readOnly
+                          disabled
                         />
                       </div>
                     </div>

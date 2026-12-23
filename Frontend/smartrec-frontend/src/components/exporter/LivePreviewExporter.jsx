@@ -15,6 +15,12 @@ import {
   downloadDocxFile,
 } from '../../services/docxGeneratorService';
 import { downloadMeetingExport, getMeetingExportPreview } from '../../services/meetingExportService.js';
+import {
+  applyExportReportDraft,
+  clearExportReportDraft,
+  loadExportReportDraft,
+  saveExportReportDraft,
+} from '../../services/meetingReviewService.js';
 import { reviewSnapshotDraftIsDirty } from '../../services/reviewSaveDraft.js';
 
 function isReviewConfirmationError(error) {
@@ -54,6 +60,13 @@ export default function LivePreviewExporter({
   const [reviewSummaryDraft, setReviewSummaryDraft] = useState(summaryList || []);
   const [reviewTasksDraft, setReviewTasksDraft] = useState(tasks || []);
   const serverExportInFlight = useRef(false);
+  const [reportDraft, setReportDraft] = useState(() => loadExportReportDraft(meeting?.id));
+  const [undoStack, setUndoStack] = useState([]);
+
+  useEffect(() => {
+    setReportDraft(loadExportReportDraft(meeting?.id));
+    setUndoStack([]);
+  }, [meeting?.id]);
 
   useEffect(() => {
     setReviewSummaryDraft(summaryList || []);
@@ -73,7 +86,7 @@ export default function LivePreviewExporter({
     }, 3000);
   };
 
-  const docModel = useMemo(
+  const baseDocModel = useMemo(
     () =>
       buildExportDocumentModel({
         meeting,
@@ -86,6 +99,120 @@ export default function LivePreviewExporter({
       }),
     [meeting, speakers, speakerNameMap, summaryList, tasks, reviewSummaryDraft, reviewTasksDraft, editableReview, ocrSlides, config]
   );
+
+  const docModel = useMemo(
+    () => applyExportReportDraft(baseDocModel, reportDraft, config.includeCoverPage !== false),
+    [baseDocModel, reportDraft, config.includeCoverPage]
+  );
+
+  const hasReportDraftEdits = Boolean(
+    reportDraft.title
+    || reportDraft.titleStyle
+    || Object.keys(reportDraft.fields || {}).length > 0
+    || Object.keys(reportDraft.fieldStyles || {}).length > 0
+    || Object.keys(reportDraft.summaryOverrides || {}).length > 0
+    || Object.keys(reportDraft.summaryHeadings || {}).length > 0
+    || Object.keys(reportDraft.summaryStyles || {}).length > 0
+    || Object.keys(reportDraft.taskOverrides || {}).length > 0
+    || Object.keys(reportDraft.taskStyles || {}).length > 0
+  );
+
+  const updateReportDraft = (updater) => {
+    setUndoStack((prev) => [...prev.slice(-19), reportDraft]);
+    const nextDraft = typeof updater === 'function' ? updater(reportDraft) : updater;
+    setReportDraft(nextDraft);
+    saveExportReportDraft(meeting?.id, nextDraft);
+  };
+
+  const handleInlineEdit = ({ type, key: fieldKey, index, value, style }) => {
+    const cleanVal = String(value ?? '');
+    if (type === 'title') {
+      const trimmed = cleanVal.trim();
+      updateReportDraft((prev) => ({
+        ...prev,
+        title: trimmed && trimmed !== baseDocModel.title ? trimmed : null,
+        titleStyle: style ?? prev.titleStyle ?? null,
+      }));
+      return;
+    }
+    if (type === 'field' && fieldKey) {
+      updateReportDraft((prev) => {
+        const nextFields = { ...(prev.fields || {}), [fieldKey]: cleanVal };
+        const nextFieldStyles = { ...(prev.fieldStyles || {}) };
+        if (style) nextFieldStyles[fieldKey] = style;
+        return { ...prev, fields: nextFields, fieldStyles: nextFieldStyles };
+      });
+      return;
+    }
+    if (type === 'summary' || type === 'summary-heading') {
+      const key = String(index);
+      const isHeading = type === 'summary-heading';
+      const original = isHeading
+        ? (baseDocModel.summary?.[index]?.heading ?? '')
+        : (baseDocModel.summary?.[index]?.content ?? '');
+      updateReportDraft((prev) => {
+        const mapName = isHeading ? 'summaryHeadings' : 'summaryOverrides';
+        const nextMap = { ...(prev[mapName] || {}) };
+        if (cleanVal === original) delete nextMap[key];
+        else nextMap[key] = cleanVal;
+        const nextStyles = { ...(prev.summaryStyles || {}) };
+        if (!isHeading && style) nextStyles[key] = style;
+        return { ...prev, [mapName]: nextMap, summaryStyles: nextStyles };
+      });
+      return;
+    }
+    if (type?.startsWith('task-')) {
+      const field = type.replace('task-', '');
+      const key = String(index);
+      const original = baseDocModel.tasks?.[index]?.[field] ?? '';
+      updateReportDraft((prev) => {
+        const nextTaskOverrides = { ...(prev.taskOverrides || {}) };
+        const currentEntry = { ...(nextTaskOverrides[key] || {}) };
+        if (cleanVal === original) delete currentEntry[field];
+        else currentEntry[field] = cleanVal;
+        if (Object.keys(currentEntry).length === 0) delete nextTaskOverrides[key];
+        else nextTaskOverrides[key] = currentEntry;
+
+        const nextTaskStyles = { ...(prev.taskStyles || {}) };
+        if (style) {
+          nextTaskStyles[key] = { ...(nextTaskStyles[key] || {}), [field]: style };
+        }
+        return { ...prev, taskOverrides: nextTaskOverrides, taskStyles: nextTaskStyles };
+      });
+    }
+  };
+
+  const handleSaveReportDraft = () => {
+    saveExportReportDraft(meeting?.id, reportDraft);
+    showNotice('Đã lưu bản nháp báo cáo cục bộ (không ghi đè Review–Save gốc).');
+  };
+
+  const handleUndoReportDraft = () => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setReportDraft(previous);
+    saveExportReportDraft(meeting?.id, previous);
+    showNotice('Đã hoàn tác thao tác chỉnh sửa báo cáo gần nhất.');
+  };
+
+  const handleResetReportDraft = () => {
+    setUndoStack((prev) => [...prev.slice(-19), reportDraft]);
+    const empty = {
+      title: null,
+      titleStyle: null,
+      fields: {},
+      fieldStyles: {},
+      summaryOverrides: {},
+      summaryHeadings: {},
+      summaryStyles: {},
+      taskOverrides: {},
+      taskStyles: {},
+    };
+    setReportDraft(empty);
+    clearExportReportDraft(meeting?.id);
+    showNotice('Đã khôi phục nội dung báo cáo theo dữ liệu Review–Save gốc.');
+  };
 
   const hasSelectedSections = Object.values(config.sections || {}).some(Boolean);
   const reviewDraftDirty = editableReview && reviewSnapshotDraftIsDirty(
@@ -222,7 +349,7 @@ export default function LivePreviewExporter({
 
   const handleDownload = async () => {
     if (!hasSelectedSections) return;
-    if (serverBacked) {
+    if (serverBacked && !hasReportDraftEdits) {
       await handleServerExport(config.format);
       return;
     }
@@ -256,22 +383,26 @@ export default function LivePreviewExporter({
             {serverBacked && (
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                  exportBlockedByDraft
-                    ? 'bg-amber-950/50 text-amber-300 border-amber-500/40'
-                    : serverExporting
-                      ? 'bg-sky-950/50 text-sky-300 border-sky-500/40'
-                      : noticeType === 'error' && notice
-                        ? 'bg-rose-950/50 text-rose-300 border-rose-500/40'
-                        : 'bg-emerald-950/40 text-emerald-300 border-emerald-500/35'
+                  hasReportDraftEdits
+                    ? 'bg-violet-950/50 text-violet-200 border-violet-500/40'
+                    : exportBlockedByDraft
+                      ? 'bg-amber-950/50 text-amber-300 border-amber-500/40'
+                      : serverExporting
+                        ? 'bg-sky-950/50 text-sky-300 border-sky-500/40'
+                        : noticeType === 'error' && notice
+                          ? 'bg-rose-950/50 text-rose-300 border-rose-500/40'
+                          : 'bg-emerald-950/40 text-emerald-300 border-emerald-500/35'
                 }`}
               >
-                {exportBlockedByDraft
-                  ? 'Chưa lưu Review'
-                  : serverExporting
-                    ? 'Đang xuất tệp...'
-                    : noticeType === 'error' && notice
-                      ? 'Lỗi xuất'
-                      : 'Đã lưu Review (Chính thức)'}
+                {hasReportDraftEdits
+                  ? 'Bản nháp báo cáo (cục bộ)'
+                  : exportBlockedByDraft
+                    ? 'Chưa lưu Review'
+                    : serverExporting
+                      ? 'Đang xuất tệp...'
+                      : noticeType === 'error' && notice
+                        ? 'Lỗi xuất'
+                        : 'Đã lưu Review (Chính thức)'}
               </span>
             )}
           </div>
@@ -338,6 +469,48 @@ export default function LivePreviewExporter({
         </div>
       </div>
 
+      {(hasReportDraftEdits || undoStack.length > 0) && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-violet-500/40 bg-violet-950/25 text-xs text-violet-100"
+        >
+          <span>
+            <strong>Chỉnh sửa trực tiếp bản báo cáo:</strong>{' '}
+            {hasReportDraftEdits
+              ? 'Bản xuất sẽ dùng nội dung bạn vừa sửa trên Preview (riêng biệt với dữ liệu Review–Save gốc trên Backend).'
+              : 'Đã khôi phục nội dung gốc Review–Save.'}
+          </span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {hasReportDraftEdits && (
+              <button
+                type="button"
+                onClick={handleSaveReportDraft}
+                className="px-2.5 py-1 rounded-lg border border-violet-400/40 bg-violet-900/40 hover:bg-violet-800/60 text-xs font-semibold text-white transition"
+              >
+                Lưu nháp báo cáo
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleUndoReportDraft}
+              disabled={undoStack.length === 0}
+              className="px-2.5 py-1 rounded-lg border border-[#2a3b61] bg-[#0e162a] hover:bg-[#162240] text-xs font-medium text-slate-200 disabled:opacity-40 transition"
+            >
+              Hoàn tác
+            </button>
+            {hasReportDraftEdits && (
+              <button
+                type="button"
+                onClick={handleResetReportDraft}
+                className="px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-950/30 hover:bg-amber-900/50 text-xs font-semibold text-amber-200 transition"
+              >
+                Khôi phục bản gốc Review–Save
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {exportBlockedByDraft && (
         <div
           role="alert"
@@ -391,11 +564,17 @@ export default function LivePreviewExporter({
             config={config}
             wordOptions={wordOptions}
             onWordOptionsChange={setWordOptions}
-            onDownloadDocx={serverBacked ? () => handleServerExport('docx') : handleDownloadDocx}
+            onDownloadDocx={
+              serverBacked && !hasReportDraftEdits
+                ? () => handleServerExport('docx')
+                : () => handleDownloadDocx(docModel, wordOptions)
+            }
             editableReview={editableReview}
             onUpdateSummary={handleUpdateSummary}
             onUpdateTask={handleUpdateTask}
             serverBacked={serverBacked}
+            onInlineEdit={handleInlineEdit}
+            reportDraft={reportDraft}
           />
         </div>
       </div>

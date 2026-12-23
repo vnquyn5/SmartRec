@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { api } from '../lib/http/client.js';
 import { downloadMeetingExport, getMeetingExportPreview, mapMeetingTemplate, requestCustomMeetingReport, uploadMeetingTemplate } from './meetingExportService.js';
+import { applyExportReportDraft } from './meetingReviewService.js';
 
 test('preserves a review-not-confirmed error code for the export confirmation CTA', async () => {
   const originalGet = api.get;
@@ -79,6 +80,27 @@ test('template mapping is meeting-scoped and uses the existing API client', asyn
   } finally {
     api.post = originalPost;
   }
+});
+
+test('applyExportReportDraft applies inline report edits without mutating Review-Save source', () => {
+  const baseDocModel = {
+    title: 'Original Meeting',
+    summary: [{ heading: 'Tóm tắt điều hành', content: 'Original summary' }],
+    tasks: [{ task_index: 1, content: 'Original task', description: '' }],
+    transcript: [],
+    stats: { wordCount: 4, estimatedPages: 2 },
+  };
+  const edited = applyExportReportDraft(baseDocModel, {
+    title: 'Edited Report Title',
+    summaryOverrides: { 0: 'Edited summary for export' },
+    taskOverrides: { 0: { content: 'Edited task', description: 'Line 1\nLine 2' } },
+  });
+  assert.equal(edited.title, 'Edited Report Title');
+  assert.equal(edited.summary[0].content, 'Edited summary for export');
+  assert.equal(edited.tasks[0].content, 'Edited task');
+  assert.equal(edited.tasks[0].description, 'Line 1\nLine 2');
+  assert.equal(baseDocModel.title, 'Original Meeting');
+  assert.equal(baseDocModel.summary[0].content, 'Original summary');
 });
 
 test('template upload sends the DOCX and display name to the meeting template endpoint', async () => {

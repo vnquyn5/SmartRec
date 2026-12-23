@@ -59,13 +59,13 @@ function JobProcessingNotice({
             isError
               ? "alert"
               : jobLoading ||
-                  [
-                    "queued",
-                    "processing",
-                    "paused",
-                    "pause-requested",
-                    "cancel-requested",
-                  ].includes(aiStatus)
+                [
+                  "queued",
+                  "processing",
+                  "paused",
+                  "pause-requested",
+                  "cancel-requested",
+                ].includes(aiStatus)
                 ? "status"
                 : undefined
           }
@@ -249,21 +249,21 @@ export default function MeetingTabs({
     }] : []),
     ...(fileType === "video"
       ? [
-          {
-            id: "slide",
-            label: "Slide Keyframes & OCR",
-            icon: (
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <line x1="8" y1="6" x2="21" y2="6" />
-                <line x1="8" y1="12" x2="21" y2="12" />
-                <line x1="8" y1="18" x2="21" y2="18" />
-                <line x1="3" y1="6" x2="3.01" y2="6" />
-                <line x1="3" y1="12" x2="3.01" y2="12" />
-                <line x1="3" y1="18" x2="3.01" y2="18" />
-              </svg>
-            ),
-          },
-        ]
+        {
+          id: "slide",
+          label: "Slide Keyframes & OCR",
+          icon: (
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="8" y1="6" x2="21" y2="6" />
+              <line x1="8" y1="12" x2="21" y2="12" />
+              <line x1="8" y1="18" x2="21" y2="18" />
+              <line x1="3" y1="6" x2="3.01" y2="6" />
+              <line x1="3" y1="12" x2="3.01" y2="12" />
+              <line x1="3" y1="18" x2="3.01" y2="18" />
+            </svg>
+          ),
+        },
+      ]
       : []),
   ];
 
@@ -308,21 +308,19 @@ export default function MeetingTabs({
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveTab(tab.id)}
-              className={`py-3.5 flex items-center gap-2 text-xs font-semibold border-b-2 transition-all relative top-[1px] whitespace-nowrap shrink-0 ${
-                isActive
+              className={`py-3.5 flex items-center gap-2 text-xs font-semibold border-b-2 transition-all relative top-[1px] whitespace-nowrap shrink-0 ${isActive
                   ? "border-[#38bdf8] text-[#38bdf8]"
                   : "border-transparent text-slate-400 hover:text-slate-200"
-              }`}
+                }`}
             >
               <span className="shrink-0">{tab.icon}</span>
               <span>{tab.label}</span>
               {tab.count !== undefined && (
                 <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                    isActive
+                  className={`text-[10px] font-bold leading-none px-2 py-0.5 rounded-full shrink-0 ${isActive
                       ? "bg-[#2563eb] text-white shadow-sm"
                       : "bg-[#18243c] text-slate-400"
-                  }`}
+                    }`}
                 >
                   {tab.count}
                 </span>
