@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import InlineEditableText from './InlineEditableText';
+import InlineReviewField from './InlineReviewField';
 import SmartRecDocLogo from './SmartRecDocLogo';
 import {
   ACCENT_THEMES,
@@ -160,7 +161,7 @@ function renderCoverPage({ docModel, onInlineEdit, reportDraft }) {
   );
 }
 
-function renderWordBlock(block, { docModel, config, theme, onInlineEdit, reportDraft }) {
+function renderWordBlock(block, { docModel, config, theme, onInlineEdit, reportDraft, editableReview, onUpdateSummary, onUpdateTask }) {
   switch (block.kind) {
     case 'cover_page':
       return <React.Fragment key={block.id}>{renderCoverPage({ docModel, theme, onInlineEdit, reportDraft })}</React.Fragment>;
@@ -296,17 +297,27 @@ function renderWordBlock(block, { docModel, config, theme, onInlineEdit, reportD
             />
           </div>
           <div className="text-slate-900 leading-relaxed whitespace-pre-wrap pl-3">
-            <InlineEditableText
-              value={block.item.content}
-              styleState={reportDraft?.summaryStyles?.[String(block.index)]}
-              multiline
-              ariaLabel={`Chỉnh sửa nội dung ${block.item.heading || `Mục ${block.index + 1}`}`}
-              onCommit={
-                onInlineEdit
-                  ? (val, style) => onInlineEdit({ type: 'summary', index: block.index, value: val, style })
-                  : undefined
-              }
-            />
+            {editableReview ? (
+              <InlineReviewField
+                value={block.item.content}
+                label={`Summary ${block.index + 1}`}
+                multiline
+                editable
+                onChange={(value) => onUpdateSummary?.(block.index, value)}
+              />
+            ) : (
+              <InlineEditableText
+                value={block.item.content}
+                styleState={reportDraft?.summaryStyles?.[String(block.index)]}
+                multiline
+                ariaLabel={`Chỉnh sửa nội dung ${block.item.heading || `Mục ${block.index + 1}`}`}
+                onCommit={
+                  onInlineEdit
+                    ? (val, style) => onInlineEdit({ type: 'summary', index: block.index, value: val, style })
+                    : undefined
+                }
+              />
+            )}
           </div>
         </div>
       );
@@ -343,45 +354,73 @@ function renderWordBlock(block, { docModel, config, theme, onInlineEdit, reportD
                     {task.task_index ?? idx + 1}
                   </td>
                   <td className="p-2 border border-slate-800 text-slate-900">
-                    <div>
-                      <InlineEditableText
-                        value={task.content}
-                        styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.content}
-                        ariaLabel={`Chỉnh sửa tên công việc ${targetIndex + 1}`}
-                        onCommit={
-                          onInlineEdit
-                            ? (val, style) => onInlineEdit({ type: 'task-content', index: targetIndex, value: val, style })
-                            : undefined
-                        }
-                      />
-                    </div>
-                    <div className="mt-1 text-[0.88em] leading-snug text-slate-600 whitespace-pre-line">
-                      <InlineEditableText
-                        value={task.description || ''}
-                        styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.description}
-                        multiline
-                        emptyLabel="+ Thêm mô tả báo cáo"
-                        ariaLabel={`Chỉnh sửa mô tả công việc ${targetIndex + 1}`}
-                        onCommit={
-                          onInlineEdit
-                            ? (val, style) => onInlineEdit({ type: 'task-description', index: targetIndex, value: val, style })
-                            : undefined
-                        }
-                      />
-                    </div>
+                    {editableReview ? (
+                      <>
+                        <InlineReviewField
+                          value={task.content}
+                          label={`Action Item ${task.task_index ?? idx + 1}`}
+                          multiline
+                          editable
+                          onChange={(value) => onUpdateTask?.(task.id, 'title', value)}
+                        />
+                        {task.description && (
+                          <div className="mt-1 text-[0.88em] leading-snug text-slate-600 whitespace-pre-line">
+                            {task.description}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <InlineEditableText
+                            value={task.content}
+                            styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.content}
+                            ariaLabel={`Chỉnh sửa tên công việc ${targetIndex + 1}`}
+                            onCommit={
+                              onInlineEdit
+                                ? (val, style) => onInlineEdit({ type: 'task-content', index: targetIndex, value: val, style })
+                                : undefined
+                            }
+                          />
+                        </div>
+                        <div className="mt-1 text-[0.88em] leading-snug text-slate-600 whitespace-pre-line">
+                          <InlineEditableText
+                            value={task.description || ''}
+                            styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.description}
+                            multiline
+                            emptyLabel="+ Thêm mô tả báo cáo"
+                            ariaLabel={`Chỉnh sửa mô tả công việc ${targetIndex + 1}`}
+                            onCommit={
+                              onInlineEdit
+                                ? (val, style) => onInlineEdit({ type: 'task-description', index: targetIndex, value: val, style })
+                                : undefined
+                            }
+                          />
+                        </div>
+                      </>
+                    )}
                   </td>
                   <td className="p-2 border border-slate-800 text-slate-800">
-                    <InlineEditableText
-                      value={task.assignee || ''}
-                      emptyLabel="—"
-                      styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.assignee}
-                      ariaLabel={`Chỉnh sửa người thực hiện việc ${targetIndex + 1}`}
-                      onCommit={
-                        onInlineEdit
-                          ? (val, style) => onInlineEdit({ type: 'task-assignee', index: targetIndex, value: val, style })
-                          : undefined
-                      }
-                    />
+                    {editableReview ? (
+                      <InlineReviewField
+                        value={task.assignee}
+                        label={`người thực hiện Action Item ${task.task_index ?? idx + 1}`}
+                        editable
+                        onChange={(value) => onUpdateTask?.(task.id, 'assigneeName', value)}
+                      />
+                    ) : (
+                      <InlineEditableText
+                        value={task.assignee || ''}
+                        emptyLabel="—"
+                        styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.assignee}
+                        ariaLabel={`Chỉnh sửa người thực hiện việc ${targetIndex + 1}`}
+                        onCommit={
+                          onInlineEdit
+                            ? (val, style) => onInlineEdit({ type: 'task-assignee', index: targetIndex, value: val, style })
+                            : undefined
+                        }
+                      />
+                    )}
                   </td>
                   <td className="p-2 border border-slate-800 text-slate-800">
                     <InlineEditableText
@@ -397,17 +436,36 @@ function renderWordBlock(block, { docModel, config, theme, onInlineEdit, reportD
                     />
                   </td>
                   <td className="p-2 border border-slate-800 text-slate-800 whitespace-nowrap">
-                    <InlineEditableText
-                      value={task.deadline || ''}
-                      emptyLabel="—"
-                      styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.deadline}
-                      ariaLabel={`Chỉnh sửa hạn chót việc ${targetIndex + 1}`}
-                      onCommit={
-                        onInlineEdit
-                          ? (val, style) => onInlineEdit({ type: 'task-deadline', index: targetIndex, value: val, style })
-                          : undefined
-                      }
-                    />
+                    {editableReview ? (
+                      <div className="min-w-32 space-y-1">
+                        <label className="block text-[9px] text-slate-500">dueDate (ISO-8601)</label>
+                        <InlineReviewField
+                          value={task.dueDate}
+                          label={`dueDate Action Item ${task.task_index ?? idx + 1}`}
+                          editable
+                          onChange={(value) => onUpdateTask?.(task.id, 'dueDate', value)}
+                        />
+                        <label className="block text-[9px] text-slate-500">deadlineRaw</label>
+                        <InlineReviewField
+                          value={task.deadlineRaw}
+                          label={`deadlineRaw Action Item ${task.task_index ?? idx + 1}`}
+                          editable
+                          onChange={(value) => onUpdateTask?.(task.id, 'deadlineRaw', value)}
+                        />
+                      </div>
+                    ) : (
+                      <InlineEditableText
+                        value={task.deadline || ''}
+                        emptyLabel="—"
+                        styleState={reportDraft?.taskStyles?.[String(targetIndex)]?.deadline}
+                        ariaLabel={`Chỉnh sửa hạn chót việc ${targetIndex + 1}`}
+                        onCommit={
+                          onInlineEdit
+                            ? (val, style) => onInlineEdit({ type: 'task-deadline', index: targetIndex, value: val, style })
+                            : undefined
+                        }
+                      />
+                    )}
                   </td>
                   {config.includeTimestamps && (
                     <td className="p-2 text-center border border-slate-800 font-mono text-[0.88em] text-slate-700">
@@ -517,6 +575,9 @@ export default function DocxLivePreview({
   hideDownloadButton = false,
   onInlineEdit,
   reportDraft,
+  editableReview = false,
+  onUpdateSummary,
+  onUpdateTask,
 }) {
   const [internalWordOptions, setInternalWordOptions] = useState(DEFAULT_WORD_OPTIONS);
   const [zoom, setZoom] = useState(0.88);
@@ -749,7 +810,16 @@ export default function DocxLivePreview({
                 )}
 
                 {page.blocks.map((block) =>
-                  renderWordBlock(block, { docModel, config, theme, onInlineEdit, reportDraft })
+                  renderWordBlock(block, {
+                    docModel,
+                    config,
+                    theme,
+                    onInlineEdit,
+                    reportDraft,
+                    editableReview,
+                    onUpdateSummary,
+                    onUpdateTask,
+                  })
                 )}
               </div>
 

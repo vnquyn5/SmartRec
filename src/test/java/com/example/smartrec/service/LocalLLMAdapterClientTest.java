@@ -98,6 +98,7 @@ class LocalLLMAdapterClientTest {
                 () -> client(restTemplate).prepare(request()));
 
         assertTrue(error.getMessage().contains(expectedCode));
+        assertEquals(statusCode, error.getUpstreamStatus());
         server.verify();
     }
 

@@ -54,12 +54,14 @@ import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingAuditLogRepository;
 import com.example.smartrec.repository.MeetingRepository;
 import com.example.smartrec.repository.PublicShareLinkRepository;
+import com.example.smartrec.repository.SpeakerRepository;
 import com.example.smartrec.repository.SummaryRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.security.JwtService;
 import com.example.smartrec.service.MeetingReportPreviewService;
 import com.example.smartrec.service.MinioService;
 import com.example.smartrec.service.impl.MeetingReportExportServiceImpl;
+import com.example.smartrec.service.impl.MeetingReviewSnapshotHasher;
 import com.example.smartrec.service.impl.MeetingServiceImpl;
 import com.example.smartrec.service.impl.ReviewedMeetingReportReader;
 
@@ -95,6 +97,7 @@ class ExportReportControllerTest {
     @MockBean MeetingAuditLogRepository audits;
     @MockBean SummaryRepository summaries;
     @MockBean ActionItemRepository items;
+    @MockBean SpeakerRepository speakers;
 
     private MockMvc mvc;
 
@@ -132,8 +135,8 @@ class ExportReportControllerTest {
             String text = new PDFTextStripper().getText(pdf);
             assertThat(text).contains("Họp kế hoạch quý", MEETING_ID.toString(), CREATED_AT.toString(),
                     "Thống nhất kế hoạch triển khai.", "Người phụ trách: Đỗ Thị Ánh",
-                    "Hạn hoàn thành: 2026-12-10T00:00:00Z", "30. Gửi báo cáo số 30", "Trạng thái: OPEN",
-                    "Kết thúc �").doesNotContain("Hạn cũ chưa xác nhận");
+                    "Hạn hoàn thành: Hạn cũ chưa xác nhận / 2026-12-10T00:00:00Z",
+                    "30. Gửi báo cáo số 30", "Trạng thái: OPEN", "Kết thúc �");
             assertThat(text.replaceAll("\\s", "")).contains(longWord);
         }
         verify(jobs, never()).findById(ACTIVE_JOB_ID);
@@ -284,9 +287,21 @@ class ExportReportControllerTest {
         var summaryChange = audit("SUMMARY", SUMMARY_ID, "executiveSummary", text);
         var changes = new ArrayList<>(taskChanges);
         changes.add(summaryChange);
-        when(audits.findFirstByMeetingIdAndEventTypeAndJobIdIsNotNullOrderByCreatedAtDesc(MEETING_ID, REVIEW_EVENT))
-                .thenReturn(Optional.of(summaryChange));
-        when(audits.findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDesc(MEETING_ID, REVIEWED_JOB_ID, REVIEW_EVENT))
+        var marker = audit("REVIEW_SNAPSHOT", SUMMARY_ID, "sha256", null);
+        marker.setNewValue(MeetingReviewSnapshotHasher.sha256(SUMMARY_ID, text,
+                tasks.stream().map(task -> MeetingReviewSnapshotHasher.ActionItemValue.from(task, "INCLUDED"))
+                        .toList()));
+        changes.add(marker);
+        when(audits
+                .findFirstByMeetingIdAndEventTypeAndEntityTypeAndFieldNameAndJobIdIsNotNullOrderByCreatedAtDescIdDesc(
+                        MEETING_ID, REVIEW_EVENT, "REVIEW_SNAPSHOT", "sha256"))
+                .thenReturn(Optional.of(marker));
+        when(audits
+                .findFirstByMeetingIdAndJobIdAndEventTypeAndEntityTypeAndFieldNameOrderByCreatedAtDescIdDesc(
+                        MEETING_ID, REVIEWED_JOB_ID, REVIEW_EVENT, "REVIEW_SNAPSHOT", "sha256"))
+                .thenReturn(Optional.of(marker));
+        when(audits.findByMeetingIdAndJobIdAndEventTypeOrderByCreatedAtDescIdDesc(
+                MEETING_ID, REVIEWED_JOB_ID, REVIEW_EVENT))
                 .thenReturn(changes);
         when(jobs.findById(REVIEWED_JOB_ID)).thenReturn(Optional.of(Job.builder()
                 .id(REVIEWED_JOB_ID).meetingId(MEETING_ID).status(JobStatus.COMPLETED).build()));

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import DocxLivePreview from './DocxLivePreview';
 import InlineEditableText from './InlineEditableText';
+import InlineReviewField from './InlineReviewField';
 import SmartRecDocLogo from './SmartRecDocLogo';
 import {
   ACCENT_THEMES,
@@ -15,6 +16,9 @@ export default function DocumentA4Preview({
   wordOptions,
   onWordOptionsChange,
   onDownloadDocx,
+  editableReview = false,
+  onUpdateSummary,
+  onUpdateTask,
   serverBacked = false,
   onInlineEdit,
   reportDraft,
@@ -114,6 +118,9 @@ export default function DocumentA4Preview({
             onDownloadDocx={onDownloadDocx}
             onInlineEdit={onInlineEdit}
             reportDraft={reportDraft}
+            editableReview={editableReview}
+            onUpdateSummary={onUpdateSummary}
+            onUpdateTask={onUpdateTask}
           />
         </div>
       ) : (
@@ -412,17 +419,27 @@ export default function DocumentA4Preview({
                               />
                             </div>
                             <div className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">
-                              <InlineEditableText
-                                value={item.content}
-                                styleState={reportDraft?.summaryStyles?.[String(idx)]}
-                                multiline
-                                ariaLabel={`Chỉnh sửa nội dung ${item.heading || `Mục ${idx + 1}`}`}
-                                onCommit={
-                                  onInlineEdit
-                                    ? (val, style) => onInlineEdit({ type: 'summary', index: idx, value: val, style })
-                                    : undefined
-                                }
-                              />
+                              {editableReview ? (
+                                <InlineReviewField
+                                  value={item.content}
+                                  label={`Summary ${idx + 1}`}
+                                  multiline
+                                  editable
+                                  onChange={(value) => onUpdateSummary?.(idx, value)}
+                                />
+                              ) : (
+                                <InlineEditableText
+                                  value={item.content}
+                                  styleState={reportDraft?.summaryStyles?.[String(idx)]}
+                                  multiline
+                                  ariaLabel={`Chỉnh sửa nội dung ${item.heading || `Mục ${idx + 1}`}`}
+                                  onCommit={
+                                    onInlineEdit
+                                      ? (val, style) => onInlineEdit({ type: 'summary', index: idx, value: val, style })
+                                      : undefined
+                                  }
+                                />
+                              )}
                             </div>
                           </div>
                         ))
@@ -467,45 +484,73 @@ export default function DocumentA4Preview({
                                   {task.task_index ?? idx + 1}
                                 </td>
                                 <td className="p-2 border border-slate-800 text-slate-900">
-                                  <div>
-                                    <InlineEditableText
-                                      value={task.content}
-                                      styleState={reportDraft?.taskStyles?.[String(idx)]?.content}
-                                      ariaLabel={`Chỉnh sửa tên công việc ${idx + 1}`}
-                                      onCommit={
-                                        onInlineEdit
-                                          ? (val, style) => onInlineEdit({ type: 'task-content', index: idx, value: val, style })
-                                          : undefined
-                                      }
-                                    />
-                                  </div>
-                                  <div className="mt-1 text-[11px] leading-snug text-slate-600 whitespace-pre-line">
-                                    <InlineEditableText
-                                      value={task.description || ''}
-                                      styleState={reportDraft?.taskStyles?.[String(idx)]?.description}
-                                      multiline
-                                      emptyLabel="+ Thêm mô tả báo cáo"
-                                      ariaLabel={`Chỉnh sửa mô tả công việc ${idx + 1}`}
-                                      onCommit={
-                                        onInlineEdit
-                                          ? (val, style) => onInlineEdit({ type: 'task-description', index: idx, value: val, style })
-                                          : undefined
-                                      }
-                                    />
-                                  </div>
+                                  {editableReview ? (
+                                    <>
+                                      <InlineReviewField
+                                        value={task.content}
+                                        label={`Action Item ${task.task_index ?? idx + 1}`}
+                                        multiline
+                                        editable
+                                        onChange={(value) => onUpdateTask?.(task.id, 'title', value)}
+                                      />
+                                      {task.description && (
+                                        <div className="mt-1 text-[11px] leading-snug text-slate-600 whitespace-pre-line">
+                                          {task.description}
+                                        </div>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <div>
+                                        <InlineEditableText
+                                          value={task.content}
+                                          styleState={reportDraft?.taskStyles?.[String(idx)]?.content}
+                                          ariaLabel={`Chỉnh sửa tên công việc ${idx + 1}`}
+                                          onCommit={
+                                            onInlineEdit
+                                              ? (val, style) => onInlineEdit({ type: 'task-content', index: idx, value: val, style })
+                                              : undefined
+                                          }
+                                        />
+                                      </div>
+                                      <div className="mt-1 text-[11px] leading-snug text-slate-600 whitespace-pre-line">
+                                        <InlineEditableText
+                                          value={task.description || ''}
+                                          styleState={reportDraft?.taskStyles?.[String(idx)]?.description}
+                                          multiline
+                                          emptyLabel="+ Thêm mô tả báo cáo"
+                                          ariaLabel={`Chỉnh sửa mô tả công việc ${idx + 1}`}
+                                          onCommit={
+                                            onInlineEdit
+                                              ? (val, style) => onInlineEdit({ type: 'task-description', index: idx, value: val, style })
+                                              : undefined
+                                          }
+                                        />
+                                      </div>
+                                    </>
+                                  )}
                                 </td>
-                                <td className="p-2 border border-slate-300 text-slate-700">
-                                  <InlineEditableText
-                                    value={task.assignee || ''}
-                                    emptyLabel="—"
-                                    styleState={reportDraft?.taskStyles?.[String(idx)]?.assignee}
-                                    ariaLabel={`Chỉnh sửa người thực hiện việc ${idx + 1}`}
-                                    onCommit={
-                                      onInlineEdit
-                                        ? (val, style) => onInlineEdit({ type: 'task-assignee', index: idx, value: val, style })
-                                        : undefined
-                                    }
-                                  />
+                                <td className="p-2 border border-slate-800 text-slate-800">
+                                  {editableReview ? (
+                                    <InlineReviewField
+                                      value={task.assignee}
+                                      label={`người thực hiện Action Item ${task.task_index ?? idx + 1}`}
+                                      editable
+                                      onChange={(value) => onUpdateTask?.(task.id, 'assigneeName', value)}
+                                    />
+                                  ) : (
+                                    <InlineEditableText
+                                      value={task.assignee || ''}
+                                      emptyLabel="—"
+                                      styleState={reportDraft?.taskStyles?.[String(idx)]?.assignee}
+                                      ariaLabel={`Chỉnh sửa người thực hiện việc ${idx + 1}`}
+                                      onCommit={
+                                        onInlineEdit
+                                          ? (val, style) => onInlineEdit({ type: 'task-assignee', index: idx, value: val, style })
+                                          : undefined
+                                      }
+                                    />
+                                  )}
                                 </td>
                                 <td className="p-2 border border-slate-300 text-slate-700">
                                   <InlineEditableText
@@ -520,18 +565,37 @@ export default function DocumentA4Preview({
                                     }
                                   />
                                 </td>
-                                <td className="p-2 border border-slate-300 text-slate-700 whitespace-nowrap">
-                                  <InlineEditableText
-                                    value={task.deadline || ''}
-                                    emptyLabel="—"
-                                    styleState={reportDraft?.taskStyles?.[String(idx)]?.deadline}
-                                    ariaLabel={`Chỉnh sửa hạn chót việc ${idx + 1}`}
-                                    onCommit={
-                                      onInlineEdit
-                                        ? (val, style) => onInlineEdit({ type: 'task-deadline', index: idx, value: val, style })
-                                        : undefined
-                                    }
-                                  />
+                                <td className="p-2 border border-slate-800 text-slate-800 whitespace-nowrap">
+                                  {editableReview ? (
+                                    <div className="min-w-36 space-y-1">
+                                      <label className="block text-[10px] text-slate-500">dueDate (ISO-8601)</label>
+                                      <InlineReviewField
+                                        value={task.dueDate}
+                                        label={`dueDate Action Item ${task.task_index ?? idx + 1}`}
+                                        editable
+                                        onChange={(value) => onUpdateTask?.(task.id, 'dueDate', value)}
+                                      />
+                                      <label className="block text-[10px] text-slate-500">deadlineRaw</label>
+                                      <InlineReviewField
+                                        value={task.deadlineRaw}
+                                        label={`deadlineRaw Action Item ${task.task_index ?? idx + 1}`}
+                                        editable
+                                        onChange={(value) => onUpdateTask?.(task.id, 'deadlineRaw', value)}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <InlineEditableText
+                                      value={task.deadline || ''}
+                                      emptyLabel="—"
+                                      styleState={reportDraft?.taskStyles?.[String(idx)]?.deadline}
+                                      ariaLabel={`Chỉnh sửa hạn chót việc ${idx + 1}`}
+                                      onCommit={
+                                        onInlineEdit
+                                          ? (val, style) => onInlineEdit({ type: 'task-deadline', index: idx, value: val, style })
+                                          : undefined
+                                      }
+                                    />
+                                  )}
                                 </td>
                                 {config.includeTimestamps && (
                                   <td className="p-2 text-center border border-slate-300 font-mono text-[11px] text-slate-600">

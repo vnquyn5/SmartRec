@@ -14,13 +14,20 @@ import {
   DEFAULT_WORD_OPTIONS,
   downloadDocxFile,
 } from '../../services/docxGeneratorService';
-import { downloadMeetingExport } from '../../services/meetingExportService.js';
+import { downloadMeetingExport, getMeetingExportPreview } from '../../services/meetingExportService.js';
 import {
   applyExportReportDraft,
   clearExportReportDraft,
   loadExportReportDraft,
   saveExportReportDraft,
 } from '../../services/meetingReviewService.js';
+import { reviewSnapshotDraftIsDirty } from '../../services/reviewSaveDraft.js';
+
+function isReviewConfirmationError(error) {
+  const code = error?.code || error?.response?.data?.code || '';
+  const status = error?.status || error?.response?.status;
+  return status === 409 && String(code).includes('REVIEW_NOT_CONFIRMED');
+}
 
 export default function LivePreviewExporter({
   meeting,
@@ -35,6 +42,8 @@ export default function LivePreviewExporter({
   serverBacked = false,
   hasUnsavedReviewChanges = false,
   onServerExport,
+  editableReview = false,
+  onSaveReview,
 }) {
   const [config, setConfig] = useState(() => ({
     ...DEFAULT_EXPORT_CONFIG,
@@ -46,6 +55,10 @@ export default function LivePreviewExporter({
   const [notice, setNotice] = useState('');
   const [noticeType, setNoticeType] = useState('success');
   const [serverExporting, setServerExporting] = useState(false);
+  const [reviewSaving, setReviewSaving] = useState(false);
+  const [reviewConfirmationRequired, setReviewConfirmationRequired] = useState(false);
+  const [reviewSummaryDraft, setReviewSummaryDraft] = useState(summaryList || []);
+  const [reviewTasksDraft, setReviewTasksDraft] = useState(tasks || []);
   const serverExportInFlight = useRef(false);
   const [reportDraft, setReportDraft] = useState(() => loadExportReportDraft(meeting?.id));
   const [undoStack, setUndoStack] = useState([]);
@@ -54,6 +67,11 @@ export default function LivePreviewExporter({
     setReportDraft(loadExportReportDraft(meeting?.id));
     setUndoStack([]);
   }, [meeting?.id]);
+
+  useEffect(() => {
+    setReviewSummaryDraft(summaryList || []);
+    setReviewTasksDraft(tasks || []);
+  }, [summaryList, tasks]);
 
   useEffect(() => {
     if (!defaultAuthorName) return;
@@ -74,12 +92,12 @@ export default function LivePreviewExporter({
         meeting,
         speakers,
         speakerNameMap,
-        summaryList,
-        tasks,
+        summaryList: editableReview ? reviewSummaryDraft : summaryList,
+        tasks: editableReview ? reviewTasksDraft : tasks,
         ocrSlides,
         config,
       }),
-    [meeting, speakers, speakerNameMap, summaryList, tasks, ocrSlides, config]
+    [meeting, speakers, speakerNameMap, summaryList, tasks, reviewSummaryDraft, reviewTasksDraft, editableReview, ocrSlides, config]
   );
 
   const docModel = useMemo(
@@ -197,6 +215,13 @@ export default function LivePreviewExporter({
   };
 
   const hasSelectedSections = Object.values(config.sections || {}).some(Boolean);
+  const reviewDraftDirty = editableReview && reviewSnapshotDraftIsDirty(
+    summaryList?.[0]?.content,
+    reviewSummaryDraft?.[0]?.content,
+    tasks || [],
+    reviewTasksDraft || [],
+  );
+  const exportBlockedByDraft = hasUnsavedReviewChanges || reviewDraftDirty;
   const activeFormatMeta =
     EXPORT_FORMATS.find((f) => f.id === config.format) || EXPORT_FORMATS[0];
 
@@ -216,6 +241,39 @@ export default function LivePreviewExporter({
         [sectionKey]: !prev.sections?.[sectionKey],
       },
     }));
+  };
+
+  const handleUpdateSummary = (index, content) => {
+    setReviewSummaryDraft((current) => current.map((item, itemIndex) =>
+      itemIndex === index ? { ...item, content } : item));
+  };
+
+  const handleUpdateTask = (id, field, value) => {
+    if (id == null) return;
+    const viewField = field === 'title' ? 'content' : field === 'assigneeName' ? 'assignee' : field;
+    setReviewTasksDraft((current) => current.map((item) =>
+      String(item.id) === String(id) ? { ...item, [viewField]: value } : item));
+  };
+
+  const handleSaveReview = async () => {
+    if (!editableReview || typeof onSaveReview !== 'function') return false;
+    const summary = String(reviewSummaryDraft?.[0]?.content || '').trim();
+    if (!summary) {
+      showNotice('Không có Summary hợp lệ để Review–Save. Cuộc họp chưa có Summary AI nên chưa thể xác nhận hoặc xuất.', 'error');
+      return false;
+    }
+    setReviewSaving(true);
+    try {
+      await onSaveReview({ summary, actionItems: reviewTasksDraft });
+      setReviewConfirmationRequired(false);
+      showNotice('Review–Save đã được xác nhận; preview Backend đã tải lại.');
+      return true;
+    } catch (error) {
+      showNotice(error?.message || 'Không thể lưu Review lên Backend.', 'error');
+      return false;
+    } finally {
+      setReviewSaving(false);
+    }
   };
 
   const handleCopyMarkdown = async () => {
@@ -251,7 +309,7 @@ export default function LivePreviewExporter({
 
   const handleServerExport = async (format) => {
     if (!serverBacked || serverExportInFlight.current) return;
-    if (hasUnsavedReviewChanges) {
+    if (exportBlockedByDraft) {
       showNotice('Lưu Summary và Action Items lên Backend trước khi xuất. Tệp tải về chỉ chứa review đã lưu.', 'error');
       return;
     }
@@ -264,10 +322,28 @@ export default function LivePreviewExporter({
       showNotice(`Backend đã tạo và tải ${result.fileName}.`);
       onExported?.(result);
     } catch (error) {
+      if (isReviewConfirmationError(error)) setReviewConfirmationRequired(true);
       showNotice(error?.message || 'Không thể xuất báo cáo đã lưu từ Backend.', 'error');
     } finally {
       serverExportInFlight.current = false;
       setServerExporting(false);
+    }
+  };
+
+  const handleConfirmReviewAndRetry = async (format = config.format) => {
+    if (exportBlockedByDraft) {
+      showNotice('Có thay đổi Review chưa lưu. Hãy bấm Lưu Review trước khi xác nhận snapshot.', 'error');
+      return;
+    }
+    const saved = await handleSaveReview();
+    if (!saved) return;
+    try {
+      await getMeetingExportPreview(meeting?.id);
+      setReviewConfirmationRequired(false);
+      await handleServerExport(format);
+    } catch (error) {
+      if (isReviewConfirmationError(error)) setReviewConfirmationRequired(true);
+      showNotice(error?.message || 'Chưa tải lại được preview đã xác nhận.', 'error');
     }
   };
 
@@ -309,7 +385,7 @@ export default function LivePreviewExporter({
                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                   hasReportDraftEdits
                     ? 'bg-violet-950/50 text-violet-200 border-violet-500/40'
-                    : hasUnsavedReviewChanges
+                    : exportBlockedByDraft
                       ? 'bg-amber-950/50 text-amber-300 border-amber-500/40'
                       : serverExporting
                         ? 'bg-sky-950/50 text-sky-300 border-sky-500/40'
@@ -320,7 +396,7 @@ export default function LivePreviewExporter({
               >
                 {hasReportDraftEdits
                   ? 'Bản nháp báo cáo (cục bộ)'
-                  : hasUnsavedReviewChanges
+                  : exportBlockedByDraft
                     ? 'Chưa lưu Review'
                     : serverExporting
                       ? 'Đang xuất tệp...'
@@ -331,11 +407,39 @@ export default function LivePreviewExporter({
             )}
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            {serverBacked
-              ? 'Xem trước nội dung Review đã lưu từ Backend. Chỉnh sửa hiển thị bên trái chỉ áp dụng cho khung xem trước, không thay đổi dữ liệu đã lưu chính thức.'
+            {serverBacked && editableReview
+              ? 'Nhấp vào Summary hoặc Action Item để sửa nội dung. Lưu Review sẽ ghi dữ liệu chính thức; font, lề và cỡ chữ chỉ áp dụng cho preview phía client.'
+              : serverBacked
+                ? 'Xem trước nội dung Review đã lưu từ Backend. Tùy chọn bố cục chỉ đổi khung xem trước, không thay đổi dữ liệu đã lưu chính thức.'
               : 'Xem trước trực tiếp thời gian thực — thay đổi tùy chọn bên trái chỉ dùng trong bản xem trước tạm thời.'}
           </p>
         </div>
+
+        {editableReview && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={reviewSaving || hasUnsavedReviewChanges || !String(reviewSummaryDraft?.[0]?.content || '').trim()}
+              onClick={handleSaveReview}
+              className="rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+            >
+              {reviewSaving ? 'Đang lưu…' : reviewDraftDirty ? 'Lưu Review' : 'Xác nhận Review–Save'}
+            </button>
+            {reviewDraftDirty && (
+              <button
+                type="button"
+                disabled={reviewSaving}
+                onClick={() => {
+                  setReviewSummaryDraft(summaryList || []);
+                  setReviewTasksDraft(tasks || []);
+                }}
+                className="rounded-xl border border-[#233357] px-3 py-1.5 text-xs font-semibold text-slate-200 disabled:opacity-40"
+              >
+                Hoàn tác
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {!serverBacked && <button
@@ -407,7 +511,7 @@ export default function LivePreviewExporter({
         </div>
       )}
 
-      {hasUnsavedReviewChanges && (
+      {exportBlockedByDraft && (
         <div
           role="alert"
           className="px-4 py-2.5 rounded-xl border border-amber-500/40 bg-amber-950/30 text-xs text-amber-200"
@@ -424,6 +528,19 @@ export default function LivePreviewExporter({
             : 'border-emerald-500/40 bg-emerald-950/35 text-emerald-300'}`}
         >
           {notice}
+        </div>
+      )}
+      {reviewConfirmationRequired && editableReview && !exportBlockedByDraft && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-200">
+          <span>Backend chưa có Review-Save hợp lệ cho snapshot hiện tại.</span>
+          <button
+            type="button"
+            disabled={reviewSaving || serverExporting}
+            onClick={() => handleConfirmReviewAndRetry(config.format)}
+            className="rounded-lg bg-amber-700 px-3 py-2 font-semibold text-white disabled:opacity-50"
+          >
+            {reviewSaving ? 'Đang xác nhận…' : 'Xác nhận Review–Save ngay và xuất lại'}
+          </button>
         </div>
       )}
 
@@ -452,6 +569,9 @@ export default function LivePreviewExporter({
                 ? () => handleServerExport('docx')
                 : () => handleDownloadDocx(docModel, wordOptions)
             }
+            editableReview={editableReview}
+            onUpdateSummary={handleUpdateSummary}
+            onUpdateTask={handleUpdateTask}
             serverBacked={serverBacked}
             onInlineEdit={handleInlineEdit}
             reportDraft={reportDraft}

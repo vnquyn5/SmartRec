@@ -4,6 +4,8 @@ import LivePreviewExporter from '../../components/exporter/LivePreviewExporter';
 import { getMeetings } from '../../services/meetingService';
 import { downloadMeetingExport, getMeetingExportPreview } from '../../services/meetingExportService.js';
 import { loadTaskDescriptions } from '../../services/meetingReviewService.js';
+import { saveMeetingReview } from '../../services/meetingReviewService.js';
+import { buildReviewSaveActionItems } from '../../services/reviewSaveDraft.js';
 import SmartExporterTools from './SmartExporterTools.jsx';
 
 export default function DocumentExportPage() {
@@ -18,6 +20,8 @@ export default function DocumentExportPage() {
   const [preview, setPreview] = useState(null);
   const [previewError, setPreviewError] = useState(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const [summaryDraft, setSummaryDraft] = useState('');
+  const [taskDrafts, setTaskDrafts] = useState([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,7 +66,21 @@ export default function DocumentExportPage() {
     setLoadingPreview(true);
     getMeetingExportPreview(selectedMeetingId, { signal: controller.signal })
       .then((result) => {
-        if (!controller.signal.aborted) setPreview(result);
+        if (!controller.signal.aborted) {
+          setPreview(result);
+          setSummaryDraft(result?.executiveSummary || '');
+          setTaskDrafts((result?.actionItems || []).map((item, index) => ({
+            id: item.id,
+            task_index: index + 1,
+            content: item.title,
+            assignee: item.assigneeName || '',
+            dueDate: item.dueDate || '',
+            deadlineRaw: item.deadlineRaw || '',
+            deadline: item.deadline || '',
+            responsible: '',
+            status: item.status || '',
+          })));
+        }
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
@@ -87,6 +105,29 @@ export default function DocumentExportPage() {
   };
 
   const handleServerExport = (format) => downloadMeetingExport(selectedMeetingId, format);
+  const handleSaveReview = async ({ summary, actionItems }) => {
+    if (!preview?.reviewedJobId || !selectedMeetingId) {
+      throw new Error('Không có Job đã Review để lưu nội dung preview.');
+    }
+    await saveMeetingReview(selectedMeetingId, preview.reviewedJobId, {
+      summary,
+      actionItems: buildReviewSaveActionItems(preview.actionItems || [], actionItems || []),
+    });
+    const refreshed = await getMeetingExportPreview(selectedMeetingId);
+    setPreview(refreshed);
+    setSummaryDraft(refreshed.executiveSummary || '');
+    setTaskDrafts((refreshed.actionItems || []).map((item, index) => ({
+      id: item.id,
+      task_index: index + 1,
+      content: item.title,
+      assignee: item.assigneeName || '',
+      dueDate: item.dueDate || '',
+      deadlineRaw: item.deadlineRaw || '',
+      deadline: item.deadline || '',
+      responsible: '',
+      status: item.status || '',
+    })));
+  };
   const reportMeeting = preview && activeMeeting ? {
     ...activeMeeting,
     id: preview.meetingId,
@@ -94,24 +135,16 @@ export default function DocumentExportPage() {
     fileName: preview.title || activeMeeting.fileName,
     createdAt: preview.createdAt,
   } : null;
-  const summaryList = preview?.executiveSummary
-    ? [{ heading: 'Tóm tắt điều hành', content: preview.executiveSummary }]
+  const summaryList = summaryDraft
+    ? [{ heading: 'Tóm tắt điều hành', content: summaryDraft }]
     : [];
   const savedDescriptions = useMemo(
     () => (selectedMeetingId ? loadTaskDescriptions(selectedMeetingId) : {}),
     [selectedMeetingId],
   );
-  const tasks = (preview?.actionItems || []).map((item, index) => {
-    const key = item.id ? String(item.id) : item.title;
-    return {
-      task_index: index + 1,
-      content: item.title,
-      description: key ? (savedDescriptions[key] || '') : '',
-      assignee: item.assigneeName || '',
-      responsible: '',
-      deadline: item.deadline || '',
-      status: item.status || '',
-    };
+  const tasks = taskDrafts.map((item) => {
+    const key = item.id ? String(item.id) : item.content;
+    return { ...item, description: key ? (savedDescriptions[key] || '') : '' };
   });
 
   return (
@@ -175,6 +208,8 @@ export default function DocumentExportPage() {
           tasks={tasks}
           ocrSlides={[]}
           serverBacked
+          editableReview
+          onSaveReview={handleSaveReview}
           onServerExport={handleServerExport}
         />
       )}

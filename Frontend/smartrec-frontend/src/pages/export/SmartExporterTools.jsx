@@ -4,12 +4,19 @@ import {
   deleteMeetingTemplate,
   downloadConfirmedCustomReport,
   downloadMappedTemplate,
+  getMeetingExportPreview,
   listMeetingTemplates,
   mapMeetingTemplate,
   renameMeetingTemplate,
   requestCustomMeetingReport,
   uploadMeetingTemplate,
 } from '../../services/meetingExportService.js';
+import {
+  buildManualTemplateMapping,
+  formatTemplateError,
+  isAiTemplateMappingFailure,
+  isTemplateReviewConfirmationError,
+} from './templateExportHelpers.js';
 
 const PANEL = 'rounded-xl border border-[#1b2742] bg-[#0c101d] p-4 sm:p-5';
 const INPUT = 'w-full rounded-lg border border-[#24304b] bg-[#070b19] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#38bdf8]';
@@ -20,7 +27,7 @@ function safeMessage(error, fallback) {
   return typeof message === 'string' && message.length < 300 ? message : fallback;
 }
 
-export default function SmartExporterTools({ meetingId, reviewReady }) {
+export default function SmartExporterTools({ meetingId, reviewReady, templateOnly = false, onConfirmReviewSave }) {
   const [templates, setTemplates] = useState([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('system');
   const [templateName, setTemplateName] = useState('');
@@ -30,6 +37,8 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
   const [templateBusy, setTemplateBusy] = useState(false);
   const [templateError, setTemplateError] = useState('');
   const [templateNotice, setTemplateNotice] = useState('');
+  const [reviewConfirmationRequired, setReviewConfirmationRequired] = useState(false);
+  const [confirmingReview, setConfirmingReview] = useState(false);
   const [analysis, setAnalysis] = useState(null);
   const [mapping, setMapping] = useState(null);
   const [mappingValues, setMappingValues] = useState({});
@@ -68,7 +77,7 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
           ? current : 'system');
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setTemplateError(safeMessage(error, 'Không thể tải biểu mẫu đã lưu.'));
+        if (!controller.signal.aborted) setTemplateError(formatTemplateError(error, 'Không thể tải biểu mẫu đã lưu.'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setTemplatesLoading(false);
@@ -116,7 +125,7 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
       setMapping(null);
       setTemplateNotice('Biểu mẫu DOCX đã được kiểm tra và lưu trong kho của bạn.');
     } catch (error) {
-      setTemplateError(safeMessage(error, 'Không thể tải và lưu biểu mẫu DOCX.'));
+      setTemplateError(formatTemplateError(error, 'Không thể tải và lưu biểu mẫu DOCX.'));
     } finally {
       setTemplateBusy(false);
     }
@@ -132,7 +141,7 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
       setRenameName('');
       setTemplateNotice('Đã cập nhật tên biểu mẫu.');
     } catch (error) {
-      setTemplateError(safeMessage(error, 'Không thể đổi tên biểu mẫu.'));
+      setTemplateError(formatTemplateError(error, 'Không thể đổi tên biểu mẫu.'));
     } finally {
       setTemplateBusy(false);
     }
@@ -150,31 +159,44 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
       setMapping(null);
       setTemplateNotice('Biểu mẫu đã được xóa khỏi danh sách của bạn.');
     } catch (error) {
-      setTemplateError(safeMessage(error, 'Không thể xóa biểu mẫu.'));
+      setTemplateError(formatTemplateError(error, 'Không thể xóa biểu mẫu.'));
     } finally {
       setTemplateBusy(false);
     }
   };
 
   const handleMap = async () => {
-    if (!selectedTemplate || !reviewReady) return;
+    if (!selectedTemplate || (!templateOnly && !reviewReady)) return;
     mappingRequest.current?.abort();
     const controller = new AbortController();
     mappingRequest.current = controller;
     setTemplateBusy(true);
     setTemplateError('');
+    setTemplateNotice('');
     setMapping(null);
     setMappingValues({});
     setMappingConfirmed(false);
+    let structure = null;
     try {
-      const structure = await analyzeMeetingTemplate(meetingId, selectedTemplate.id, { signal: controller.signal });
-      const result = await mapMeetingTemplate(meetingId, selectedTemplate.id, { signal: controller.signal });
+      structure = await analyzeMeetingTemplate(meetingId, selectedTemplate.id, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setAnalysis(structure);
+      const result = await mapMeetingTemplate(meetingId, selectedTemplate.id, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setMapping(result);
       setMappingValues(Object.fromEntries((result?.mappings || []).map((item) => [item.fieldId, item.value || ''])));
     } catch (error) {
-      if (!controller.signal.aborted) setTemplateError(safeMessage(error, 'Không thể phân tích hoặc đối chiếu biểu mẫu.'));
+      if (!controller.signal.aborted) {
+        if (isTemplateReviewConfirmationError(error)) setReviewConfirmationRequired(true);
+        if (structure && isAiTemplateMappingFailure(error)) {
+          const manualMapping = buildManualTemplateMapping(structure.fields || []);
+          setAnalysis(structure);
+          setMapping(manualMapping);
+          setMappingValues(Object.fromEntries(manualMapping.mappings.map((item) => [item.fieldId, ''])));
+          setTemplateNotice('AI không tạo được gợi ý. Các trường bên dưới đang để trống để bạn tự mapping.');
+        }
+        setTemplateError(formatTemplateError(error, 'Không thể phân tích hoặc đối chiếu biểu mẫu.'));
+      }
     } finally {
       if (mappingRequest.current === controller) {
         mappingRequest.current = null;
@@ -193,9 +215,27 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
         .map(([fieldId, value]) => ({ fieldId, value: String(value) }));
       await downloadMappedTemplate(meetingId, selectedTemplate.id, fields);
     } catch (error) {
-      setTemplateError(safeMessage(error, 'Không thể tạo DOCX từ biểu mẫu.'));
+      if (isTemplateReviewConfirmationError(error)) setReviewConfirmationRequired(true);
+      setTemplateError(formatTemplateError(error, 'Không thể tạo DOCX từ biểu mẫu.'));
     } finally {
       setExportBusy(false);
+    }
+  };
+
+  const handleConfirmReviewForTemplate = async () => {
+    if (!onConfirmReviewSave || confirmingReview) return;
+    setConfirmingReview(true);
+    setTemplateError('');
+    try {
+      await onConfirmReviewSave();
+      await getMeetingExportPreview(meetingId);
+      setReviewConfirmationRequired(false);
+      setTemplateNotice('Review-Save đã xác nhận. Hãy phân tích và đối chiếu biểu mẫu để tiếp tục.');
+    } catch (error) {
+      if (isTemplateReviewConfirmationError(error)) setReviewConfirmationRequired(true);
+      setTemplateError(formatTemplateError(error, 'Không thể xác nhận Review-Save cho template.'));
+    } finally {
+      setConfirmingReview(false);
     }
   };
 
@@ -241,8 +281,8 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
   };
 
   return (
-    <section className="flex flex-col gap-4" aria-label="Công cụ Smart Exporter">
-      <div className={PANEL}>
+    <section className="flex flex-col gap-4" aria-label={templateOnly ? 'Biểu mẫu DOCX cá nhân' : 'Công cụ Smart Exporter'}>
+      {!templateOnly && <div className={PANEL}>
         <div className="flex flex-col gap-1">
           <h2 className="text-base font-semibold text-white">Yêu cầu báo cáo riêng</h2>
           <p className="text-xs text-slate-400">Dùng dữ liệu của phiên bản đã Review-Save. Kết quả là bản nháp có dẫn chiếu, không ghi đè Summary hoặc Review.</p>
@@ -302,7 +342,7 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
             {draftConfirmed && <span role="status" className="text-xs text-emerald-300">Nội dung đã được xác nhận cho lần xuất này; không lưu vào Review.</span>}
           </div>
         )}
-      </div>
+      </div>}
 
       <div className={PANEL}>
         <div className="flex flex-col gap-1">
@@ -324,7 +364,7 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={BUTTON} onClick={() => setRenameName(selectedTemplate.name)} disabled={templateBusy}>Đổi tên</button>
             <button type="button" className={BUTTON} onClick={handleDelete} disabled={templateBusy}>Xóa mẫu</button>
-            <button type="button" className={BUTTON} onClick={handleMap} disabled={!reviewReady || templateBusy}>
+            <button type="button" className={BUTTON} onClick={handleMap} disabled={(!templateOnly && !reviewReady) || templateBusy}>
               {templateBusy ? 'Đang phân tích…' : 'Phân tích và đối chiếu dữ liệu'}
             </button>
           </div>
@@ -398,6 +438,16 @@ export default function SmartExporterTools({ meetingId, reviewReady }) {
               </button>
             </div>
             {mappingConfirmed && <span role="status" className="text-xs text-emerald-300">Mapping đã xác nhận; các giá trị được gửi để tạo file lần này.</span>}
+          </div>
+        )}
+        {reviewConfirmationRequired && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-950/25 p-3 text-xs text-amber-200">
+            <span>Template mapping/export cần Review-Save hợp lệ cho snapshot hiện tại.</span>
+            {onConfirmReviewSave ? (
+              <button type="button" className={BUTTON} onClick={handleConfirmReviewForTemplate} disabled={confirmingReview}>
+                {confirmingReview ? 'Đang xác nhận…' : 'Xác nhận Review–Save ngay'}
+              </button>
+            ) : <span>Quay lại tab Summary để lưu hoặc xác nhận Review.</span>}
           </div>
         )}
         {templateError && <p role="alert" className="mt-3 text-xs text-rose-200">{templateError}</p>}

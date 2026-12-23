@@ -8,9 +8,9 @@ import com.example.smartrec.model.dto.MeetingReviewHistoryEntry;
 
 public interface MeetingAuditLogService {
     /**
-     * Ghi audit cho các trường Summary và ActionItem thực sự thay đổi khi lưu Review.
-     * Gọi phương thức này bên trong transaction ghi của Review-Save. Callback thực hiện
-     * thao tác lưu, để thay đổi Review và audit cùng commit hoặc cùng rollback.
+     * Ghi field diff và marker SHA-256 cho snapshot Review-Save trong cùng transaction.
+     * Callback thực hiện thao tác lưu, để thay đổi Review, diff và marker cùng commit
+     * hoặc cùng rollback.
      *
      * @param meetingId cuộc họp đang được chỉnh sửa
      * @param jobId job chứa kết quả AI cần review
@@ -21,7 +21,17 @@ public interface MeetingAuditLogService {
         auditReviewSave(meetingId, jobId, actionItemIds, Set.of(), Set.of(), Set.of(), saveReview);
     }
 
-    /** Saves field-level review changes against existing rows in the same transaction. */
+    /**
+     * Saves field diffs and the snapshot marker in the Review-Save transaction.
+     *
+     * @param meetingId cuộc họp đang được chỉnh sửa
+     * @param jobId job chứa kết quả AI cần review
+     * @param actionItemIds các ActionItem hiện có được phép chỉnh sửa
+     * @param transcriptIds các Transcript hiện có được phép hiệu chỉnh
+     * @param createdActionItemIds set callback điền bằng ID thực tế của ActionItem mới đã lưu
+     * @param removedActionItemIds các ActionItem hiện có sẽ được đánh dấu loại khỏi snapshot
+     * @param saveReview thao tác backend dùng để lưu Review
+     */
     void auditReviewSave(
             UUID meetingId,
             UUID jobId,
