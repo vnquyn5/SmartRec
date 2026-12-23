@@ -93,11 +93,10 @@ class MeetingWordExportServiceImplTest {
                 String bodyText = document.getParagraphs().stream().map(paragraph -> paragraph.getText())
                         .collect(java.util.stream.Collectors.joining("\n"));
                 assertThat(bodyText)
-                        .contains("BIÊN BẢN CUỘC HỌP", "V/v Planning", "I. Thời gian:",
-                                "Ngày tạo hồ sơ: 25/11/2026", "II. Địa điểm:",
-                                "III. Thành phần tham dự:", "Nguyễn An", "SPEAKER_01",
-                                "IV. Nội dung tóm tắt:", summary.getExecutiveSummary(),
-                                "V. Phân công công việc (Action Items):", "VI. Kết luận:");
+                        .contains("BIÊN BẢN CUỘC HỌP", "V/v Planning", "Ngày tạo hồ sơ: 25/11/2026",
+                                "III. Thành phần:", "- Nguyễn An;", "- SPEAKER_01;", "IV. Nội dung:",
+                                summary.getExecutiveSummary(), "V. Phân công công việc (Action Items):")
+                        .doesNotContain("I. Thời gian:", "II. Địa điểm:", "VI. Kết luận:");
                 assertThat(document.getParagraphArray(0).getRuns().get(0).getFontFamily())
                         .isEqualTo("Times New Roman");
                 assertThat(String.valueOf(document.getDocument().getBody().getSectPr().getPgSz().getW()))
@@ -110,7 +109,10 @@ class MeetingWordExportServiceImplTest {
                         String headerText = table.getRows().stream().flatMap(row -> row.getTableCells().stream())
                                 .map(cell -> cell.getText()).collect(java.util.stream.Collectors.joining(" "));
                         assertThat(headerText).contains("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
-                                "Độc lập – Tự do – Hạnh phúc", "Lưu hành nội bộ", "Số: ........../BBH-SR");
+                                "Độc lập – Tự do – Hạnh phúc", "Số: ........../BBH-SR");
+                        assertThat(table.getRow(2).getCell(0).getTables()).anySatisfy(circulationBox ->
+                                assertThat(circulationBox.getRow(0).getCell(0).getText())
+                                        .isEqualTo("Lưu hành nội bộ"));
                     });
                 });
                 assertThat(document.getHeaderList().stream()

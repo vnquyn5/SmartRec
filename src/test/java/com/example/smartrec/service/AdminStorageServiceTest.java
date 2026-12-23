@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -38,6 +39,8 @@ import com.example.smartrec.model.dto.StorageCleanupResponse;
 import com.example.smartrec.model.dto.StorageOverviewResponse;
 import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingRepository;
+import com.example.smartrec.repository.JobRepository;
+import com.example.smartrec.repository.ObjectRegistryRepository;
 import com.example.smartrec.repository.PendingMediaUploadRepository;
 import com.example.smartrec.repository.UploadSessionRepository;
 import com.example.smartrec.repository.UserRepository;
@@ -50,6 +53,9 @@ class AdminStorageServiceTest {
     @Mock private PendingMediaUploadRepository pendingUploadRepository;
     @Mock private UploadSessionRepository uploadSessionRepository;
     @Mock private MeetingRepository meetingRepository;
+    @Mock private JobRepository jobRepository;
+    @Mock private ObjectRegistryRepository objectRegistryRepository;
+    @Mock private JdbcTemplate jdbcTemplate;
     @Mock private UserRepository userRepository;
     @Mock private MinioService minioService;
     @Mock private TrashService trashService;
@@ -268,7 +274,7 @@ class AdminStorageServiceTest {
     }
 
     @Test
-    void forceDeleteCannotBypassTrashServiceUnknownProtectionChecks() throws Exception {
+    void forceDeleteUsesDatabaseCheckedTrashPurgePath() throws Exception {
         UUID mediaId = UUID.randomUUID();
         MediaFile mf = MediaFile.builder()
                 .id(mediaId)
@@ -278,8 +284,13 @@ class AdminStorageServiceTest {
                 .file_size_bytes(1024L)
                 .build();
         when(mediaFileRepository.findById(mediaId)).thenReturn(Optional.of(mf));
+        when(meetingRepository.findByMediaFileId(mediaId)).thenReturn(Optional.empty());
+        when(jobRepository.findByMediaFileId(mediaId)).thenReturn(List.of());
+        when(mediaFileRepository.findAllByObjectKey(mf.getObject_key())).thenReturn(List.of(mf));
+        when(objectRegistryRepository.existsByObjectKey(mf.getObject_key())).thenReturn(false);
         TrashServiceImpl guardedTrashService = new TrashServiceImpl(
-                mediaFileRepository, meetingRepository, userRepository, minioService);
+                mediaFileRepository, meetingRepository, userRepository, minioService,
+                jobRepository, objectRegistryRepository, jdbcTemplate);
         AdminStorageServiceImpl guardedService = new AdminStorageServiceImpl(
                 mediaFileRepository,
                 pendingUploadRepository,
@@ -291,13 +302,10 @@ class AdminStorageServiceTest {
                 chunkMergeAsyncService,
                 uploadSessionRedisService);
 
-        BusinessException error = assertThrows(
-                BusinessException.class,
-                () -> guardedService.deleteStorageObject(mediaId, true));
+        guardedService.deleteStorageObject(mediaId, true);
 
-        assertEquals("PURGE_ELIGIBILITY_UNKNOWN", error.getCode());
-        verify(minioService, never()).delete("media/linked.mp3");
-        verify(mediaFileRepository, never()).delete(mf);
+        verify(minioService).delete("media/linked.mp3");
+        verify(mediaFileRepository).delete(mf);
     }
 
     @Test

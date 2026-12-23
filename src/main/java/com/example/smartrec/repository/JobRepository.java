@@ -1,6 +1,7 @@
 package com.example.smartrec.repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -55,6 +56,12 @@ public interface JobRepository extends JpaRepository<Job,UUID> {
             @Param("modelIdentifier") String modelIdentifier);
 
     List<Job>findByStatus(JobStatus status);
+
+    boolean existsByMeetingIdAndStatusIn(UUID meetingId, Collection<JobStatus> statuses);
+
+    List<Job> findByMediaFileId(UUID mediaFileId);
+
+    List<Job> findByMeetingId(UUID meetingId);
 
     Optional<Job> findFirstByMediaFileIdOrderByCreatedAtDesc(UUID mediaFileId);
 
