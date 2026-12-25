@@ -23,13 +23,19 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 
+import com.example.smartrec.entity.Job;
 import com.example.smartrec.entity.MediaFile;
 import com.example.smartrec.entity.MediaFileStatus;
+import com.example.smartrec.entity.Meeting;
 import com.example.smartrec.entity.User;
+import com.example.smartrec.enums.JobStatus;
 import com.example.smartrec.exception.BusinessException;
+import com.example.smartrec.repository.JobRepository;
 import com.example.smartrec.repository.MediaFileRepository;
 import com.example.smartrec.repository.MeetingRepository;
+import com.example.smartrec.repository.ObjectRegistryRepository;
 import com.example.smartrec.repository.UserRepository;
 import com.example.smartrec.service.impl.TrashServiceImpl;
 
@@ -39,12 +45,16 @@ class TrashServiceImplPurgeGuardTest {
     @Mock private MeetingRepository meetingRepository;
     @Mock private UserRepository userRepository;
     @Mock private MinioService minioService;
+    @Mock private JobRepository jobRepository;
+    @Mock private ObjectRegistryRepository objectRegistryRepository;
+    @Mock private JdbcTemplate jdbcTemplate;
 
     private TrashServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new TrashServiceImpl(mediaFileRepository, meetingRepository, userRepository, minioService);
+        service = new TrashServiceImpl(mediaFileRepository, meetingRepository, userRepository, minioService,
+                jobRepository, objectRegistryRepository, jdbcTemplate);
     }
 
     @AfterEach
@@ -53,23 +63,23 @@ class TrashServiceImplPurgeGuardTest {
     }
 
     @Test
-    void expiredTrashStillCannotBePhysicallyPurgedWhileProtectionContractsAreUnknown() throws Exception {
+    void expiredTrashCanBePurgedWhenDatabaseProtectionChecksAreClear() throws Exception {
         MediaFile expiredTrash = MediaFile.builder()
                 .id(UUID.randomUUID())
                 .object_key("synthetic/expired-media.mp4")
                 .status(MediaFileStatus.TRASHED)
                 .purge_at(Instant.parse("2020-01-01T00:00:00Z"))
                 .build();
+        when(meetingRepository.findByMediaFileId(expiredTrash.getId())).thenReturn(Optional.empty());
+        when(jobRepository.findByMediaFileId(expiredTrash.getId())).thenReturn(List.of());
+        when(mediaFileRepository.findAllByObjectKey(expiredTrash.getObject_key())).thenReturn(List.of(expiredTrash));
+        when(objectRegistryRepository.existsByObjectKey(expiredTrash.getObject_key())).thenReturn(false);
 
-        BusinessException error = assertThrows(
-                BusinessException.class,
-                () -> service.deleteMinioThenDatabase(expiredTrash));
+        service.deleteMinioThenDatabase(expiredTrash);
 
-        assertEquals(HttpStatus.CONFLICT, error.getStatus());
-        assertEquals("PURGE_ELIGIBILITY_UNKNOWN", error.getCode());
-        verify(minioService, never()).delete(org.mockito.ArgumentMatchers.anyString());
+        verify(minioService).delete("synthetic/expired-media.mp4");
         verify(meetingRepository, never()).delete(org.mockito.ArgumentMatchers.any());
-        verify(mediaFileRepository, never()).delete(org.mockito.ArgumentMatchers.any(MediaFile.class));
+        verify(mediaFileRepository).delete(expiredTrash);
     }
 
     @Test
@@ -192,5 +202,118 @@ class TrashServiceImplPurgeGuardTest {
         verify(minioService, never()).objectExists(org.mockito.ArgumentMatchers.anyString());
         verify(mediaFileRepository, never()).save(org.mockito.ArgumentMatchers.any(MediaFile.class));
         verifyNoInteractions(meetingRepository);
+    }
+
+    @Test
+    void permanentDeletePurgesTrashedFileWithoutWaitingForRetention() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID meetingId = UUID.randomUUID();
+        authenticateAs(ownerId);
+        MediaFile trashed = MediaFile.builder()
+                .id(mediaId)
+                .uploaded_by(ownerId)
+                .object_key("synthetic/manual-delete.mp4")
+                .status(MediaFileStatus.TRASHED)
+                .purge_at(Instant.now().plusSeconds(86400))
+                .build();
+        Meeting meeting = Meeting.builder().id(meetingId).workspace_id(ownerId).media_file_id(mediaId).build();
+        when(mediaFileRepository.findById(mediaId)).thenReturn(Optional.of(trashed));
+        when(meetingRepository.findByMediaFileId(mediaId)).thenReturn(Optional.of(meeting));
+        when(jobRepository.findByMediaFileId(mediaId)).thenReturn(List.of());
+        when(jobRepository.findByMeetingId(meetingId)).thenReturn(List.of());
+        when(mediaFileRepository.findAllByObjectKey(trashed.getObject_key())).thenReturn(List.of(trashed));
+        when(objectRegistryRepository.existsByObjectKey(trashed.getObject_key())).thenReturn(false);
+
+        service.permanentDelete(mediaId);
+
+        verify(minioService).delete("synthetic/manual-delete.mp4");
+        verify(meetingRepository).delete(meeting);
+        verify(mediaFileRepository).delete(trashed);
+    }
+
+    @Test
+    void permanentDeleteBlocksWhenMeetingHasQueuedJob() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID meetingId = UUID.randomUUID();
+        authenticateAs(ownerId);
+        MediaFile trashed = MediaFile.builder()
+                .id(mediaId)
+                .uploaded_by(ownerId)
+                .object_key("synthetic/active-job.mp4")
+                .status(MediaFileStatus.TRASHED)
+                .build();
+        Meeting meeting = Meeting.builder().id(meetingId).workspace_id(ownerId).media_file_id(mediaId).build();
+        Job queued = Job.builder().id(UUID.randomUUID()).meetingId(meetingId).mediaFileId(mediaId)
+                .status(JobStatus.QUEUED).build();
+        when(userRepository.findByEmail("owner@example.test")).thenReturn(Optional.of(user(ownerId)));
+        when(mediaFileRepository.findById(mediaId)).thenReturn(Optional.of(trashed));
+        when(meetingRepository.findByMediaFileId(mediaId)).thenReturn(Optional.of(meeting));
+        when(jobRepository.findByMediaFileId(mediaId)).thenReturn(List.of(queued));
+        when(jobRepository.findByMeetingId(meetingId)).thenReturn(List.of(queued));
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.permanentDelete(mediaId));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        assertEquals("MEDIA_ACTIVE_JOB_PROTECTED", error.getCode());
+        verify(minioService, never()).delete(org.mockito.ArgumentMatchers.anyString());
+        verify(mediaFileRepository, never()).delete(org.mockito.ArgumentMatchers.any(MediaFile.class));
+        verify(meetingRepository, never()).delete(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void permanentDeleteRejectsNonOwnerWithoutTouchingRelatedRecords() {
+        UUID ownerId = UUID.randomUUID();
+        UUID uploaderId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        authenticateAs(ownerId);
+        MediaFile trashed = MediaFile.builder().id(mediaId).uploaded_by(uploaderId)
+                .object_key("synthetic/another-owner.mp4").status(MediaFileStatus.TRASHED).build();
+        when(mediaFileRepository.findById(mediaId)).thenReturn(Optional.of(trashed));
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.permanentDelete(mediaId));
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatus());
+        assertEquals("MEDIA_NOT_FOUND", error.getCode());
+        verifyNoInteractions(meetingRepository, jobRepository, objectRegistryRepository, minioService);
+        verify(mediaFileRepository, never()).delete(org.mockito.ArgumentMatchers.any(MediaFile.class));
+    }
+
+    @Test
+    void permanentDeleteKeepsMeetingWhenObjectRegistryStillReferencesIt() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        UUID meetingId = UUID.randomUUID();
+        authenticateAs(ownerId);
+        MediaFile trashed = MediaFile.builder().id(mediaId).uploaded_by(ownerId)
+                .object_key("synthetic/registered-meeting.mp4").status(MediaFileStatus.TRASHED).build();
+        Meeting meeting = Meeting.builder().id(meetingId).workspace_id(ownerId).media_file_id(mediaId).build();
+        when(mediaFileRepository.findById(mediaId)).thenReturn(Optional.of(trashed));
+        when(meetingRepository.findByMediaFileId(mediaId)).thenReturn(Optional.of(meeting));
+        when(jobRepository.findByMediaFileId(mediaId)).thenReturn(List.of());
+        when(jobRepository.findByMeetingId(meetingId)).thenReturn(List.of());
+        when(mediaFileRepository.findAllByObjectKey(trashed.getObject_key())).thenReturn(List.of(trashed));
+        when(objectRegistryRepository.existsByObjectKey(trashed.getObject_key())).thenReturn(false);
+        when(objectRegistryRepository.existsByMeetingId(meetingId)).thenReturn(true);
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.permanentDelete(mediaId));
+
+        assertEquals("MEDIA_OBJECT_REGISTRY_PROTECTED", error.getCode());
+        verify(minioService, never()).delete(org.mockito.ArgumentMatchers.anyString());
+        verify(mediaFileRepository, never()).delete(org.mockito.ArgumentMatchers.any(MediaFile.class));
+        verify(meetingRepository, never()).delete(org.mockito.ArgumentMatchers.any(Meeting.class));
+    }
+
+    private void authenticateAs(UUID ownerId) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "owner@example.test", "fixture", List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        when(userRepository.findByEmail("owner@example.test")).thenReturn(Optional.of(user(ownerId)));
+    }
+
+    private User user(UUID id) {
+        User owner = new User();
+        owner.setId(id);
+        return owner;
     }
 }

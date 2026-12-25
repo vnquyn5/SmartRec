@@ -10,7 +10,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.HexFormat;
 
+import org.apache.poi.xwpf.usermodel.Borders;
+import org.apache.poi.xwpf.usermodel.ParagraphAlignment;
+import org.apache.poi.xwpf.usermodel.UnderlinePatterns;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.junit.jupiter.api.Test;
 
@@ -106,6 +110,75 @@ class DocxTemplateDocumentServiceTest {
             assertThat(result.getParagraphs().get(0).getStyle()).isEqualTo("Heading1");
         }
         assertThat(new String(original, 0, 2, StandardCharsets.ISO_8859_1)).isEqualTo("PK");
+    }
+
+    @Test
+    void preservesRunAndTableFormattingAndClearsHeaderStyleOnGeneratedActionRows() throws Exception {
+        byte[] original = docx(document -> {
+            var paragraph = document.createParagraph();
+            paragraph.setAlignment(ParagraphAlignment.RIGHT);
+            paragraph.setBorderBottom(Borders.SINGLE);
+            XWPFRun label = paragraph.createRun();
+            label.setBold(true);
+            label.setText("Owner: ");
+            XWPFRun marker = paragraph.createRun();
+            marker.setItalic(true);
+            marker.setUnderline(org.apache.poi.xwpf.usermodel.UnderlinePatterns.SINGLE);
+            marker.setColor("C00000");
+            marker.setFontSize(14);
+            marker.setText("_____");
+
+            XWPFTable details = document.createTable(1, 2);
+            details.setStyleID("TableGrid");
+            XWPFRun detailLabel = details.getRow(0).getCell(0).getParagraphs().get(0).createRun();
+            detailLabel.setBold(true);
+            detailLabel.setColor("1D4ED8");
+            detailLabel.setText("Assignee:");
+
+            XWPFTable tasks = document.createTable(1, 4);
+            tasks.setStyleID("TableGrid");
+            String[] headings = { "Task", "Assignee", "Deadline", "Status" };
+            for (int column = 0; column < headings.length; column++) {
+                var cell = tasks.getRow(0).getCell(column);
+                cell.setColor("DCE6F1");
+                XWPFRun headerRun = cell.getParagraphs().get(0).createRun();
+                headerRun.setBold(true);
+                headerRun.setFontSize(13);
+                headerRun.setText(headings[column]);
+            }
+        });
+        var analysis = service.analyze(original, "styled-form.docx", MAX_BYTES);
+
+        byte[] output = service.fill(original, "styled-form.docx", MAX_BYTES,
+                Map.of("P:0:B:0", "Quarterly review", "T:0:R:0:C:1", "Linh"),
+                List.of(new ReviewedMeetingReportReader.ReviewedActionItem(
+                        "Send minutes", "Linh", "2026-12-24", "", "OPEN")), wordExporter);
+
+        assertThat(analysis.actionItemTable()).isNotNull();
+        try (XWPFDocument result = new XWPFDocument(new java.io.ByteArrayInputStream(output))) {
+            var paragraph = result.getParagraphs().get(0);
+            assertThat(paragraph.getAlignment()).isEqualTo(ParagraphAlignment.RIGHT);
+            assertThat(paragraph.getCTP().getPPr().getPBdr().isSetBottom()).isTrue();
+            assertThat(paragraph.getRuns().get(0).isBold()).isTrue();
+            assertThat(paragraph.getRuns().get(1).isItalic()).isTrue();
+            assertThat(paragraph.getRuns().get(1).getUnderline()).isEqualTo(UnderlinePatterns.SINGLE);
+            assertThat(paragraph.getRuns().get(1).getColor()).isEqualTo("C00000");
+            assertThat(paragraph.getRuns().get(1).getFontSize()).isEqualTo(14);
+
+            var details = result.getTables().get(0);
+            assertThat(details.getStyleID()).isEqualTo("TableGrid");
+            assertThat(details.getRow(0).getCell(1).getText()).isEqualTo("Linh");
+            assertThat(details.getRow(0).getCell(1).getParagraphs().get(0).getRuns().get(0).isBold()).isTrue();
+            assertThat(details.getRow(0).getCell(1).getParagraphs().get(0).getRuns().get(0).getColor())
+                    .isEqualTo("1D4ED8");
+
+            var tasks = result.getTables().get(1);
+            assertThat(tasks.getStyleID()).isEqualTo("TableGrid");
+            assertThat(tasks.getRow(0).getCell(0).getCTTc().getTcPr().isSetShd()).isTrue();
+            assertThat(tasks.getRow(1).getCell(0).getText()).isEqualTo("Send minutes");
+            assertThat(tasks.getRow(1).getCell(0).getParagraphs().get(0).getRuns().get(0).isBold()).isFalse();
+            assertThat(tasks.getRow(1).getCell(0).getCTTc().getTcPr().isSetShd()).isFalse();
+        }
     }
 
     @Test

@@ -142,9 +142,9 @@ public class DocxTemplateDocumentService {
                 if (field.type() == FieldType.BLANK_TABLE_CELL && marker.isEmpty()) {
                     var cell = locateCell(document, field);
                     if (cell == null) throw badRequest("TEMPLATE_FIELD_INVALID", "Ô biểu mẫu không còn tồn tại");
-                    XWPFParagraph target = cell.getParagraphs().isEmpty() ? cell.addParagraph() : cell.getParagraphs().get(0);
-                    XWPFRun run = target.createRun();
-                    run.setText("{{" + tokenFor(entry.getKey()) + "}}");
+                    XWPFTable table = document.getTables().get(field.tableIndex());
+                    XWPFRun styleSource = findTemplateRun(table, field.rowIndex(), field.cellIndex());
+                    setCellText(cell, "{{" + tokenFor(entry.getKey()) + "}}", styleSource);
                 } else {
                     replaceMarker(paragraph, marker, token(entry.getKey()), markerOccurrence(field.fieldId()));
                 }
@@ -251,7 +251,11 @@ public class DocxTemplateDocumentService {
                 }
             } else {
                 rowTemplate = copyRow(table, table.getRow(headerRow));
-                for (XWPFTableCell cell : rowTemplate.getTableCells()) setCellText(cell, "");
+                clearHeaderFormatting(rowTemplate);
+                for (int column = 0; column < rowTemplate.getTableCells().size(); column++) {
+                    XWPFTableCell cell = rowTemplate.getCell(column);
+                    setCellText(cell, "", findTemplateRun(table, templateRow, column));
+                }
                 templateRow = table.getRows().size() - 1;
             }
             CTRow emptyRowTemplate = (CTRow) rowTemplate.getCtRow().copy();
@@ -269,7 +273,7 @@ public class DocxTemplateDocumentService {
                         case "STATUS" -> items.get(index).status();
                         default -> "";
                     };
-                    setCellText(cell, value);
+                    setCellText(cell, value, findTemplateRun(table, table.getRows().indexOf(row), column.getKey()));
                 }
             }
             ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -281,16 +285,83 @@ public class DocxTemplateDocumentService {
         }
     }
 
-    private static void setCellText(XWPFTableCell cell, String value) {
+    private static void setCellText(XWPFTableCell cell, String value, XWPFRun templateRun) {
         XWPFParagraph paragraph = cell.getParagraphs().isEmpty() ? cell.addParagraph() : cell.getParagraphs().get(0);
         List<XWPFRun> runs = paragraph.getRuns();
-        if (runs.isEmpty()) {
-            paragraph.createRun().setText(value == null ? "" : value);
-            return;
-        }
-        XWPFRun first = runs.get(0);
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr templateProperties =
+                templateRun != null && templateRun.getCTR().isSetRPr()
+                        ? (org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr) templateRun.getCTR().getRPr().copy()
+                        : null;
+        XWPFRun first = runs.isEmpty() ? paragraph.createRun() : runs.get(0);
         for (int index = runs.size() - 1; index > 0; index--) paragraph.removeRun(index);
-        first.setText(value == null ? "" : value);
+        if (templateProperties != null) first.getCTR().setRPr(templateProperties);
+        while (first.getCTR().sizeOfTArray() > 1) first.getCTR().removeT(1);
+        if (first.getCTR().sizeOfTArray() == 0) first.setText(value == null ? "" : value);
+        else first.setText(value == null ? "" : value, 0);
+    }
+
+    private static XWPFRun findTemplateRun(XWPFTable table, int rowIndex, int cellIndex) {
+        XWPFTableCell target = table.getRow(rowIndex).getCell(cellIndex);
+        XWPFRun styled = firstStyledRun(target);
+        if (styled != null) return styled;
+
+        XWPFTableRow row = table.getRow(rowIndex);
+        for (int distance = 1; distance < row.getTableCells().size(); distance++) {
+            for (int candidate : new int[] { cellIndex - distance, cellIndex + distance }) {
+                if (candidate >= 0 && candidate < row.getTableCells().size()) {
+                    styled = firstStyledRun(row.getCell(candidate));
+                    if (styled != null) return styled;
+                }
+            }
+        }
+
+        for (int distance = 1; distance < table.getRows().size(); distance++) {
+            for (int candidate : new int[] { rowIndex - distance, rowIndex + distance }) {
+                if (candidate >= 0 && candidate < table.getRows().size()
+                        && cellIndex < table.getRow(candidate).getTableCells().size()) {
+                    styled = firstStyledRun(table.getRow(candidate).getCell(cellIndex));
+                    if (styled != null) return styled;
+                }
+            }
+        }
+        XWPFRun any = firstRun(target);
+        if (any != null) return any;
+        for (int column = 0; column < row.getTableCells().size(); column++) {
+            any = firstRun(row.getCell(column));
+            if (any != null) return any;
+        }
+        return null;
+    }
+
+    private static XWPFRun firstStyledRun(XWPFTableCell cell) {
+        for (XWPFParagraph paragraph : cell.getParagraphs()) {
+            for (XWPFRun run : paragraph.getRuns()) {
+                if (run.getCTR().isSetRPr()) return run;
+            }
+        }
+        return null;
+    }
+
+    private static XWPFRun firstRun(XWPFTableCell cell) {
+        for (XWPFParagraph paragraph : cell.getParagraphs()) {
+            if (!paragraph.getRuns().isEmpty()) return paragraph.getRuns().get(0);
+        }
+        return null;
+    }
+
+    private static void clearHeaderFormatting(XWPFTableRow row) {
+        for (XWPFTableCell cell : row.getTableCells()) {
+            if (cell.getCTTc().getTcPr() != null && cell.getCTTc().getTcPr().isSetShd()) {
+                cell.getCTTc().getTcPr().unsetShd();
+            }
+            for (XWPFParagraph paragraph : cell.getParagraphs()) {
+                for (XWPFRun run : paragraph.getRuns()) {
+                    if (run.getCTR().isSetRPr()) {
+                        while (run.getCTR().getRPr().sizeOfBArray() > 0) run.getCTR().getRPr().removeB(0);
+                    }
+                }
+            }
+        }
     }
 
     private static XWPFTableRow copyRow(XWPFTable table, XWPFTableRow source) {
@@ -479,7 +550,8 @@ public class DocxTemplateDocumentService {
     }
 
     private static BusinessException invalidDocx() {
-        return badRequest("TEMPLATE_DOCX_INVALID", "Tệp phải là DOCX hợp lệ, không macro và không chứa liên kết ngoài");
+        return badRequest("TEMPLATE_DOCX_INVALID",
+                "Tệp DOCX không hợp lệ hoặc vượt giới hạn an toàn (macro, liên kết ngoài, đường dẫn ZIP hoặc kích thước giải nén)");
     }
 
     public enum FieldType { PLACEHOLDER, BLANK_PARAGRAPH, BLANK_TABLE_CELL }

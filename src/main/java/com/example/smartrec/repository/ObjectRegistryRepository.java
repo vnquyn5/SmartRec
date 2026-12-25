@@ -1,5 +1,6 @@
 package com.example.smartrec.repository;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,6 +15,12 @@ import com.example.smartrec.enums.ObjectState;
 import jakarta.persistence.LockModeType;
 
 public interface ObjectRegistryRepository extends JpaRepository<ObjectRegistry, UUID> {
+    boolean existsByObjectKey(String objectKey);
+
+    boolean existsByMeetingId(UUID meetingId);
+
+    boolean existsByJobIdIn(Collection<UUID> jobIds);
+
     java.util.List<ObjectRegistry> findTop100ByOwnerIdAndArtifactTypeAndStateOrderByCreatedAtDesc(
             UUID ownerId, ArtifactType artifactType, ObjectState state);
 
